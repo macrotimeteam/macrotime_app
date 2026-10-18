@@ -20,12 +20,16 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,
-        children: const [
-          DashboardScreen(),
-          AiCoachScreen(),
-          MealLogScreen(),
-          KitchenScreen(),
-          ProfileScreen(),
+        children: [
+          DashboardScreen(
+            onOpenMealLog: () => setState(() => _selectedIndex = 2),
+            onOpenCoach: () => setState(() => _selectedIndex = 1),
+            onOpenKitchen: () => setState(() => _selectedIndex = 3),
+          ),
+          const AiCoachScreen(),
+          const MealLogScreen(),
+          const KitchenScreen(),
+          const ProfileScreen(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
