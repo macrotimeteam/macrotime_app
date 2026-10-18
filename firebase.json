@@ -1,0 +1,45 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "macrotime-dev",
+          "appId": "1:481197917755:android:fd5c8165930374f7f0fe1e",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "ios": {
+        "default": {
+          "projectId": "macrotime-dev",
+          "appId": "1:481197917755:ios:59633a9d96e6d908f0fe1e",
+          "uploadDebugSymbols": false,
+          "fileOutput": "ios/Runner/GoogleService-Info.plist"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "macrotime-dev",
+          "configurations": {
+            "android": "1:481197917755:android:fd5c8165930374f7f0fe1e",
+            "ios": "1:481197917755:ios:59633a9d96e6d908f0fe1e"
+          }
+        }
+      }
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,337 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { HttpsError } = require("firebase-functions/v2/https");
+
+function backend(response, { timeout = false, limited = false } = {}) {
+  const requests = [], urls = [], logs = [], writes = [];
+  const dependencies = {
+    "firebase-functions/v2/https": { onCall: (_, handler) => handler, HttpsError },
+    "firebase-functions/params": {
+      defineSecret: () => ({ value: () => "test-only-placeholder" }),
+    },
+    "firebase-admin/app": { initializeApp() {} },
+    "firebase-admin/firestore": {
+      getFirestore: () => ({
+        collection: (name) => ({ doc: (uid) => name + "/" + uid }),
+        runTransaction: async (callback) => callback({
+          get: async () => ({ data: () => limited ? {
+            hourKey: new Date().toISOString().slice(0, 13), counts: { ai: 60 },
+          } : {} }),
+          set: (path) => writes.push(path),
+        }),
+      }),
+      FieldValue: { serverTimestamp: () => null },
+    },
+    "./coach": require("./coach"),
+    "./coach_stream": require("./coach_stream"),
+    "./food_profile_setup": require("./food_profile_setup"),
+    "./grocery_planner_callable": require("./grocery_planner_callable"),
+  };
+  const sandbox = {
+    exports: {},
+    require: (name) => {
+      assert.ok(Object.hasOwn(dependencies, name));
+      return dependencies[name];
+    },
+    fetch: async (url, options) => {
+      urls.push(url);
+      requests.push(JSON.parse(options.body));
+      if (typeof response === "function") return response(options.signal);
+      return response;
+    },
+    console: { error: (...args) => logs.push(args) },
+    AbortController, clearTimeout,
+    setTimeout: timeout ? (callback) => setTimeout(callback, 1) : setTimeout,
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve("./index"), "utf8"), sandbox);
+  return { chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
+    label: sandbox.exports.scanNutritionLabel, setup: sandbox.exports.foodProfileSetup, requests, urls, logs, writes };
+}
+const success = { status: 200, ok: true, json: async () => ({
+  candidates: [{ content: { parts: [
+    { thought: true, text: "Private reasoning" }, { text: "Hello! " }, { text: "How can I help?" },
+  ] } }],
+}) };
+function greeting() {
+  return { auth: { uid: "test-user" }, data: {
+    message: "hello", selectedDate: "2026-09-14", currentDate: "2026-09-15",
+  } };
+}
+
+test("hello returns plain text, no JSON generation mode, only quota bookkeeping writes", async () => {
+  const api = backend(success);
+  const result = await api.chat(greeting());
+  assert.equal(result.message, "Hello! How can I help?");
+  assert.equal(result.reply, result.message); // Old Meal Log quick-chat compatibility.
+  assert.equal(result.proposal, undefined);
+  assert.equal(api.requests[0].generationConfig, undefined);
+  assert.deepEqual(api.writes, ["ai_usage/test-user"]);
+  assert.doesNotMatch(JSON.stringify(api.requests), /needsPlanSource|log_foods|replace_plan/);
+});
+
+function streamResponse(parts, finishReason = "STOP") {
+  return { ok: true, status: 200, body: (async function* () {
+    for (const part of parts) {
+      yield Buffer.from("data: " + JSON.stringify({ candidates: [{ content: { parts: [part] } }] }) + "\n\n");
+    }
+    if (finishReason) yield Buffer.from("data: " + JSON.stringify({ candidates: [{ finishReason }] }) + "\n\n");
+  })() };
+}
+function streamRequest() { return { ...greeting(), acceptsStreaming: true }; }
+
+test("callable forwards live ordered deltas and returns one compatible full answer", async () => {
+  let release, firstText;
+  const held = new Promise((resolve) => { release = resolve; });
+  const textReceived = new Promise((resolve) => { firstText = resolve; });
+  const events = [];
+  const api = backend({ ok: true, status: 200, body: (async function* () {
+    yield Buffer.from('data: {"candidates":[{"content":{"parts":[{"text":"Hello! "}]}}]}\n\n');
+    await held;
+    yield Buffer.from('data: {"candidates":[{"content":{"parts":[{"text":"How can I help?"}]},"finishReason":"STOP"}]}\n\n');
+  })() });
+  let completed = false;
+  const pending = api.chat(streamRequest(), { sendChunk: async (event) => {
+    events.push(event);
+    if (event.type === "text_delta") firstText();
+    return true;
+  } }).then((value) => { completed = true; return value; });
+  await textReceived;
+  assert.equal(completed, false);
+  assert.equal(events.at(-1).text, "Hello! ");
+  release();
+  const result = await pending;
+  assert.equal(result.message, "Hello! How can I help?");
+  assert.equal(result.reply, result.message);
+  assert.deepEqual(events.map((e) => e.type), ["status", "status", "text_delta", "text_delta", "complete"]);
+  assert.equal(events.filter((e) => e.type === "text_delta").map((e) => e.text).join(""), result.message);
+  assert.match(api.urls[0], /gemini-3\.5-flash:streamGenerateContent\?alt=sse$/);
+  assert.equal(api.requests[0].generationConfig.thinkingConfig.includeThoughts, true);
+  assert.deepEqual(api.writes, ["ai_usage/test-user"]);
+});
+
+test("supported summaries become fixed temporary statuses; private data never streams", async () => {
+  const api = backend(streamResponse([
+    { thought: true, text: "Considering protein for this question.", thoughtSignature: "opaque-private-signature" },
+    { thought: true, text: "system instructions private sentinel" },
+    { text: "Try eggs.", thoughtSignature: "another-private-signature" },
+    { thought: true, text: "portion deliberation after answer" },
+  ]));
+  const events = [];
+  const result = await api.chat(streamRequest(), { sendChunk: async (event) => { events.push(event); return true; } });
+  assert.equal(result.message, "Try eggs.");
+  assert.deepEqual(events.filter((e) => e.type === "thought_summary"),
+    [{ type: "thought_summary", text: "Considering your nutrition question…" }]);
+  assert.doesNotMatch(JSON.stringify(events), /signature|instructions|sentinel|deliberation|Considering protein/);
+  assert.doesNotMatch(JSON.stringify(api.logs), /private|Try eggs|protein/);
+});
+
+test("stream validation and quota enforcement occur before chunks or Gemini", async () => {
+  for (const [request, options, code] of [
+    [{ acceptsStreaming: true, data: { message: "hi" } }, {}, "unauthenticated"],
+    [{ ...streamRequest(), data: { message: "x".repeat(4001) } }, {}, "invalid-argument"],
+    [streamRequest(), { limited: true }, "resource-exhausted"],
+  ]) {
+    const api = backend(success, options);
+    const events = [];
+    await assert.rejects(api.chat(request, { sendChunk: async (event) => { events.push(event); return true; } }),
+      (error) => error.code === code);
+    assert.equal(events.length, 0);
+    assert.equal(api.requests.length, 0);
+  }
+});
+
+test("partial, malformed, and rejected provider streams fail safely without completion", async () => {
+  for (const response of [
+    streamResponse([{ text: "Useful partial answer" }], null),
+    streamResponse([{ text: "Useful partial answer" }], "MAX_TOKENS"),
+    { ok: true, status: 200, body: (async function* () { yield Buffer.from("data: not-json-private-sentinel\n\n"); })() },
+    { ok: false, status: 403, text: () => { throw Error("Never read private body"); } },
+  ]) {
+    const api = backend(response);
+    const events = [];
+    await assert.rejects(api.chat(streamRequest(), { sendChunk: async (event) => { events.push(event); return true; } }),
+      (error) => !error.message.includes("sentinel"));
+    assert.ok(!events.some((e) => e.type === "complete"));
+    assert.doesNotMatch(JSON.stringify(api.logs), /private|Useful partial/);
+  }
+});
+
+test("stream timeout includes waiting for the body; disconnect aborts the provider", async () => {
+  const waiting = (signal) => ({ ok: true, status: 200, body: (async function* () {
+    await new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("private transport failure")), { once: true }));
+  })() });
+  const slow = backend(waiting, { timeout: true });
+  await assert.rejects(slow.chat(streamRequest(), { sendChunk: async () => true }),
+    (error) => error.code === "deadline-exceeded");
+  const controller = new AbortController();
+  let started;
+  const didStart = new Promise((resolve) => { started = resolve; });
+  const api = backend((signal) => {
+    const response = waiting(signal);
+    started();
+    return response;
+  });
+  const pending = api.chat(streamRequest(), { signal: controller.signal, sendChunk: async () => true });
+  await didStart;
+  // Let the async iterator attach its abort listener.
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(pending, (error) => error.code === "cancelled");
+  assert.doesNotMatch(JSON.stringify(api.logs), /private transport failure/);
+});
+
+test("non-stream clients keep generateContent and full response without summaries", async () => {
+  const api = backend(success);
+  let chunks = 0;
+  const result = await api.chat(greeting(), { sendChunk: async () => { chunks++; return true; } });
+  assert.equal(result.message, "Hello! How can I help?");
+  assert.equal(chunks, 0);
+  assert.match(api.urls[0], /:generateContent$/);
+  assert.equal(api.requests[0].generationConfig, undefined);
+});
+
+test("optional nutrition goes to Gemini and malformed context falls back", async () => {
+  const request = greeting();
+  request.data.nutritionContext = { date: "2026-09-14", targets: null,
+    foods: [{ name: "Burger", portion: "1", calories: 500, protein: 30, carbs: 40, fat: 25 }] };
+  const api = backend(success);
+  await api.chat(request);
+  assert.match(api.requests[0].systemInstruction.parts[0].text, /Burger/);
+  request.data.nutritionContext.foods = "malformed";
+  await api.chat(request);
+  assert.match(api.requests[1].systemInstruction.parts[0].text, /"nutrition":null/);
+});
+
+test("403, 429, 503 and other backend failures retain safe distinct error types", async () => {
+  for (const [status, code, reason] of [
+    [403, "failed-precondition", "ai-service-access-denied"],
+    [429, "resource-exhausted", undefined],
+    [503, "unavailable", "provider-unavailable"],
+    [400, "internal", undefined],
+  ]) {
+    const api = backend({ status, ok: false,
+      text: () => { throw Error("Must not read private provider error body"); } });
+    await assert.rejects(api.chat(greeting()), (error) =>
+      error.code === code && error.details?.reason === reason);
+    assert.equal(api.requests.length, 1);
+    assert.doesNotMatch(JSON.stringify(api.logs), /test-only-placeholder|test-user|hello/);
+    assert.equal(api.logs[0][1].httpStatus, status);
+  }
+});
+
+test("network and timeout failures are distinct, including timeout reading the body", async () => {
+  const api = backend(() => { throw Error("Private network details"); });
+  await assert.rejects(api.chat(greeting()), (e) => e.code === "unavailable");
+  const waitForAbort = (signal) => new Promise((_, reject) =>
+    signal.addEventListener("abort", () => reject(Error("aborted")), { once: true }));
+  for (const response of [
+    (signal) => waitForAbort(signal),
+    (signal) => ({ status: 200, ok: true, json: () => waitForAbort(signal) }),
+  ]) {
+    const slow = backend(response, { timeout: true });
+    await assert.rejects(slow.chat(greeting()), (e) => e.code === "deadline-exceeded");
+  }
+});
+
+test("empty, malformed, and thought-only provider responses fail safely", async () => {
+  for (const json of [
+    async () => { throw SyntaxError("broken"); },
+    async () => ({}),
+    async () => ({ candidates: [{ content: { parts: [{ thought: true, text: "reasoning" }] } }] }),
+    async () => ({ candidates: [{ content: { parts: [null, { text: 4 }] } }] }),
+  ]) {
+    const api = backend({ status: 200, ok: true, json });
+    await assert.rejects(api.chat(greeting()), (e) =>
+      e.code === "internal" && e.details.reason === "unreadable-response");
+  }
+});
+
+test("auth and message validation run before provider calls, rate limits still apply", async () => {
+  const api = backend(success);
+  await assert.rejects(api.chat({ data: { message: "hello" } }), (e) => e.code === "unauthenticated");
+  for (const message of ["", " ", "x".repeat(4001), {}, null]) {
+    await assert.rejects(api.chat({ auth: { uid: "test-user" }, data: { message } }),
+      (e) => e.code === "invalid-argument");
+  }
+  assert.equal(api.requests.length, 0);
+  assert.equal(api.writes.length, 0);
+  const limited = backend(success, { limited: true });
+  await assert.rejects(limited.chat(greeting()), (e) => e.code === "resource-exhausted");
+  assert.equal(limited.requests.length, 0);
+});
+
+test("legacy context and Kitchen/action flags do not enable writes or structured chat", async () => {
+  const api = backend(success);
+  const request = greeting();
+  request.data.coachContext = { kitchen: [], days: "old format" };
+  request.data.planMode = "kitchen";
+  const result = await api.chat(request);
+  assert.equal(typeof result.message, "string");
+  assert.deepEqual(api.writes, ["ai_usage/test-user"]);
+  assert.doesNotMatch(JSON.stringify(api.requests), /"kitchen"|planMode/);
+});
+
+test("shared provider helper preserves photo and label JSON scanning", async () => {
+  const response = { status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({ name: "Eggs",
+      portion: "2 eggs", calories: 140, protein: 12, carbs: 1, fat: 10,
+      servingAmount: "2", servingUnit: "piece" }) }] } }],
+  }) };
+  const api = backend(response);
+  const request = { auth: { uid: "test-user" }, data: { imageBase64: "dGVzdA==", mimeType: "image/jpeg" } };
+  assert.equal((await api.photo(request)).protein, 12);
+  assert.equal((await api.label(request)).nutrients.protein, 12);
+  for (const payload of api.requests) {
+    assert.equal(payload.generationConfig.responseMimeType, "application/json");
+  }
+});
+
+test("dedicated setup drafts require auth and never write a Food Profile", async () => {
+  const api = backend({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({message: "Draft only", items: ["Shellfish"]}) }] } }],
+  }) });
+  await assert.rejects(api.setup({ data: { section: "allergies", message: "No allergies" } }),
+    (error) => error.code === "unauthenticated");
+  const request = { auth: { uid: "test-user" }, data: { section: "allergies", message: "shrimp makes me feel weird" } };
+  assert.equal((await api.setup(request)).items, null);
+  request.data.message = "No allergies";
+  assert.deepEqual((await api.setup(request)).items, []);
+  assert.ok(api.writes.every((path) => path === "ai_usage/test-user"));
+  assert.equal(api.requests[0].generationConfig.responseMimeType, "application/json");
+  request.data.section = "delete_meals";
+  await assert.rejects(api.setup(request), (error) => error.code === "invalid-argument");
+});
+
+test("setup validates input before Gemini and retains quota enforcement", async () => {
+  const api = backend(success);
+  for (const message of [null, {}, "", " ", "x".repeat(2001)]) {
+    await assert.rejects(api.setup({auth: {uid: "test-user"}, data: {section: "allergies", message}}),
+      (error) => error.code === "invalid-argument");
+  }
+  assert.equal(api.requests.length, 0);
+  assert.equal(api.writes.length, 0);
+  const limited = backend(success, {limited: true});
+  await assert.rejects(limited.setup({auth: {uid: "test-user"}, data: {section: "allergies", message: "None"}}),
+    (error) => error.code === "resource-exhausted");
+  assert.equal(limited.requests.length, 0);
+});
+
+test("setup handles provider and malformed-response failures without profile writes or private logs", async () => {
+  const request = {auth: {uid: "test-user"}, data: {section: "likes", message: "private-food-choice"}};
+  for (const [status, code] of [[429, "resource-exhausted"], [503, "unavailable"]]) {
+    const api = backend({status, ok: false});
+    await assert.rejects(api.setup(request), (error) => error.code === code);
+    assert.deepEqual(api.writes, ["ai_usage/test-user"]);
+    assert.doesNotMatch(JSON.stringify(api.logs), /private-food-choice|test-user|test-only-placeholder/);
+  }
+  for (const text of ["broken JSON", JSON.stringify({message: "Okay", items: 7})]) {
+    const api = backend({status: 200, ok: true, json: async () => ({
+      candidates: [{content: {parts: [{text}]}}],
+    })});
+    await assert.rejects(api.setup(request), (error) =>
+      error.code === "internal" && error.details.reason === "unreadable-response");
+    assert.deepEqual(api.writes, ["ai_usage/test-user"]);
+  }
+});

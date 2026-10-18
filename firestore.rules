@@ -1,0 +1,98 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    match /users/{userId}/profile/{document=**} {
+      allow read, write: if isOwner(userId);
+    }
+
+    match /users/{userId}/onboarding/{document=**} {
+      allow read, write: if isOwner(userId);
+    }
+
+    match /users/{userId}/meal_logs/{document=**} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Private inventory. The dedicated grocery planner can use it; ordinary chat does not.
+    match /users/{userId}/kitchen/{document=**} {
+      allow read, write: if isOwner(userId);
+    }
+
+    // Bounded shopping runs; a completed transfer is immutable to queued edits.
+    match /users/{userId}/grocery_lists/{listId} {
+      function validRun() {
+        let data = request.resource.data;
+        return data.status in ['draft', 'shopping', 'completed']
+          && data.source in ['manual', 'ai']
+          && data.items is map && data.items.size() <= 80
+          && data.acceptedMeals is list && data.acceptedMeals.size() <= 9;
+      }
+      allow read, delete: if isOwner(userId);
+      allow create: if isOwner(userId) && validRun() && request.resource.data.status == 'draft';
+      allow update: if isOwner(userId) && validRun() && resource.data.status != 'completed';
+    }
+
+    // MacroTime's first-party meal database. Shared, so a record must never
+    // carry one person's Kitchen products, brands or portions; those live in
+    // that user's own plan. Records are created but never edited or deleted
+    // from a client, so one user cannot rewrite a recipe another is cooking.
+    match /meal_recipes/{recipeId} {
+      function isValidRecipe() {
+        let recipe = request.resource.data;
+        return isOwner(recipe.createdBy)
+          && recipe.name is string && recipe.name.size() > 0 && recipe.name.size() <= 160
+          && recipe.ingredients is list && recipe.ingredients.size() > 0
+          && recipe.ingredients.size() <= 12
+          && recipe.instructions is list && recipe.instructions.size() <= 30
+          && recipe.searchTokens is list && recipe.searchTokens.size() <= 30
+          && recipe.servings is int && recipe.servings >= 1 && recipe.servings <= 24
+          && recipe.baselineNutrition is map
+          && recipe.source in ['ai', 'user', 'imported'];
+      }
+
+      allow read: if request.auth != null;
+      allow create: if isValidRecipe();
+      allow update, delete: if false;
+    }
+
+    // MacroTime's own food database: foods users added because no public
+    // source had them. Readable by any signed-in user because search has to
+    // reach across everyone's submissions; the client shows a pending food
+    // only to whoever submitted it.
+    match /custom_foods/{foodId} {
+      function isValidSubmission() {
+        let food = request.resource.data;
+        return isOwner(food.submittedBy)
+          && food.name is string
+          && food.name.size() > 0
+          && food.name.size() <= 200
+          && food.calories is number && food.calories >= 0
+          && food.protein is number && food.protein >= 0
+          && food.carbs is number && food.carbs >= 0
+          && food.fat is number && food.fat >= 0
+          && food.searchTokens is list
+          && food.status in ['pending', 'approved'];
+      }
+
+      allow read: if request.auth != null;
+      allow create: if isValidSubmission();
+      // Edits and review decisions are not client operations.
+      allow update, delete: if false;
+    }
+
+    // Per-user AI call counters, written only by Cloud Functions through the
+    // Admin SDK. A client that could write here could reset its own limit.
+    match /ai_usage/{userId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
