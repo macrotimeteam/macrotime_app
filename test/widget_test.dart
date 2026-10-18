@@ -9,6 +9,8 @@ import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/main.dart' as app;
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 
 import 'support/load_app_fonts.dart';
 
@@ -17,7 +19,7 @@ const _messages = [
   'Dashboard coming soon',
   'AI Coach coming soon',
   'Meal Log coming soon',
-  'Kitchen & Grocery coming soon',
+  'Your kitchen is ready',
   'Profile coming soon',
 ];
 const _screenTypes = [
@@ -36,6 +38,7 @@ Finder _destination(int index) => find.byWidgetPredicate(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  setUp(() => SharedPreferencesAsyncPlatform.instance = _EmptyPreferences());
 
   testWidgets('startup opens the five-tab shell directly in portrait',
       (tester) async {
@@ -134,7 +137,20 @@ void main() {
         await tester.pumpAndSettle();
 
         final message = find.text(_messages[index]);
-        await tester.ensureVisible(message);
+        if (index == 3) {
+          await tester.scrollUntilVisible(
+            message,
+            120,
+            scrollable: find
+                .descendant(
+                  of: find.byType(KitchenScreen),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+        } else {
+          await tester.ensureVisible(message);
+        }
         await tester.pumpAndSettle();
         expect(message.hitTestable(), findsOneWidget);
         final bounds = tester.getRect(message);
@@ -148,4 +164,13 @@ void main() {
       }
     });
   }
+}
+
+final class _EmptyPreferences extends SharedPreferencesAsyncPlatform {
+  @override
+  Future<String?> getString(
+          String key, SharedPreferencesOptions options) async =>
+      null;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
