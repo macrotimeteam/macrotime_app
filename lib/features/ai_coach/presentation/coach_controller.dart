@@ -1,0 +1,155 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:macro_time/features/ai_coach/models/coach_context.dart';
+import 'package:macro_time/features/ai_coach/models/coach_message.dart';
+import 'package:macro_time/features/ai_coach/services/coach_client.dart';
+
+class CoachController extends ChangeNotifier {
+  CoachController(this.client,
+      {this.contextProvider, this.timeout = const Duration(seconds: 45)});
+  final CoachClient client;
+  final CoachContextProvider? contextProvider;
+  final Duration timeout;
+  final _messages = <CoachMessage>[];
+  List<CoachMessage> get messages => List.unmodifiable(_messages);
+  bool busy = false;
+  String status = 'Thinking…';
+  String? error;
+  var _id = 0;
+  var _request = 0;
+  var _disposed = false;
+  StreamSubscription<CoachEvent>? _subscription;
+  Timer? _timer;
+  String? _lastPrompt;
+  List<CoachMessage> _history = [];
+
+  bool send(String input) {
+    final text = input.trim();
+    if (_disposed ||
+        busy ||
+        text.isEmpty ||
+        text.length > 4000 ||
+        error != null) {
+      return false;
+    }
+    _history = List.of(_messages);
+    _lastPrompt = text;
+    _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
+    _messages.add(CoachMessage(
+        id: _id++,
+        role: CoachRole.assistant,
+        text: '',
+        state: CoachMessageState.pending));
+    _start();
+    return true;
+  }
+
+  void retry() {
+    if (_disposed || busy || error == null || _lastPrompt == null) return;
+    _replace('', CoachMessageState.pending);
+    _start();
+  }
+
+  void _replace(String text, CoachMessageState state) {
+    final previous = _messages.last;
+    _messages[_messages.length - 1] = CoachMessage(
+        id: previous.id, role: CoachRole.assistant, text: text, state: state);
+  }
+
+  void _start() {
+    busy = true;
+    error = null;
+    status = 'Thinking…';
+    final request = ++_request;
+    _timer = Timer(
+        timeout, () => _fail(request, 'Coach took too long. Please retry.'));
+    notifyListeners();
+    _listen(request);
+  }
+
+  Future<void> _listen(int request) async {
+    try {
+      var context = const CoachContext();
+      try {
+        context = await contextProvider?.load() ?? context;
+      } catch (_) {/* Optional context is unavailable. */}
+      if (!_active(request)) return;
+      _subscription = client.reply(_lastPrompt!, _history, context).listen(
+          (event) {
+            if (!_active(request)) return;
+            switch (event.kind) {
+              case CoachEventKind.status:
+                if (_messages.last.text.isEmpty) status = event.text;
+              case CoachEventKind.delta:
+                final text = _messages.last.text + event.text;
+                if (text.length > 64000) {
+                  _fail(request, 'The answer was too long. Please retry.');
+                  return;
+                }
+                _replace(text, CoachMessageState.pending);
+              case CoachEventKind.answer:
+                if (event.text.trim().isEmpty || event.text.length > 64000) {
+                  _fail(request,
+                      'Coach returned an unreadable response. Please retry.');
+                  return;
+                }
+                _replace(event.text, CoachMessageState.complete);
+                busy = false;
+                _timer?.cancel();
+                _subscription?.cancel();
+            }
+            notifyListeners();
+          },
+          onError: (Object failure) => _fail(
+              request,
+              failure is CoachFailure
+                  ? failure.message
+                  : 'Coach could not answer. Please retry.'),
+          onDone: () {
+            if (_active(request)) {
+              _fail(request, 'The answer was interrupted. Please retry.');
+            }
+          });
+    } catch (_) {
+      _fail(request, 'Coach could not connect. Please retry.');
+    }
+  }
+
+  bool _active(int request) => !_disposed && busy && request == _request;
+  void _fail(int request, String message) {
+    if (!_active(request)) return;
+    busy = false;
+    error = message;
+    _replace(_messages.last.text, CoachMessageState.failed);
+    _timer?.cancel();
+    _subscription?.cancel();
+    notifyListeners();
+  }
+
+  void cancel() {
+    if (!busy || _disposed) return;
+    _fail(_request, 'Response stopped. You can retry.');
+    ++_request;
+  }
+
+  void dismissFailure() {
+    if (busy || _disposed || error == null) return;
+    final user = _messages[_messages.length - 2];
+    _messages[_messages.length - 2] = CoachMessage(
+        id: user.id,
+        role: user.role,
+        text: user.text,
+        state: CoachMessageState.failed);
+    error = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    ++_request;
+    _timer?.cancel();
+    _subscription?.cancel();
+    super.dispose();
+  }
+}
