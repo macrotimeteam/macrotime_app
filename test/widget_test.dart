@@ -11,6 +11,7 @@ import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/main.dart' as app;
 
 import 'support/load_app_fonts.dart';
+import 'support/meal_log_directory.dart';
 
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
 const _messages = [
@@ -37,6 +38,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
 
+  setUp(() async {
+    final cleanup = await useTestMealLogDirectory();
+    addTearDown(cleanup);
+  });
+
   testWidgets('startup opens the five-tab shell directly in portrait',
       (tester) async {
     final platformCalls = <MethodCall>[];
@@ -51,7 +57,8 @@ void main() {
     );
 
     await app.main();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await settleNativeMeals(tester);
 
     expect(find.byType(MacroTimeApp), findsOneWidget);
     expect(find.byType(HomeShell), findsOneWidget);
@@ -76,6 +83,7 @@ void main() {
   testWidgets('tabs show the correct placeholder and retain their screens',
       (tester) async {
     await tester.pumpWidget(const MacroTimeApp());
+    await settleNativeMeals(tester);
     final originalElements = [
       for (final screenType in _screenTypes)
         tester.element(find.byType(screenType, skipOffstage: false)),
@@ -85,7 +93,11 @@ void main() {
       await tester.tap(_destination(index));
       await tester.pumpAndSettle();
 
-      expect(find.text(_messages[index]), findsOneWidget);
+      if (index == 2) {
+        expect(find.text('Daily nutrition'), findsOneWidget);
+      } else {
+        expect(find.text(_messages[index]), findsOneWidget);
+      }
       expect(
         find.descendant(
           of: find.byType(_screenTypes[index]),
@@ -121,6 +133,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
       await tester.pumpWidget(const MacroTimeApp());
+      await settleNativeMeals(tester);
       if (scale == 1.0) {
         final dashboardLabel = find.descendant(
           of: find.byType(NavigationBar),
@@ -133,7 +146,9 @@ void main() {
         await tester.tap(_destination(index));
         await tester.pumpAndSettle();
 
-        final message = find.text(_messages[index]);
+        final message = index == 2
+            ? find.text('Daily nutrition')
+            : find.text(_messages[index]);
         await tester.ensureVisible(message);
         await tester.pumpAndSettle();
         expect(message.hitTestable(), findsOneWidget);
