@@ -19,28 +19,43 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   final _scroll = ScrollController();
   final _inputFocus = FocusNode();
   bool _dismissedDuringDrag = false;
+  int? _dragPointer;
+  Offset? _dragOrigin;
+  bool _horizontalDrag = false;
 
-  bool _handleScroll(ScrollNotification notification) {
-    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
-      return false;
+  void _startDrag(PointerDownEvent event) {
+    if (_dragPointer != null) return;
+    _dragPointer = event.pointer;
+    _dragOrigin = event.position;
+    _dismissedDuringDrag = false;
+    _horizontalDrag = false;
+  }
+
+  void _observeDrag(PointerMoveEvent event) {
+    if (event.pointer != _dragPointer || _dragOrigin == null) return;
+    final movement = event.position - _dragOrigin!;
+    const threshold = 16.0;
+    if (movement.dx.abs() >= threshold &&
+        movement.dx.abs() >= movement.dy.abs()) {
+      _horizontalDrag = true;
     }
-    if (notification is ScrollStartNotification &&
-        notification.dragDetails != null) {
-      _dismissedDuringDrag = false;
-    }
-    final drag = switch (notification) {
-      ScrollUpdateNotification(:final dragDetails) => dragDetails,
-      OverscrollNotification(:final dragDetails) => dragDetails,
-      _ => null,
-    };
-    // Use finger movement, including drags against either scroll boundary.
+    // Observe raw movement without competing with scrolling or text selection.
     if (_inputFocus.hasFocus &&
         !_dismissedDuringDrag &&
-        (drag?.primaryDelta ?? 0) > 0) {
+        !_horizontalDrag &&
+        movement.dy >= threshold &&
+        movement.dy > movement.dx.abs()) {
       _dismissedDuringDrag = true;
-      _inputFocus.unfocus();
+      FocusScope.of(context).unfocus();
     }
-    return false;
+  }
+
+  void _endDrag(PointerEvent event) {
+    if (event.pointer != _dragPointer) return;
+    _dragPointer = null;
+    _dragOrigin = null;
+    _dismissedDuringDrag = false;
+    _horizontalDrag = false;
   }
 
   @override
@@ -102,14 +117,17 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                         style: AppFonts.sectionHeading))),
           ])),
       Expanded(
-          child: NotificationListener<ScrollNotification>(
-              onNotification: _handleScroll,
+          child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: _startDrag,
+              onPointerMove: _observeDrag,
+              onPointerUp: _endDrag,
+              onPointerCancel: _endDrag,
               child: ListView(
                   controller: _scroll,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
                   keyboardDismissBehavior:
                       ScrollViewKeyboardDismissBehavior.manual,
-                  physics: const AlwaysScrollableScrollPhysics(),
                   children: [
                     if (_coach.messages.isEmpty)
                       const Padding(

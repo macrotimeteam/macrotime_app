@@ -39,25 +39,28 @@ class FakeResult implements HttpsCallableResult<Object?> {
 
 Future<void> tick() => Future<void>.delayed(Duration.zero);
 
+class ConversationFixture extends CoachController {
+  ConversationFixture(this.fixture) : super(FakeClient());
+  final List<CoachMessage> fixture;
+  @override
+  List<CoachMessage> get messages => fixture;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
-  for (final longConversation in [false, true]) {
+  for (final messageCount in [0, 1, 2, 24]) {
+    final longConversation = messageCount == 24;
     testWidgets(
-        'only downward finger drags dismiss keyboard (${longConversation ? 'scrollable' : 'short'} chat)',
+        'only downward finger drags dismiss keyboard ($messageCount messages)',
         (tester) async {
-      final fake = FakeClient();
-      final controller = CoachController(fake);
+      final controller = ConversationFixture(List.generate(
+          messageCount,
+          (i) => CoachMessage(
+              id: i,
+              role: i.isEven ? CoachRole.user : CoachRole.assistant,
+              text: 'Message $i with nutrition advice.')));
       addTearDown(controller.dispose);
-      if (longConversation) {
-        for (var i = 0; i < 12; i++) {
-          controller.send('Question $i');
-          await tester.pump();
-          fake.streams.last.add(CoachEvent(
-              CoachEventKind.answer, 'Answer $i with nutrition advice.'));
-          await tester.pump();
-        }
-      }
       await tester.pumpWidget(MaterialApp(
           theme: AppTheme.light,
           home: Scaffold(body: AiCoachScreen(controller: controller))));
@@ -68,11 +71,20 @@ void main() {
               .first)
           .position;
       if (longConversation) position.jumpTo(position.maxScrollExtent / 2);
+      if (!longConversation) expect(position.maxScrollExtent, 0);
       await tester.tap(find.byType(TextField));
       await tester.pump();
       final focus = tester.widget<TextField>(find.byType(TextField)).focusNode!;
       expect(focus.hasFocus, true);
       expect(tester.testTextInput.isVisible, true);
+      final gesture = await tester.startGesture(tester.getCenter(list));
+      await gesture.moveBy(const Offset(0, 8));
+      await tester.pump();
+      expect(focus.hasFocus, true);
+      await gesture.cancel();
+      await tester.drag(list, const Offset(100, 10));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, true);
       final beforeUp = position.pixels;
       await tester.drag(list, const Offset(0, -100));
       await tester.pumpAndSettle();
@@ -87,6 +99,10 @@ void main() {
       if (longConversation) expect(position.pixels, lessThan(beforeDown));
       await tester.tap(find.byType(TextField));
       await tester.pump();
+      await tester.drag(list, const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, true);
+      expect(tester.testTextInput.isVisible, true);
       await tester.enterText(find.byType(TextField), 'Still typing normally');
       expect(focus.hasFocus, true);
       expect(tester.testTextInput.isVisible, true);
