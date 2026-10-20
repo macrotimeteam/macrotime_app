@@ -42,6 +42,86 @@ Future<void> tick() => Future<void>.delayed(Duration.zero);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  for (final longConversation in [false, true]) {
+    testWidgets(
+        'only downward finger drags dismiss keyboard (${longConversation ? 'scrollable' : 'short'} chat)',
+        (tester) async {
+      final fake = FakeClient();
+      final controller = CoachController(fake);
+      addTearDown(controller.dispose);
+      if (longConversation) {
+        for (var i = 0; i < 12; i++) {
+          controller.send('Question $i');
+          await tester.pump();
+          fake.streams.last.add(CoachEvent(
+              CoachEventKind.answer, 'Answer $i with nutrition advice.'));
+          await tester.pump();
+        }
+      }
+      await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(body: AiCoachScreen(controller: controller))));
+      final list = find.byType(ListView);
+      final position = tester
+          .state<ScrollableState>(find
+              .descendant(of: list, matching: find.byType(Scrollable))
+              .first)
+          .position;
+      if (longConversation) position.jumpTo(position.maxScrollExtent / 2);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      final focus = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+      expect(focus.hasFocus, true);
+      expect(tester.testTextInput.isVisible, true);
+      final beforeUp = position.pixels;
+      await tester.drag(list, const Offset(0, -100));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, true);
+      expect(tester.testTextInput.isVisible, true);
+      if (longConversation) expect(position.pixels, greaterThan(beforeUp));
+      final beforeDown = position.pixels;
+      await tester.drag(list, const Offset(0, 100));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, false);
+      expect(tester.testTextInput.isVisible, false);
+      if (longConversation) expect(position.pixels, lessThan(beforeDown));
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'Still typing normally');
+      expect(focus.hasFocus, true);
+      expect(tester.testTextInput.isVisible, true);
+      expect(find.text('Still typing normally'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+  testWidgets(
+      'message bubbles retain content and alignment without sender labels',
+      (tester) async {
+    final fake = FakeClient();
+    final controller = CoachController(fake);
+    addTearDown(controller.dispose);
+    controller.send('Lunch ideas?');
+    await tester.pump();
+    fake.streams.last
+        .add(const CoachEvent(CoachEventKind.answer, 'Try a lentil bowl.'));
+    await tester.pump();
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(body: AiCoachScreen(controller: controller))));
+    expect(find.text('You'), findsNothing);
+    expect(find.text('Coach'), findsNothing);
+    for (final entry in {
+      'Lunch ideas?': Alignment.centerRight,
+      'Try a lentil bowl.': Alignment.centerLeft
+    }.entries) {
+      expect(find.text(entry.key), findsOneWidget);
+      final alignment = tester.widget<Align>(find
+          .ancestor(of: find.text(entry.key), matching: find.byType(Align))
+          .first);
+      expect(alignment.alignment, entry.value);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
   test('empty and rapid sends are rejected; streaming replaces one response',
       () async {
     final fake = FakeClient();

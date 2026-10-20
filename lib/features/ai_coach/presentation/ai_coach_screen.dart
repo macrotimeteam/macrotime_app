@@ -17,6 +17,32 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   late final CoachController _coach;
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  final _inputFocus = FocusNode();
+  bool _dismissedDuringDrag = false;
+
+  bool _handleScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _dismissedDuringDrag = false;
+    }
+    final drag = switch (notification) {
+      ScrollUpdateNotification(:final dragDetails) => dragDetails,
+      OverscrollNotification(:final dragDetails) => dragDetails,
+      _ => null,
+    };
+    // Use finger movement, including drags against either scroll boundary.
+    if (_inputFocus.hasFocus &&
+        !_dismissedDuringDrag &&
+        (drag?.primaryDelta ?? 0) > 0) {
+      _dismissedDuringDrag = true;
+      _inputFocus.unfocus();
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -55,6 +81,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
       _coach.cancel();
     }
     _input.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -75,86 +102,88 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                         style: AppFonts.sectionHeading))),
           ])),
       Expanded(
-          child: ListView(
-              controller: _scroll,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              children: [
-            if (_coach.messages.isEmpty)
-              const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 28, horizontal: 8),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('How can I help?', style: AppFonts.sectionHeading),
-                        SizedBox(height: 12),
-                        Text(
-                            'Ask about nutrition, portions or ideas for your next meal.',
-                            style: AppFonts.body),
-                        SizedBox(height: 16),
-                        Text('Coach uses your signed-in MacroTime session.'),
-                      ])),
-            for (final message in _coach.messages)
-              Padding(
-                  key: ValueKey(message.id),
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Align(
-                      alignment: message.role == CoachRole.user
-                          ? Alignment.centerRight
-                          : Alignment.centerLeft,
-                      child: Container(
-                          constraints: const BoxConstraints(maxWidth: 560),
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                              color: message.role == CoachRole.user
-                                  ? AppColors.pine
-                                  : Colors.white,
-                              borderRadius: BorderRadius.circular(18)),
+          child: NotificationListener<ScrollNotification>(
+              onNotification: _handleScroll,
+              child: ListView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.manual,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    if (_coach.messages.isEmpty)
+                      const Padding(
+                          padding:
+                              EdgeInsets.symmetric(vertical: 28, horizontal: 8),
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
+                                Text('How can I help?',
+                                    style: AppFonts.sectionHeading),
+                                SizedBox(height: 12),
                                 Text(
-                                    message.role == CoachRole.user
-                                        ? 'You'
-                                        : 'Coach',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: message.role == CoachRole.user
-                                            ? Colors.white
-                                            : AppColors.pine)),
-                                const SizedBox(height: 6),
-                                if (message.text.isNotEmpty)
-                                  SelectableText(message.text,
-                                      style: AppFonts.body.copyWith(
-                                          color: message.role == CoachRole.user
-                                              ? Colors.white
-                                              : AppColors.charcoal)),
-                                if (message.state == CoachMessageState.pending)
-                                  Semantics(
-                                      liveRegion: true,
-                                      child: Text(message.text.isEmpty
-                                          ? _coach.status
-                                          : 'Receiving answer…')),
-                                if (message.state == CoachMessageState.failed)
-                                  const Text('Response incomplete'),
-                              ])))),
-            if (_coach.error != null)
-              Semantics(
-                  liveRegion: true,
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(_coach.error!, style: AppFonts.body),
-                        Wrap(spacing: 12, children: [
-                          TextButton(
-                              onPressed: _coach.retry,
-                              child: const Text('Retry')),
-                          TextButton(
-                              onPressed: _coach.dismissFailure,
-                              child: const Text('Ask something else')),
-                        ]),
-                      ])),
-          ])),
+                                    'Ask about nutrition, portions or ideas for your next meal.',
+                                    style: AppFonts.body),
+                                SizedBox(height: 16),
+                                Text(
+                                    'Coach uses your signed-in MacroTime session.'),
+                              ])),
+                    for (final message in _coach.messages)
+                      Padding(
+                          key: ValueKey(message.id),
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Align(
+                              alignment: message.role == CoachRole.user
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: Container(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 560),
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                      color: message.role == CoachRole.user
+                                          ? AppColors.pine
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(18)),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (message.text.isNotEmpty)
+                                          SelectableText(message.text,
+                                              style: AppFonts.body.copyWith(
+                                                  color: message.role ==
+                                                          CoachRole.user
+                                                      ? Colors.white
+                                                      : AppColors.charcoal)),
+                                        if (message.state ==
+                                            CoachMessageState.pending)
+                                          Semantics(
+                                              liveRegion: true,
+                                              child: Text(message.text.isEmpty
+                                                  ? _coach.status
+                                                  : 'Receiving answer…')),
+                                        if (message.state ==
+                                            CoachMessageState.failed)
+                                          const Text('Response incomplete'),
+                                      ])))),
+                    if (_coach.error != null)
+                      Semantics(
+                          liveRegion: true,
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(_coach.error!, style: AppFonts.body),
+                                Wrap(spacing: 12, children: [
+                                  TextButton(
+                                      onPressed: _coach.retry,
+                                      child: const Text('Retry')),
+                                  TextButton(
+                                      onPressed: _coach.dismissFailure,
+                                      child: const Text('Ask something else')),
+                                ]),
+                              ])),
+                  ]))),
       if (_coach.busy)
         TextButton.icon(
             onPressed: _coach.cancel,
@@ -165,6 +194,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             Expanded(
                 child: TextField(
+                    focusNode: _inputFocus,
                     controller: _input,
                     minLines: 1,
                     maxLines: 4,
