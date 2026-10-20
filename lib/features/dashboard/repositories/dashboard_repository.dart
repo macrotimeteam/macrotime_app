@@ -4,16 +4,20 @@ abstract class DashboardRepository {
   Future<DashboardSummary> load(DateTime date);
 }
 
-/// Deterministic, in-memory fixtures. No Firebase, accounts, or device storage.
-/// This adapter is deliberately local to Dashboard, not a shared domain API.
 class SampleDashboardRepository implements DashboardRepository {
   const SampleDashboardRepository();
+
+  // Reuse one sample total per date in both daily and weekly summaries.
+  // day % 3 selects index 0, 1, or 2 from these sample values.
+  int _caloriesFor(DateTime date) => [1460, 1720, 1280][date.day % 3];
 
   @override
   Future<DashboardSummary> load(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
     final variant = day.day % 3;
-    final calories = [1460, 1720, 1280][variant];
+    //before with AI help i used final calories = [1460, 1720, 1280][variant];, but i figured that that needed to
+    //be altered so the selected day uses the same calculation as the history chart.
+    final calories = _caloriesFor(day);
     return DashboardSummary(
       date: day,
       energy: NutrientSummary('Calories', calories, 2200, 'kcal'),
@@ -49,10 +53,8 @@ class SampleDashboardRepository implements DashboardRepository {
       ],
       week: List.generate(7, (index) {
         final d = DateTime(day.year, day.month, day.day - 6 + index);
-        return DayActivity(
-          d,
-          index == 6 ? calories : [1860, 2100, 1940, 2250, 1780, 2020][index],
-        );
+        // i want to use the date itself and not the positon for displaying week
+        return DayActivity(d, _caloriesFor(d));
       }),
     );
   }
