@@ -5,25 +5,37 @@ const MAX_ANSWER = 64000;
 const MAX_DELTA = 16000;
 
 function unreadable() {
-  return new HttpsError("internal",
-    "The AI Coach response was interrupted. Please try again.",
-    { reason: "unreadable-response" });
+  return new HttpsError(
+    "internal",
+    "The AI Coach response was interrupted. Please try again!",
+    { reason: "unreadable-response" },
+  );
 }
 
 // Only documented, provider-generated thought summaries enter this classifier.
 // Its output is fixed product copy: provider prose, signatures, instructions,
 // and raw reasoning never leave the server or enter history/logs.
 function summaryStatus(summary) {
-  if (/system|developer|instruction|prompt|signature|token|json|tool|secret|api.?key|chain.of.thought/i.test(summary)) {
+  if (
+    /system|developer|instruction|prompt|signature|token|json|tool|secret|api.?key|chain.of.thought/i.test(
+      summary,
+    )
+  ) {
     return null;
   }
   if (/\b(portion|serving|quantity|quantities|amounts)\b/i.test(summary)) {
     return "Considering portion sizes…";
   }
-  if (/\b(meals?|recipes?|breakfast|lunch|dinner|food options)\b/i.test(summary)) {
+  if (
+    /\b(meals?|recipes?|breakfast|lunch|dinner|food options)\b/i.test(summary)
+  ) {
     return "Considering meal options…";
   }
-  if (/\b(nutrition|macros?|protein|carbohydrates?|calories|dietary)\b/i.test(summary)) {
+  if (
+    /\b(nutrition|macros?|protein|carbohydrates?|calories|dietary)\b/i.test(
+      summary,
+    )
+  ) {
     return "Considering your nutrition question…";
   }
   if (/\b(answer|response|explanation)\b/i.test(summary)) {
@@ -38,17 +50,35 @@ function summaryStatus(summary) {
 async function readGeminiStream(body, emit) {
   if (!body?.[Symbol.asyncIterator]) throw unreadable();
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let buffer = "", answer = "", summaries = "", lastSummary = "";
-  let received = 0, events = 0, finished = false;
+  let buffer = "",
+    answer = "",
+    summaries = "",
+    lastSummary = "";
+  let received = 0,
+    events = 0,
+    finished = false;
   const parseEvent = async (frame) => {
-    const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+    const data = frame
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).replace(/^ /, ""))
+      .join("\n");
     if (!data || data === "[DONE]") return;
     if (++events > 2048) throw unreadable();
     let decoded;
-    try { decoded = JSON.parse(data); } catch (_) { throw unreadable(); }
-    if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) ||
-        decoded.error || decoded.promptFeedback?.blockReason) throw unreadable();
+    try {
+      decoded = JSON.parse(data);
+    } catch (_) {
+      throw unreadable();
+    }
+    if (
+      !decoded ||
+      typeof decoded !== "object" ||
+      Array.isArray(decoded) ||
+      decoded.error ||
+      decoded.promptFeedback?.blockReason
+    )
+      throw unreadable();
     const candidate = decoded.candidates?.[0];
     if (!candidate) return; // Usage-only chunks are allowed.
     if (finished) throw unreadable();
@@ -69,10 +99,14 @@ async function readGeminiStream(body, emit) {
       if (answer.length + part.text.length > MAX_ANSWER) throw unreadable();
       answer += part.text;
       summaries = "";
-      for (let offset = 0; offset < part.text.length;) {
+      for (let offset = 0; offset < part.text.length; ) {
         let end = Math.min(offset + MAX_DELTA, part.text.length);
         // Do not split UTF-16 surrogate pairs between callable chunks.
-        if (end < part.text.length && /[\uD800-\uDBFF]/.test(part.text[end - 1])) end--;
+        if (
+          end < part.text.length &&
+          /[\uD800-\uDBFF]/.test(part.text[end - 1])
+        )
+          end--;
         await emit({ type: "text_delta", text: part.text.slice(offset, end) });
         offset = end;
       }
