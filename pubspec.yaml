@@ -1,7 +1,7 @@
 name: macro_time
 description: "A private Flutter starting app for the MacroTime team project."
 publish_to: 'none'
-version: 1.0.0+12
+version: 1.0.1+12
 
 environment:
   sdk: ^3.5.4
