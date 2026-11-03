@@ -24,6 +24,9 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  static final _firstDate = DateTime(2020);
+  static final _lastDate = DateTime(2100);
+
   late DateTime _date;
   DashboardSummary? _summary;
   DashboardPreview _preview = DashboardPreview.sample;
@@ -70,8 +73,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final chosen = await showDatePicker(
       context: context,
       initialDate: _date,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
+      firstDate: _firstDate,
+      lastDate: _lastDate,
     );
     if (chosen != null && mounted) _selectDate(chosen);
   }
@@ -189,9 +192,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       children: [
                         IconButton(
                           tooltip: 'Previous day',
-                          onPressed: () => _selectDate(
-                            DateTime(_date.year, _date.month, _date.day - 1),
-                          ),
+                          onPressed: _date.isAfter(_firstDate)
+                              ? () => _selectDate(
+                                    DateTime(
+                                      _date.year,
+                                      _date.month,
+                                      _date.day - 1,
+                                    ),
+                                  )
+                              : null,
                           icon: const Icon(Icons.chevron_left_rounded),
                         ),
                         Expanded(
@@ -209,9 +218,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         IconButton(
                           tooltip: 'Next day',
-                          onPressed: () => _selectDate(
-                            DateTime(_date.year, _date.month, _date.day + 1),
-                          ),
+                          onPressed: _date.isBefore(_lastDate)
+                              ? () => _selectDate(
+                                    DateTime(
+                                      _date.year,
+                                      _date.month,
+                                      _date.day + 1,
+                                    ),
+                                  )
+                              : null,
                           icon: const Icon(Icons.chevron_right_rounded),
                         ),
                       ],
