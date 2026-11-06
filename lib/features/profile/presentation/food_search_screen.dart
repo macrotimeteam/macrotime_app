@@ -3,10 +3,10 @@ import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/profile/presentation/food_form_screen.dart';
+import 'package:macro_time/features/profile/data/food_repository.dart';
 
 class FoodSearchScreen extends StatefulWidget {
-  final InMemoryFoodRepository? repository;
-
+  final FoodRepository? repository;
   const FoodSearchScreen({super.key, this.repository});
 
   @override
@@ -14,7 +14,7 @@ class FoodSearchScreen extends StatefulWidget {
 }
 
 class _FoodSearchScreenState extends State<FoodSearchScreen> {
-  late final InMemoryFoodRepository repository;
+  late final FoodRepository repository;
   final TextEditingController searchController = TextEditingController();
 
   List<FoodRecord> results = [];

@@ -59,12 +59,21 @@ void main() {
 
     await tester.ensureVisible(find.text('Save Food'));
     await tester.pumpAndSettle();
+
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -250),
+    );
+
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('Save Food'));
     await tester.pumpAndSettle();
 
     List<FoodRecord> foods = await repository.searchFoods('Greek Yogurt');
 
     expect(foods.length, 1);
+    expect(foods.first.name, 'Greek Yogurt');
     expect(foods.first.calories, 100);
     expect(foods.first.protein, 15);
     expect(tester.takeException(), isNull);
@@ -96,6 +105,8 @@ void main() {
 
     await tester.pumpAndSettle();
 
+    expect(find.text('Edit Food'), findsOneWidget);
+
     await tester.enterText(
       find.widgetWithText(TextField, 'Calories'),
       '120',
@@ -103,12 +114,23 @@ void main() {
 
     await tester.ensureVisible(find.text('Save Food'));
     await tester.pumpAndSettle();
+
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -250),
+    );
+
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('Save Food'));
     await tester.pumpAndSettle();
 
     FoodRecord? result = await repository.getFoodById('food1');
 
-    expect(result?.calories, 120);
+    expect(result, isNotNull);
+    expect(result!.name, 'Greek Yogurt');
+    expect(result.calories, 120);
+    expect(result.servingSize, 170);
     expect(repository.foods.length, 1);
     expect(tester.takeException(), isNull);
   });
