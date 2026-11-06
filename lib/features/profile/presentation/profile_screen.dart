@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
-import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
 import 'package:macro_time/features/profile/data/in_memory_profile_repository.dart';
+import 'package:macro_time/features/profile/data/local_food_repository.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
@@ -17,7 +17,8 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final InMemoryProfileRepository repository = InMemoryProfileRepository();
-  static final InMemoryFoodRepository foodRepository = InMemoryFoodRepository();
+  static final LocalFoodRepository foodRepository = LocalFoodRepository();
+
   final String userId = 'demo_user';
 
   final TextEditingController allergiesController = TextEditingController();
