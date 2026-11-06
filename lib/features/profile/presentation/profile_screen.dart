@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-
+import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
@@ -220,6 +220,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   'Manage your food preferences and daily nutrition goals.',
                   style: AppFonts.body.copyWith(
                     color: AppColors.charcoal,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const FoodSearchScreen(),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.search),
+                    label: const Text('Search Food Database'),
                   ),
                 ),
                 sectionTitle('Food Preferences', Icons.restaurant_outlined),

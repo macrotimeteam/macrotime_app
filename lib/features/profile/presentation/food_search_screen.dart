@@ -1,0 +1,181 @@
+import 'package:flutter/material.dart';
+import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
+import 'package:macro_time/features/profile/models/food_record.dart';
+
+class FoodSearchScreen extends StatefulWidget {
+  const FoodSearchScreen({super.key});
+
+  @override
+  State<FoodSearchScreen> createState() => _FoodSearchScreenState();
+}
+
+class _FoodSearchScreenState extends State<FoodSearchScreen> {
+  final InMemoryFoodRepository repository = InMemoryFoodRepository();
+  final TextEditingController searchController = TextEditingController();
+
+  List<FoodRecord> results = [];
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    loadFoods();
+  }
+
+  Future<void> loadFoods() async {
+    await repository.saveFood(
+      FoodRecord(
+        id: 'chicken1',
+        name: 'Chicken Breast',
+        type: 'generic',
+        servingSize: 100,
+        servingUnit: 'g',
+        calories: 165,
+        protein: 31,
+        carbs: 0,
+        fat: 3.6,
+        preparationState: 'cooked',
+      ),
+    );
+
+    await repository.saveFood(
+      FoodRecord(
+        id: 'salmon1',
+        name: 'Salmon',
+        type: 'generic',
+        servingSize: 100,
+        servingUnit: 'g',
+        calories: 208,
+        protein: 20.4,
+        carbs: 0,
+        fat: 13.4,
+        preparationState: 'cooked',
+      ),
+    );
+
+    await repository.saveFood(
+      FoodRecord(
+        id: 'rice1',
+        name: 'White Rice',
+        type: 'generic',
+        servingSize: 100,
+        servingUnit: 'g',
+        calories: 130,
+        protein: 2.7,
+        carbs: 28,
+        fat: 0.3,
+        preparationState: 'cooked',
+      ),
+    );
+
+    await searchFoods();
+  }
+
+  Future<void> searchFoods() async {
+    String search = searchController.text;
+
+    List<FoodRecord> foods = await repository.searchFoods(search);
+
+    if (!mounted) return;
+
+    setState(() {
+      results = foods;
+      loading = false;
+    });
+  }
+
+  Widget foodCard(FoodRecord food) {
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              food.name,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${food.servingSize} ${food.servingUnit} • ${food.type}',
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Calories: ${food.calories?.toString() ?? 'Unknown'}',
+            ),
+            Text(
+              'Protein: ${food.protein?.toString() ?? 'Unknown'} g',
+            ),
+            Text(
+              'Carbs: ${food.carbs?.toString() ?? 'Unknown'} g',
+            ),
+            Text(
+              'Fat: ${food.fat?.toString() ?? 'Unknown'} g',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.ivory,
+      appBar: AppBar(
+        title: const Text('Food Search'),
+        backgroundColor: AppColors.ivory,
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            children: [
+              TextField(
+                controller: searchController,
+                onChanged: (value) {
+                  searchFoods();
+                },
+                decoration: const InputDecoration(
+                  labelText: 'Search Foods',
+                  hintText: 'Chicken, Salmon, Rice...',
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
+                  filled: true,
+                  fillColor: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 20),
+              Expanded(
+                child: loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : results.isEmpty
+                        ? const Center(
+                            child: Text('No foods found'),
+                          )
+                        : ListView.builder(
+                            itemCount: results.length,
+                            itemBuilder: (context, index) {
+                              return foodCard(results[index]);
+                            },
+                          ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    searchController.dispose();
+    super.dispose();
+  }
+}
