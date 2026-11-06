@@ -2,16 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
+import 'package:macro_time/features/profile/presentation/food_form_screen.dart';
 
 class FoodSearchScreen extends StatefulWidget {
-  const FoodSearchScreen({super.key});
+  final InMemoryFoodRepository? repository;
+
+  const FoodSearchScreen({super.key, this.repository});
 
   @override
   State<FoodSearchScreen> createState() => _FoodSearchScreenState();
 }
 
 class _FoodSearchScreenState extends State<FoodSearchScreen> {
-  final InMemoryFoodRepository repository = InMemoryFoodRepository();
+  late final InMemoryFoodRepository repository;
   final TextEditingController searchController = TextEditingController();
 
   List<FoodRecord> results = [];
@@ -20,54 +23,61 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
   @override
   void initState() {
     super.initState();
+    repository = widget.repository ?? InMemoryFoodRepository();
     loadFoods();
   }
 
   Future<void> loadFoods() async {
-    await repository.saveFood(
-      FoodRecord(
-        id: 'chicken1',
-        name: 'Chicken Breast',
-        type: 'generic',
-        servingSize: 100,
-        servingUnit: 'g',
-        calories: 165,
-        protein: 31,
-        carbs: 0,
-        fat: 3.6,
-        preparationState: 'cooked',
-      ),
-    );
+    if (await repository.getFoodById('chicken1') == null) {
+      await repository.saveFood(
+        FoodRecord(
+          id: 'chicken1',
+          name: 'Chicken Breast',
+          type: 'generic',
+          servingSize: 100,
+          servingUnit: 'g',
+          calories: 165,
+          protein: 31,
+          carbs: 0,
+          fat: 3.6,
+          preparationState: 'cooked',
+        ),
+      );
+    }
 
-    await repository.saveFood(
-      FoodRecord(
-        id: 'salmon1',
-        name: 'Salmon',
-        type: 'generic',
-        servingSize: 100,
-        servingUnit: 'g',
-        calories: 208,
-        protein: 20.4,
-        carbs: 0,
-        fat: 13.4,
-        preparationState: 'cooked',
-      ),
-    );
+    if (await repository.getFoodById('salmon1') == null) {
+      await repository.saveFood(
+        FoodRecord(
+          id: 'salmon1',
+          name: 'Salmon',
+          type: 'generic',
+          servingSize: 100,
+          servingUnit: 'g',
+          calories: 208,
+          protein: 20.4,
+          carbs: 0,
+          fat: 13.4,
+          preparationState: 'cooked',
+        ),
+      );
+    }
 
-    await repository.saveFood(
-      FoodRecord(
-        id: 'rice1',
-        name: 'White Rice',
-        type: 'generic',
-        servingSize: 100,
-        servingUnit: 'g',
-        calories: 130,
-        protein: 2.7,
-        carbs: 28,
-        fat: 0.3,
-        preparationState: 'cooked',
-      ),
-    );
+    if (await repository.getFoodById('rice1') == null) {
+      await repository.saveFood(
+        FoodRecord(
+          id: 'rice1',
+          name: 'White Rice',
+          type: 'generic',
+          servingSize: 100,
+          servingUnit: 'g',
+          calories: 130,
+          protein: 2.7,
+          carbs: 28,
+          fat: 0.3,
+          preparationState: 'cooked',
+        ),
+      );
+    }
 
     await searchFoods();
   }
@@ -85,40 +95,62 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
     });
   }
 
+  Future<void> openFoodForm({FoodRecord? food}) async {
+    bool? saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => FoodFormScreen(
+          repository: repository,
+          food: food,
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      await searchFoods();
+    }
+  }
+
   Widget foodCard(FoodRecord food) {
     return Card(
       color: Colors.white,
       margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              food.name,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+      child: InkWell(
+        onTap: () {
+          openFoodForm(food: food);
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                food.name,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${food.servingSize} ${food.servingUnit} • ${food.type}',
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Calories: ${food.calories?.toString() ?? 'Unknown'}',
-            ),
-            Text(
-              'Protein: ${food.protein?.toString() ?? 'Unknown'} g',
-            ),
-            Text(
-              'Carbs: ${food.carbs?.toString() ?? 'Unknown'} g',
-            ),
-            Text(
-              'Fat: ${food.fat?.toString() ?? 'Unknown'} g',
-            ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                '${food.servingSize} ${food.servingUnit} • ${food.type}',
+              ),
+              if (food.brand != null) Text('Brand: ${food.brand}'),
+              const SizedBox(height: 8),
+              Text(
+                'Calories: ${food.calories?.toString() ?? 'Unknown'}',
+              ),
+              Text(
+                'Protein: ${food.protein?.toString() ?? 'Unknown'} g',
+              ),
+              Text(
+                'Carbs: ${food.carbs?.toString() ?? 'Unknown'} g',
+              ),
+              Text(
+                'Fat: ${food.fat?.toString() ?? 'Unknown'} g',
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -131,6 +163,15 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
       appBar: AppBar(
         title: const Text('Food Search'),
         backgroundColor: AppColors.ivory,
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () {
+          openFoodForm();
+        },
+        backgroundColor: AppColors.pine,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('Add Food'),
       ),
       body: SafeArea(
         child: Padding(
