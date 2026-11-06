@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
+import 'package:macro_time/features/profile/presentation/barcode_scanner_screen.dart';
 
 class FoodFormScreen extends StatefulWidget {
   final InMemoryFoodRepository repository;
@@ -134,6 +135,72 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
         },
       ),
     );
+  }
+
+  Widget barcodeField() {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: barcodeController,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          labelText: 'Barcode (optional)',
+          border: const OutlineInputBorder(),
+          filled: true,
+          fillColor: Colors.white,
+          suffixIcon: IconButton(
+            tooltip: 'Scan Barcode',
+            icon: const Icon(Icons.camera_alt_outlined),
+            onPressed: openBarcodeScanner,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> openBarcodeScanner() async {
+    String? barcode = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const BarcodeScannerScreen(),
+      ),
+    );
+
+    if (!mounted || barcode == null || barcode.isEmpty) return;
+
+    FoodRecord? existingFood =
+        await widget.repository.getFoodByBarcode(barcode);
+
+    if (!mounted) return;
+
+    if (existingFood != null) {
+      if (widget.food?.id == existingFood.id) {
+        setState(() {
+          barcodeController.text = barcode;
+        });
+        return;
+      }
+
+      await Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (context) => FoodFormScreen(
+            repository: widget.repository,
+            food: existingFood,
+          ),
+        ),
+      );
+    } else {
+      setState(() {
+        barcodeController.text = barcode;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Food not found. You can add it now.'),
+        ),
+      );
+    }
   }
 
   List<String> makeList(String text) {
@@ -293,7 +360,7 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
               ),
               const SizedBox(height: 12),
               inputField('Brand (optional)', brandController),
-              inputField('Barcode (optional)', barcodeController),
+              barcodeField(),
               inputField('Serving Size', servingController, number: true),
               servingUnitField(),
               inputField(
