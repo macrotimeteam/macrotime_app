@@ -31,6 +31,7 @@ class LocalFoodRepository implements FoodRepository {
 
   Future<void> storeFoods(Map<String, FoodRecord> foods) async {
     final prefs = await SharedPreferences.getInstance();
+
     final data = foods.values.map((food) => food.toMap()).toList();
 
     final saved = await prefs.setString(storageKey, jsonEncode(data));
@@ -84,6 +85,7 @@ class LocalFoodRepository implements FoodRepository {
     }
 
     foods[food.id] = food;
+
     await storeFoods(foods);
   }
 }
