@@ -15,7 +15,7 @@ import 'support/load_app_fonts.dart';
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
 
 const _messages = [
-  'Dashboard coming soon',
+  'Your nutrition, at a glance.',
   'How can I help?',
   'Meal Log coming soon',
   'Kitchen & Grocery coming soon',
@@ -39,8 +39,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
 
-  testWidgets('startup opens the five-tab shell directly in portrait',
-      (tester) async {
+  testWidgets('startup opens the five-tab shell directly in portrait', (
+    tester,
+  ) async {
     final platformCalls = <MethodCall>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -67,7 +68,8 @@ void main() {
     expect(
       platformCalls
           .where(
-              (call) => call.method == 'SystemChrome.setPreferredOrientations')
+            (call) => call.method == 'SystemChrome.setPreferredOrientations',
+          )
           .single
           .arguments,
       ['DeviceOrientation.portraitUp'],
@@ -75,8 +77,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tabs show the correct content and retain their screens',
-      (tester) async {
+  testWidgets('tabs show their content and retain their screens', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MacroTimeApp());
     final originalElements = [
       for (final screenType in _screenTypes)
@@ -116,8 +119,9 @@ void main() {
   });
 
   for (final scale in [1.0, 2.0]) {
-    testWidgets('all tabs fit a narrow portrait screen at ${scale}x text',
-        (tester) async {
+    testWidgets('all tabs fit a narrow portrait screen at ${scale}x text', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 480);
       tester.platformDispatcher.textScaleFactorTestValue = scale;
@@ -139,7 +143,7 @@ void main() {
         await tester.pumpAndSettle();
 
         final message = find.text(_messages[index]);
-        if (index == 4){
+        if (index == 4) {
           expect(find.byType(ProfileScreen), findsOneWidget);
           expect(find.byType(SingleChildScrollView), findsWidgets);
         }
