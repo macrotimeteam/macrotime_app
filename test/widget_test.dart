@@ -139,7 +139,7 @@ void main() {
         await tester.pumpAndSettle();
 
         final message = find.text(_messages[index]);
-        if (index == 4){
+        if (index == 4) {
           expect(find.byType(ProfileScreen), findsOneWidget);
           expect(find.byType(SingleChildScrollView), findsWidgets);
         }
