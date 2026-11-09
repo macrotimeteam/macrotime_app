@@ -13,13 +13,15 @@ import 'package:macro_time/main.dart' as app;
 import 'support/load_app_fonts.dart';
 
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
+
 const _messages = [
   'Your nutrition, at a glance.',
-  'AI Coach coming soon',
+  'How can I help?',
   'Meal Log coming soon',
   'Kitchen & Grocery coming soon',
-  'Profile coming soon',
+  'Food Preferences',
 ];
+
 const _screenTypes = [
   DashboardScreen,
   AiCoachScreen,
@@ -106,11 +108,50 @@ void main() {
           same(originalElements[other]),
         );
         if (other != index) {
-          expect(find.text(_messages[other]), findsNothing);
+          expect(
+            find.text(_messages[other], skipOffstage: true),
+            findsNothing,
+          );
         }
       }
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('Dashboard shortcuts navigate and preserve Coach active state',
+      (tester) async {
+    await tester.pumpWidget(const MacroTimeApp());
+    await tester.pumpAndSettle();
+    for (final index in [2, 1, 3]) {
+      final shortcut = find.descendant(
+        of: find.byType(DashboardScreen),
+        matching: find.text(_labels[index]),
+      );
+      await tester.ensureVisible(shortcut);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<NavigationBar>(find.byType(NavigationBar))
+              .selectedIndex,
+          index);
+      expect(find.byType(_screenTypes[index]), findsOneWidget);
+      expect(
+          tester
+              .widget<AiCoachScreen>(
+                  find.byType(AiCoachScreen, skipOffstage: false))
+              .active,
+          index == 1);
+      await tester.tap(_destination(0));
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<AiCoachScreen>(
+                  find.byType(AiCoachScreen, skipOffstage: false))
+              .active,
+          isFalse);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   for (final scale in [1.0, 2.0]) {
@@ -138,8 +179,14 @@ void main() {
         await tester.pumpAndSettle();
 
         final message = find.text(_messages[index]);
+        if (index == 4) {
+          expect(find.byType(ProfileScreen), findsOneWidget);
+          expect(find.byType(SingleChildScrollView), findsWidgets);
+        }
+
         await tester.ensureVisible(message);
         await tester.pumpAndSettle();
+
         expect(message.hitTestable(), findsOneWidget);
         final bounds = tester.getRect(message);
         expect(bounds.left, greaterThanOrEqualTo(0));

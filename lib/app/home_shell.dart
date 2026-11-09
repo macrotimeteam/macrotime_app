@@ -26,7 +26,7 @@ class _HomeShellState extends State<HomeShell> {
             onOpenCoach: () => setState(() => _selectedIndex = 1),
             onOpenKitchen: () => setState(() => _selectedIndex = 3),
           ),
-          const AiCoachScreen(),
+          AiCoachScreen(active: _selectedIndex == 1),
           const MealLogScreen(),
           const KitchenScreen(),
           const ProfileScreen(),
