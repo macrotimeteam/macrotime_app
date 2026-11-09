@@ -9,7 +9,9 @@ import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/main.dart' as app;
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
+import 'support/empty_preferences.dart';
 import 'support/load_app_fonts.dart';
 import 'support/meal_log_directory.dart';
 
@@ -19,7 +21,7 @@ const _messages = [
   'Your nutrition, at a glance.',
   'How can I help?',
   'Daily nutrition',
-  'Kitchen & Grocery coming soon',
+  'Your kitchen is ready',
   'Food Preferences',
 ];
 
@@ -39,6 +41,7 @@ Finder _destination(int index) => find.byWidgetPredicate(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  setUp(() => SharedPreferencesAsyncPlatform.instance = EmptyPreferences());
 
   setUp(() async {
     final cleanup = await useTestMealLogDirectory();
@@ -113,6 +116,13 @@ void main() {
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
         index,
       );
+      expect(
+        tester
+            .widget<AiCoachScreen>(
+                find.byType(AiCoachScreen, skipOffstage: false))
+            .active,
+        index == 1,
+      );
       for (var other = 0; other < _screenTypes.length; other++) {
         expect(
           tester.element(find.byType(_screenTypes[other], skipOffstage: false)),
@@ -127,6 +137,43 @@ void main() {
       }
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets(
+      'Dashboard shortcuts open each destination and update Coach activity',
+      (tester) async {
+    await tester.pumpWidget(const MacroTimeApp());
+    await settleNativeMeals(tester);
+    for (final index in [2, 1, 3]) {
+      final shortcut = find.descendant(
+        of: find.byType(DashboardScreen),
+        matching: find.text(_labels[index]),
+      );
+      await tester.ensureVisible(shortcut);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<NavigationBar>(find.byType(NavigationBar))
+              .selectedIndex,
+          index);
+      expect(find.byType(_screenTypes[index]), findsOneWidget);
+      expect(
+          tester
+              .widget<AiCoachScreen>(
+                  find.byType(AiCoachScreen, skipOffstage: false))
+              .active,
+          index == 1);
+      await tester.tap(_destination(0));
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<AiCoachScreen>(
+                  find.byType(AiCoachScreen, skipOffstage: false))
+              .active,
+          isFalse);
+    }
+    expect(tester.takeException(), isNull);
   });
 
   for (final scale in [1.0, 2.0]) {
@@ -154,15 +201,26 @@ void main() {
         await tester.tap(_destination(index));
         await tester.pumpAndSettle();
 
-        final message = index == 2
-            ? find.text('Daily nutrition')
-            : find.text(_messages[index]);
-
+        final message = find.text(_messages[index]);
         if (index == 4) {
           expect(find.byType(ProfileScreen), findsOneWidget);
           expect(find.byType(SingleChildScrollView), findsWidgets);
         }
-        await tester.ensureVisible(message);
+        if (index == 3) {
+          await tester.scrollUntilVisible(
+            message,
+            120,
+            scrollable: find
+                .descendant(
+                  of: find.byType(KitchenScreen),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+        } else {
+          await tester.ensureVisible(message);
+        }
+
         await tester.pumpAndSettle();
 
         expect(message.hitTestable(), findsOneWidget);

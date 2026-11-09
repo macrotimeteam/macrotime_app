@@ -8,10 +8,14 @@ import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
 
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+
+import '../../support/empty_preferences.dart';
 import '../../support/meal_log_directory.dart';
 
 void main() {
   setUp(() async {
+    SharedPreferencesAsyncPlatform.instance = EmptyPreferences();
     final cleanup = await useTestMealLogDirectory();
     addTearDown(cleanup);
   });
