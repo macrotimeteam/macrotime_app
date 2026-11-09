@@ -20,6 +20,8 @@ class CoachController extends ChangeNotifier {
   final CoachContextProvider? contextProvider;
   final Duration timeout;
   final _messages = <CoachMessage>[];
+  // Dismissed exchanges stay visible, but are not successful chat context.
+  final _dismissedTurnIds = <int>{};
   List<CoachMessage> get messages => List.unmodifiable(_messages);
   bool busy = false;
   String status = 'Thinking…';
@@ -44,7 +46,9 @@ class CoachController extends ChangeNotifier {
     _planning = mealPlanService != null && isMealPlanningRequest(text);
     _planDate = DateTime.now();
     _planId = 'preview-${DateTime.now().microsecondsSinceEpoch}-$_id';
-    _history = List.of(_messages);
+    _history = _messages
+        .where((message) => !_dismissedTurnIds.contains(message.id))
+        .toList();
     _lastPrompt = text;
     _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
     _messages.add(CoachMessage(
@@ -176,12 +180,8 @@ class CoachController extends ChangeNotifier {
 
   void dismissFailure() {
     if (busy || _disposed || error == null) return;
-    final user = _messages[_messages.length - 2];
-    _messages[_messages.length - 2] = CoachMessage(
-        id: user.id,
-        role: user.role,
-        text: user.text,
-        state: CoachMessageState.failed);
+    _dismissedTurnIds.addAll(
+        _messages.skip(_messages.length - 2).map((message) => message.id));
     error = null;
     notifyListeners();
   }

@@ -145,7 +145,9 @@ void main() {
     plans.complete(0);
     await tick();
     expect(coach.messages.last.plan, isNull);
-    expect(coach.messages[0].state, CoachMessageState.failed);
+    expect(coach.messages[0].state, CoachMessageState.complete);
+    expect(coach.messages[1].state, CoachMessageState.failed);
+    expect(client.histories.single, isEmpty);
     expect(client.prompts.single, 'what is fiber?');
   });
 

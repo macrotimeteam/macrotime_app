@@ -1,5 +1,6 @@
 import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
+import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
@@ -175,13 +176,15 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                               CrossAxisAlignment.start,
                                           children: [
                                             if (message.text.isNotEmpty)
-                                              SelectableText(message.text,
-                                                  style: AppFonts.body.copyWith(
-                                                      color: message.role ==
-                                                              CoachRole.user
-                                                          ? Colors.white
-                                                          : AppColors
-                                                              .charcoal)),
+                                              if (message.role ==
+                                                  CoachRole.assistant)
+                                                CoachResponseText(message.text)
+                                              else
+                                                SelectableText(message.text,
+                                                    style: AppFonts.body
+                                                        .copyWith(
+                                                            color:
+                                                                Colors.white)),
                                             if (message.state ==
                                                 CoachMessageState.pending)
                                               Semantics(
@@ -190,8 +193,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                           .text.isEmpty
                                                       ? _coach.status
                                                       : 'Receiving answer…')),
-                                            if (message.state ==
-                                                CoachMessageState.failed)
+                                            if (message.role ==
+                                                    CoachRole.assistant &&
+                                                message.state ==
+                                                    CoachMessageState.failed)
                                               const Text('Response incomplete'),
                                           ])))),
                     if (_coach.error != null)

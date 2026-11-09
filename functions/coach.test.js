@@ -6,6 +6,15 @@ const food = { name: "Burger", portion: "1 burger", calories: 500,
 const context = () => ({ date: "2026-09-14",
   targets: { calories: 400, protein: 100, carbs: 200, fat: 60 }, foods: [food] });
 
+test("quantitative nutrition answers lead with the requested value before portion and context", () => {
+  assert.match(coach.systemInstruction, /quantitative nutrition questions, put the requested numerical value\s+and nutrient FIRST, then the portion\/serving basis, then optional context/);
+  assert.match(coach.systemInstruction, /Lead with the number, not a long serving-size description/);
+  assert.match(coach.systemInstruction, /Usually 1-3 short lines or paragraphs/);
+  assert.match(coach.systemInstruction, /respect any portion the user specifies/);
+  assert.match(coach.systemInstruction, /cooked versus raw/);
+  assert.match(coach.systemInstruction, /For calories,\s+carbs, or fiber/);
+});
+
 test("Coach requests the shortest useful answer and short simple-question targets", () => {
   assert.match(coach.systemInstruction, /concise by default/);
   assert.match(coach.systemInstruction, /minimum text needed to answer usefully/);
