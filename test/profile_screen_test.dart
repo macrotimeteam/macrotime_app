@@ -2,12 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/load_app_fonts.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
   setUpAll(loadAppFonts);
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
   testWidgets('profile screen shows all sections', (tester) async {
     await tester.pumpWidget(
@@ -79,6 +85,19 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Profile saved'), findsOneWidget);
+
+    final prefs = await SharedPreferences.getInstance();
+
+    expect(
+      prefs.getString('macrotime_profile_demo_user'),
+      isNotNull,
+    );
+
+    expect(
+      prefs.getString('macrotime_goals_demo_user'),
+      isNotNull,
+    );
+
     expect(tester.takeException(), isNull);
   });
 

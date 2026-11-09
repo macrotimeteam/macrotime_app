@@ -212,4 +212,140 @@ void main() {
     expect(food.carbs, null);
     expect(food.fat, null);
   });
+
+  test('packaged food saves product information', () {
+    FoodRecord food = FoodRecord(
+      id: 'food100',
+      name: 'Protein Bar',
+      type: 'packaged',
+      brand: 'Test Brand',
+      barcode: '0123456789012',
+      servingSize: 60,
+      servingUnit: 'g',
+      calories: 200,
+      protein: 20,
+      ingredients: ['Whey Protein', 'Oats'],
+      allergens: ['Milk'],
+      source: 'barcode',
+      verificationStatus: 'unverified',
+    );
+
+    expect(food.brand, 'Test Brand');
+    expect(food.barcode, '0123456789012');
+    expect(food.ingredients, ['Whey Protein', 'Oats']);
+    expect(food.allergens, ['Milk']);
+    expect(food.source, 'barcode');
+    expect(food.verificationStatus, 'unverified');
+  });
+
+  test('generic foods can have preparation details', () {
+    FoodRecord food = FoodRecord(
+      id: 'food101',
+      name: 'Chicken Breast',
+      type: 'generic',
+      servingSize: 100,
+      servingUnit: 'g',
+      preparationState: 'cooked',
+      skinOn: false,
+      boneIn: false,
+    );
+
+    expect(food.preparationState, 'cooked');
+    expect(food.skinOn, false);
+    expect(food.boneIn, false);
+  });
+
+  test('toMap saves the new food information', () {
+    FoodRecord food = FoodRecord(
+      id: 'food102',
+      name: 'Salmon',
+      type: 'generic',
+      servingSize: 100,
+      servingUnit: 'g',
+      preparationState: 'raw',
+      source: 'manual',
+      verificationStatus: 'needsReview',
+    );
+
+    Map<String, dynamic> data = food.toMap();
+
+    expect(data['name'], 'Salmon');
+    expect(data['preparationState'], 'raw');
+    expect(data['source'], 'manual');
+    expect(data['verificationStatus'], 'needsReview');
+  });
+
+  test('fromMap loads packaged food information', () {
+    Map<String, dynamic> data = {
+      'id': 'food103',
+      'name': 'Protein Shake',
+      'type': 'packaged',
+      'brand': 'Test Brand',
+      'barcode': '1234567890123',
+      'servingSize': 330,
+      'servingUnit': 'ml',
+      'ingredients': ['Milk', 'Protein'],
+      'allergens': ['Milk'],
+      'source': 'barcode',
+      'verificationStatus': 'verified',
+      'calories': 150,
+      'protein': 30,
+    };
+
+    FoodRecord food = FoodRecord.fromMap(data);
+
+    expect(food.brand, 'Test Brand');
+    expect(food.barcode, '1234567890123');
+    expect(food.ingredients, ['Milk', 'Protein']);
+    expect(food.allergens, ['Milk']);
+    expect(food.verificationStatus, 'verified');
+    expect(food.calories, 150);
+    expect(food.protein, 30);
+  });
+
+  test('old food data still loads correctly', () {
+    Map<String, dynamic> data = {
+      'id': 'food104',
+      'name': 'Rice',
+      'type': 'generic',
+      'servingSize': 100,
+      'servingUnit': 'g',
+    };
+
+    FoodRecord food = FoodRecord.fromMap(data);
+
+    expect(food.name, 'Rice');
+    expect(food.brand, null);
+    expect(food.barcode, null);
+    expect(food.ingredients, isEmpty);
+    expect(food.allergens, isEmpty);
+    expect(food.source, 'manual');
+    expect(food.verificationStatus, 'unverified');
+  });
+
+  test('food rejects invalid verification information', () {
+    expect(
+      () => FoodRecord(
+        id: 'food105',
+        name: 'Chicken',
+        type: 'generic',
+        servingSize: 100,
+        servingUnit: 'g',
+        verificationStatus: 'unknown',
+      ),
+      throwsArgumentError,
+    );
+
+    expect(
+      () => FoodRecord(
+        id: 'food106',
+        name: 'Chicken',
+        type: 'generic',
+        servingSize: 100,
+        servingUnit: 'g',
+        preparationState: 'frozen',
+      ),
+      throwsArgumentError,
+    );
+  });
 }

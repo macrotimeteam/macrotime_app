@@ -3,6 +3,17 @@ class FoodRecord {
   final String name;
   final String type;
 
+  final String? brand;
+  final String? barcode;
+  final List<String> ingredients;
+  final List<String> allergens;
+  final String source;
+  final String verificationStatus;
+
+  final String? preparationState;
+  final bool? skinOn;
+  final bool? boneIn;
+
   final double servingSize;
   final String servingUnit;
   final double servingsPerContainer;
@@ -23,6 +34,15 @@ class FoodRecord {
     this.protein,
     this.carbs,
     this.fat,
+    this.brand,
+    this.barcode,
+    this.ingredients = const [],
+    this.allergens = const [],
+    this.source = 'manual',
+    this.verificationStatus = 'unverified',
+    this.preparationState,
+    this.skinOn,
+    this.boneIn,
   }) {
     if (id.trim().isEmpty) {
       throw ArgumentError('Food needs an ID');
@@ -48,28 +68,44 @@ class FoodRecord {
       throw ArgumentError('Invalid servings per container');
     }
 
-    if (calories != null) {
-      if (calories! < 0 || !calories!.isFinite) {
-        throw ArgumentError('Invalid calories');
-      }
+    if (calories != null && (calories! < 0 || !calories!.isFinite)) {
+      throw ArgumentError('Invalid calories');
     }
 
-    if (protein != null) {
-      if (protein! < 0 || !protein!.isFinite) {
-        throw ArgumentError('Invalid protein');
-      }
+    if (protein != null && (protein! < 0 || !protein!.isFinite)) {
+      throw ArgumentError('Invalid protein');
     }
 
-    if (carbs != null) {
-      if (carbs! < 0 || !carbs!.isFinite) {
-        throw ArgumentError('Invalid carbs');
-      }
+    if (carbs != null && (carbs! < 0 || !carbs!.isFinite)) {
+      throw ArgumentError('Invalid carbs');
     }
 
-    if (fat != null) {
-      if (fat! < 0 || !fat!.isFinite) {
-        throw ArgumentError('Invalid fat');
-      }
+    if (fat != null && (fat! < 0 || !fat!.isFinite)) {
+      throw ArgumentError('Invalid fat');
+    }
+
+    if (brand != null && brand!.trim().isEmpty) {
+      throw ArgumentError('Invalid brand');
+    }
+
+    if (barcode != null && barcode!.trim().isEmpty) {
+      throw ArgumentError('Invalid barcode');
+    }
+
+    if (source.trim().isEmpty) {
+      throw ArgumentError('Food needs a source');
+    }
+
+    if (verificationStatus != 'unverified' &&
+        verificationStatus != 'verified' &&
+        verificationStatus != 'needsReview') {
+      throw ArgumentError('Invalid verification status');
+    }
+
+    if (preparationState != null &&
+        preparationState != 'raw' &&
+        preparationState != 'cooked') {
+      throw ArgumentError('Invalid preparation state');
     }
   }
 
@@ -78,6 +114,15 @@ class FoodRecord {
       'id': id,
       'name': name,
       'type': type,
+      'brand': brand,
+      'barcode': barcode,
+      'ingredients': ingredients,
+      'allergens': allergens,
+      'source': source,
+      'verificationStatus': verificationStatus,
+      'preparationState': preparationState,
+      'skinOn': skinOn,
+      'boneIn': boneIn,
       'servingSize': servingSize,
       'servingUnit': servingUnit,
       'servingsPerContainer': servingsPerContainer,
@@ -93,6 +138,19 @@ class FoodRecord {
       id: map['id'] as String,
       name: map['name'] as String,
       type: map['type'] as String,
+      brand: map['brand'] as String?,
+      barcode: map['barcode'] as String?,
+      ingredients: List<String>.from(
+        map['ingredients'] as List? ?? [],
+      ),
+      allergens: List<String>.from(
+        map['allergens'] as List? ?? [],
+      ),
+      source: map['source'] as String? ?? 'manual',
+      verificationStatus: map['verificationStatus'] as String? ?? 'unverified',
+      preparationState: map['preparationState'] as String?,
+      skinOn: map['skinOn'] as bool?,
+      boneIn: map['boneIn'] as bool?,
       servingSize: (map['servingSize'] as num).toDouble(),
       servingUnit: map['servingUnit'] as String,
       servingsPerContainer:

@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
-import 'package:macro_time/features/profile/data/in_memory_profile_repository.dart';
+import 'package:macro_time/features/profile/data/local_food_repository.dart';
+import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
+import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -15,7 +16,10 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final InMemoryProfileRepository repository = InMemoryProfileRepository();
+  final LocalProfileRepository repository = LocalProfileRepository();
+
+  static final LocalFoodRepository foodRepository = LocalFoodRepository();
+
   final String userId = 'demo_user';
 
   final TextEditingController allergiesController = TextEditingController();
@@ -43,29 +47,37 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> loadProfile() async {
-    UserFoodProfile? profile = await repository.getFoodProfile(userId);
-    NutritionGoals? goals = await repository.getNutritionGoals(userId);
+    try {
+      UserFoodProfile? profile = await repository.getFoodProfile(userId);
+      NutritionGoals? goals = await repository.getNutritionGoals(userId);
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    if (profile != null) {
-      allergiesController.text = profile.allergies.join(', ');
-      preferencesController.text = profile.dietaryPreferences.join(', ');
-      likesController.text = profile.likes.join(', ');
-      dislikesController.text = profile.dislikes.join(', ');
+      setState(() {
+        if (profile != null) {
+          allergiesController.text = profile.allergies.join(', ');
+          preferencesController.text = profile.dietaryPreferences.join(', ');
+          likesController.text = profile.likes.join(', ');
+          dislikesController.text = profile.dislikes.join(', ');
 
-      allergiesEstablished = profile.allergiesEstablished;
-      dietaryPreferencesEstablished = profile.dietaryPreferencesEstablished;
+          allergiesEstablished = profile.allergiesEstablished;
+          dietaryPreferencesEstablished = profile.dietaryPreferencesEstablished;
+        }
+
+        if (goals != null) {
+          caloriesController.text = goals.calories.toString();
+          proteinController.text = goals.protein.toString();
+          carbsController.text = goals.carbs.toString();
+          fatController.text = goals.fat.toString();
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load saved profile')),
+      );
     }
-
-    if (goals != null) {
-      caloriesController.text = goals.calories.toString();
-      proteinController.text = goals.protein.toString();
-      carbsController.text = goals.carbs.toString();
-      fatController.text = goals.fat.toString();
-    }
-
-    setState(() {});
   }
 
   Future<void> saveProfile() async {
@@ -95,7 +107,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         !fat.isFinite) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-            content: Text('Nutrition goals must be between 0 and 100000')),
+          content: Text('Nutrition goals must be between 0 and 100000'),
+        ),
       );
       return;
     }
@@ -220,6 +233,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   'Manage your food preferences and daily nutrition goals.',
                   style: AppFonts.body.copyWith(
                     color: AppColors.charcoal,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => FoodSearchScreen(
+                            repository: foodRepository,
+                          ),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.search),
+                    label: const Text('Search Food Database'),
                   ),
                 ),
                 sectionTitle('Food Preferences', Icons.restaurant_outlined),
