@@ -1,0 +1,55 @@
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
+import 'package:macro_time/features/ai_coach/services/coach_client.dart';
+import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+
+typedef MealPlanTransport = Future<Object?> Function(Map<String, Object?> data);
+
+class FirebaseMealPlanService implements MealPlanService {
+  FirebaseMealPlanService(
+      {Future<void> Function()? prepare, MealPlanTransport? transport})
+      : _prepare = prepare ?? FirebaseCoachClient.prepareFirebase,
+        _transport = transport ?? _call;
+  final Future<void> Function() _prepare;
+  final MealPlanTransport _transport;
+  static Future<Object?> _call(Map<String, Object?> data) async =>
+      (await FirebaseFunctions.instanceFor(region: 'us-central1')
+              .httpsCallable('coachMealPlanPreview',
+                  options: HttpsCallableOptions(
+                      timeout: const Duration(seconds: 45)))
+              .call<Object?>(data))
+          .data;
+
+  @override
+  Future<MealPlanPreview> generate(String message,
+      {required String localId, required DateTime currentDate}) async {
+    try {
+      await _prepare();
+      final raw = await _transport({
+        'schemaVersion': 1,
+        'message': message,
+        'currentDate': calendarDate(currentDate)
+      });
+      return MealPlanPreview.fromJson(raw, id: localId);
+    } on CoachFailure {
+      rethrow;
+    } on FirebaseFunctionsException catch (error) {
+      throw CoachFailure(switch (error.code) {
+        'not-found' =>
+          'Meal previews are not available on the server yet. Please try again later.',
+        'unauthenticated' => 'Sign in to MacroTime to preview a meal plan.',
+        'resource-exhausted' => 'Coach is busy. Please try again later.',
+        'deadline-exceeded' => 'Meal planning took too long. Please retry.',
+        _ => 'Coach could not create a meal preview. Please retry.',
+      });
+    } on FormatException {
+      throw const CoachFailure(
+          'Coach returned an unreadable meal plan. Please retry.');
+    } catch (_) {
+      throw const CoachFailure(
+          'Coach could not create a meal preview. Please retry.');
+    }
+  }
+}

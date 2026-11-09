@@ -1,3 +1,5 @@
+import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
+import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
@@ -61,7 +63,9 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   @override
   void initState() {
     super.initState();
-    _coach = widget.controller ?? CoachController(FirebaseCoachClient());
+    _coach = widget.controller ??
+        CoachController(FirebaseCoachClient(),
+            mealPlanService: FirebaseMealPlanService());
     _coach.addListener(_updated);
   }
 
@@ -150,41 +154,46 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                       Padding(
                           key: ValueKey(message.id),
                           padding: const EdgeInsets.only(bottom: 16),
-                          child: Align(
-                              alignment: message.role == CoachRole.user
-                                  ? Alignment.centerRight
-                                  : Alignment.centerLeft,
-                              child: Container(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 560),
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                      color: message.role == CoachRole.user
-                                          ? AppColors.pine
-                                          : Colors.white,
-                                      borderRadius: BorderRadius.circular(18)),
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (message.text.isNotEmpty)
-                                          SelectableText(message.text,
-                                              style: AppFonts.body.copyWith(
-                                                  color: message.role ==
-                                                          CoachRole.user
-                                                      ? Colors.white
-                                                      : AppColors.charcoal)),
-                                        if (message.state ==
-                                            CoachMessageState.pending)
-                                          Semantics(
-                                              liveRegion: true,
-                                              child: Text(message.text.isEmpty
-                                                  ? _coach.status
-                                                  : 'Receiving answer…')),
-                                        if (message.state ==
-                                            CoachMessageState.failed)
-                                          const Text('Response incomplete'),
-                                      ])))),
+                          child: message.plan != null
+                              ? MealPlanReview(plan: message.plan!)
+                              : Align(
+                                  alignment: message.role == CoachRole.user
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  child: Container(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 560),
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: BoxDecoration(
+                                          color: message.role == CoachRole.user
+                                              ? AppColors.pine
+                                              : Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(18)),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (message.text.isNotEmpty)
+                                              SelectableText(message.text,
+                                                  style: AppFonts.body.copyWith(
+                                                      color: message.role ==
+                                                              CoachRole.user
+                                                          ? Colors.white
+                                                          : AppColors
+                                                              .charcoal)),
+                                            if (message.state ==
+                                                CoachMessageState.pending)
+                                              Semantics(
+                                                  liveRegion: true,
+                                                  child: Text(message
+                                                          .text.isEmpty
+                                                      ? _coach.status
+                                                      : 'Receiving answer…')),
+                                            if (message.state ==
+                                                CoachMessageState.failed)
+                                              const Text('Response incomplete'),
+                                          ])))),
                     if (_coach.error != null)
                       Semantics(
                           liveRegion: true,

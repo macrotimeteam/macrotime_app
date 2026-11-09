@@ -16,6 +16,7 @@ const { defineSecret } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const coach = require("./coach");
+const { createMealPlanPreview } = require("./meal_plan_preview");
 const { readGeminiStream } = require("./coach_stream");
 const foodProfileSetup = require("./food_profile_setup");
 const groceryPlanner = require("./grocery_planner_callable");
@@ -171,6 +172,10 @@ exports.scanNutritionLabel = onCall(callOptions, async (request) => {
     nutrients,
   };
 });
+
+exports.coachMealPlanPreview = onCall(callOptions, createMealPlanPreview({
+  requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError,
+}));
 
 exports.coachChat = onCall(callOptions, async (request, response) => {
   const uid = requireAuth(request);

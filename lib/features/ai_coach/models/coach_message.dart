@@ -1,3 +1,5 @@
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+
 enum CoachRole { user, assistant }
 
 enum CoachMessageState { pending, complete, failed }
@@ -7,7 +9,9 @@ class CoachMessage {
       {required this.id,
       required this.role,
       required this.text,
+      this.plan,
       this.state = CoachMessageState.complete});
+  final MealPlanPreview? plan;
   final int id;
   final CoachRole role;
   final String text;

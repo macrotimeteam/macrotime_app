@@ -28,6 +28,7 @@ function backend(response, { timeout = false, limited = false } = {}) {
     "./coach_stream": require("./coach_stream"),
     "./food_profile_setup": require("./food_profile_setup"),
     "./grocery_planner_callable": require("./grocery_planner_callable"),
+    "./meal_plan_preview": require("./meal_plan_preview"),
   };
   const sandbox = {
     exports: {},
@@ -46,7 +47,8 @@ function backend(response, { timeout = false, limited = false } = {}) {
     setTimeout: timeout ? (callback) => setTimeout(callback, 1) : setTimeout,
   };
   vm.runInNewContext(fs.readFileSync(require.resolve("./index"), "utf8"), sandbox);
-  return { chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
+  return { preview: sandbox.exports.coachMealPlanPreview,
+    chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
     label: sandbox.exports.scanNutritionLabel, setup: sandbox.exports.foodProfileSetup, requests, urls, logs, writes };
 }
 const success = { status: 200, ok: true, json: async () => ({
@@ -54,6 +56,21 @@ const success = { status: 200, ok: true, json: async () => ({
     { thought: true, text: "Private reasoning" }, { text: "Hello! " }, { text: "How can I help?" },
   ] } }],
 }) };
+
+test("meal preview export uses existing auth/quota/Gemini helpers with no app data writes", async () => {
+  const fixture = require("../test/features/ai_coach/fixtures/meal_plan_preview.json");
+  const api = backend({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(fixture) }] } }],
+  }) });
+  const data = { schemaVersion: 1, message: "plan my meals tomorrow", currentDate: "2026-11-09" };
+  await assert.rejects(api.preview({ data }), (error) => error.code === "unauthenticated");
+  assert.equal(api.requests.length, 0);
+  const result = await api.preview({ auth: { uid: "preview-owner" }, data });
+  assert.equal(result.meals.length, 2);
+  assert.equal(api.requests[0].generationConfig.responseMimeType, "application/json");
+  assert.deepEqual(api.writes, ["ai_usage/preview-owner"]);
+  assert.deepEqual(api.logs, []);
+});
 function greeting() {
   return { auth: { uid: "test-user" }, data: {
     message: "hello", selectedDate: "2026-09-14", currentDate: "2026-09-15",

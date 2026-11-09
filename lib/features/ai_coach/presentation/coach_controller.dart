@@ -2,12 +2,21 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:macro_time/features/ai_coach/models/coach_context.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+import 'package:macro_time/features/ai_coach/services/meal_planning_intent.dart';
 
 class CoachController extends ChangeNotifier {
   CoachController(this.client,
-      {this.contextProvider, this.timeout = const Duration(seconds: 45)});
+      {this.contextProvider,
+      this.mealPlanService,
+      this.timeout = const Duration(seconds: 45)});
   final CoachClient client;
+  final MealPlanService? mealPlanService;
+  DateTime? _planDate;
+  String? _planId;
+  bool _planning = false;
   final CoachContextProvider? contextProvider;
   final Duration timeout;
   final _messages = <CoachMessage>[];
@@ -32,6 +41,9 @@ class CoachController extends ChangeNotifier {
         error != null) {
       return false;
     }
+    _planning = mealPlanService != null && isMealPlanningRequest(text);
+    _planDate = DateTime.now();
+    _planId = 'preview-${DateTime.now().microsecondsSinceEpoch}-$_id';
     _history = List.of(_messages);
     _lastPrompt = text;
     _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
@@ -50,10 +62,14 @@ class CoachController extends ChangeNotifier {
     _start();
   }
 
-  void _replace(String text, CoachMessageState state) {
+  void _replace(String text, CoachMessageState state, {MealPlanPreview? plan}) {
     final previous = _messages.last;
     _messages[_messages.length - 1] = CoachMessage(
-        id: previous.id, role: CoachRole.assistant, text: text, state: state);
+        id: previous.id,
+        role: CoachRole.assistant,
+        text: text,
+        state: state,
+        plan: plan);
   }
 
   void _start() {
@@ -63,8 +79,34 @@ class CoachController extends ChangeNotifier {
     final request = ++_request;
     _timer = Timer(
         timeout, () => _fail(request, 'Coach took too long. Please retry.'));
+    if (_planning) status = 'Planning your meals...';
     notifyListeners();
-    _listen(request);
+    if (_planning) {
+      _generatePlan(request);
+    } else {
+      _listen(request);
+    }
+  }
+
+  Future<void> _generatePlan(int request) async {
+    try {
+      final plan = await mealPlanService!
+          .generate(_lastPrompt!, localId: _planId!, currentDate: _planDate!);
+      if (!_active(request)) return;
+      _replace(
+          'Meal preview: ${plan.meals.map((meal) => meal.name).join(', ')}',
+          CoachMessageState.complete,
+          plan: plan);
+      busy = false;
+      _timer?.cancel();
+      notifyListeners();
+    } catch (failure) {
+      _fail(
+          request,
+          failure is CoachFailure
+              ? failure.message
+              : 'Coach could not create a meal preview. Please retry.');
+    }
   }
 
   Future<void> _listen(int request) async {
