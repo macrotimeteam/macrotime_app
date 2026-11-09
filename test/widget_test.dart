@@ -16,7 +16,7 @@ const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
 
 const _messages = [
   'Dashboard coming soon',
-  'AI Coach coming soon',
+  'How can I help?',
   'Meal Log coming soon',
   'Kitchen & Grocery coming soon',
   'Food Preferences',
