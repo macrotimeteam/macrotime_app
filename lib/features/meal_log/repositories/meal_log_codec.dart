@@ -1,0 +1,110 @@
+import 'dart:convert';
+
+import 'package:macro_time/features/meal_log/models/meal_category.dart';
+import 'package:macro_time/features/meal_log/models/meal_entry.dart';
+import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
+import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
+import 'package:macro_time/features/meal_log/services/nutrition_calculator.dart';
+
+/// Versioned persistence format kept separate from the Step 1 domain contracts.
+class MealLogCodec {
+  const MealLogCodec();
+
+  /// Stores calendar dates as strings and nutrition at full numeric precision.
+  String encode(Iterable<MealEntry> entries) => jsonEncode({
+        'version': 1,
+        'entries': entries
+            .map((entry) => {
+                  'id': entry.id,
+                  'date': _dateKey(entry.date),
+                  'category': entry.category.name,
+                  'foodName': entry.foodName,
+                  'servingLabel': entry.servingLabel,
+                  'servings': entry.servings,
+                  'nutritionPerServing': {
+                    'calories': entry.nutritionPerServing.calories,
+                    'protein': entry.nutritionPerServing.protein,
+                    'carbs': entry.nutritionPerServing.carbs,
+                    'fat': entry.nutritionPerServing.fat,
+                  },
+                })
+            .toList(),
+      });
+
+  /// Validates the whole snapshot; a bad record fails the load rather than
+  /// silently losing meals when the next save replaces the file.
+  List<MealEntry> decode(String snapshot) {
+    try {
+      final root = _object(jsonDecode(snapshot));
+      if (root['version'] is! int ||
+          root['version'] != 1 ||
+          root['entries'] is! List) {
+        throw const FormatException();
+      }
+      final entries = <MealEntry>[];
+      final ids = <String>{};
+      for (final value in root['entries'] as List) {
+        final data = _object(value);
+        final nutrition = _object(data['nutritionPerServing']);
+        final entry = MealEntry(
+          id: _string(data, 'id'),
+          date: _parseDate(_string(data, 'date')),
+          category: MealCategory.values.byName(_string(data, 'category')),
+          foodName: _string(data, 'foodName'),
+          servingLabel: _string(data, 'servingLabel'),
+          servings: _number(data, 'servings'),
+          nutritionPerServing: NutritionValues(
+            calories: _number(nutrition, 'calories'),
+            protein: _number(nutrition, 'protein'),
+            carbs: _number(nutrition, 'carbs'),
+            fat: _number(nutrition, 'fat'),
+          ),
+        );
+        if (!ids.add(entry.id)) throw const FormatException();
+        const NutritionCalculator().forEntry(entry);
+        entries.add(entry);
+      }
+      return entries;
+    } on FormatException {
+      throw _invalidSnapshot;
+    } on ArgumentError {
+      throw _invalidSnapshot;
+    }
+  }
+
+  static const _invalidSnapshot = MealLogStorageException(
+      'Saved meals are invalid or use an unsupported format. Data was preserved.');
+
+  Map<String, dynamic> _object(Object? value) {
+    if (value is! Map<String, dynamic>) throw const FormatException();
+    return value;
+  }
+
+  String _string(Map<String, dynamic> data, String key) {
+    final value = data[key];
+    if (value is! String) throw const FormatException();
+    return value;
+  }
+
+  double _number(Map<String, dynamic> data, String key) {
+    final value = data[key];
+    if (value is! num) throw const FormatException();
+    return value.toDouble();
+  }
+
+  String _dateKey(DateTime date) => '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  DateTime _parseDate(String value) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) {
+      throw const FormatException();
+    }
+    final parts = value.split('-').map(int.parse).toList();
+    // Dart normalizes dates such as February 30; reject that instead of moving
+    // a saved meal to a different day.
+    final date = DateTime(parts[0], parts[1], parts[2]);
+    if (_dateKey(date) != value) throw const FormatException();
+    return date;
+  }
+}

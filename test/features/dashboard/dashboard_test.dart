@@ -8,7 +8,13 @@ import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
 
+import '../../support/meal_log_directory.dart';
+
 void main() {
+  setUp(() async {
+    final cleanup = await useTestMealLogDirectory();
+    addTearDown(cleanup);
+  });
   test('unknown nutrition stays unknown and over-goal progress is bounded', () {
     const unknown = NutrientSummary('Calories', null, 2200, 'kcal');
     expect(unknown.progress, isNull);
@@ -34,7 +40,7 @@ void main() {
 
   testWidgets('sample states recover and shortcuts navigate', (tester) async {
     await tester.pumpWidget(const MacroTimeApp());
-    await tester.pumpAndSettle();
+    await settleNativeMeals(tester);
     expect(find.text('ON-DEVICE PREVIEW · SAMPLE DATA'), findsOneWidget);
     await tester.tap(find.byTooltip('Preview states'));
     await tester.pumpAndSettle();
@@ -53,7 +59,7 @@ void main() {
     await tester.ensureVisible(find.text('Explore Meal Log'));
     await tester.tap(find.text('Explore Meal Log'));
     await tester.pumpAndSettle();
-    expect(find.text('Meal Log coming soon'), findsOneWidget);
+    expect(find.text('Daily nutrition'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -119,7 +125,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(const MacroTimeApp());
-      await tester.pumpAndSettle();
+      await settleNativeMeals(tester);
       for (final label in [
         'Your macros',
         'On your plate',
