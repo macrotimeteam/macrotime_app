@@ -15,7 +15,7 @@ import 'support/load_app_fonts.dart';
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
 
 const _messages = [
-  'Dashboard coming soon',
+  'Your nutrition, at a glance.',
   'How can I help?',
   'Meal Log coming soon',
   'Kitchen & Grocery coming soon',
@@ -39,8 +39,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
 
-  testWidgets('startup opens the five-tab shell directly in portrait',
-      (tester) async {
+  testWidgets('startup opens the five-tab shell directly in portrait', (
+    tester,
+  ) async {
     final platformCalls = <MethodCall>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -67,7 +68,8 @@ void main() {
     expect(
       platformCalls
           .where(
-              (call) => call.method == 'SystemChrome.setPreferredOrientations')
+            (call) => call.method == 'SystemChrome.setPreferredOrientations',
+          )
           .single
           .arguments,
       ['DeviceOrientation.portraitUp'],
@@ -75,8 +77,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tabs show the correct content and retain their screens',
-      (tester) async {
+  testWidgets('tabs show their content and retain their screens', (
+    tester,
+  ) async {
     await tester.pumpWidget(const MacroTimeApp());
     final originalElements = [
       for (final screenType in _screenTypes)
@@ -115,9 +118,46 @@ void main() {
     }
   });
 
+  testWidgets('Dashboard shortcuts navigate and preserve Coach active state',
+      (tester) async {
+    await tester.pumpWidget(const MacroTimeApp());
+    await tester.pumpAndSettle();
+    for (final index in [2, 1, 3]) {
+      final shortcut = find.descendant(
+        of: find.byType(DashboardScreen),
+        matching: find.text(_labels[index]),
+      );
+      await tester.ensureVisible(shortcut);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<NavigationBar>(find.byType(NavigationBar))
+              .selectedIndex,
+          index);
+      expect(find.byType(_screenTypes[index]), findsOneWidget);
+      expect(
+          tester
+              .widget<AiCoachScreen>(
+                  find.byType(AiCoachScreen, skipOffstage: false))
+              .active,
+          index == 1);
+      await tester.tap(_destination(0));
+      await tester.pumpAndSettle();
+      expect(
+          tester
+              .widget<AiCoachScreen>(
+                  find.byType(AiCoachScreen, skipOffstage: false))
+              .active,
+          isFalse);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   for (final scale in [1.0, 2.0]) {
-    testWidgets('all tabs fit a narrow portrait screen at ${scale}x text',
-        (tester) async {
+    testWidgets('all tabs fit a narrow portrait screen at ${scale}x text', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 480);
       tester.platformDispatcher.textScaleFactorTestValue = scale;

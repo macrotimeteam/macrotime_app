@@ -21,7 +21,11 @@ class _HomeShellState extends State<HomeShell> {
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          const DashboardScreen(),
+          DashboardScreen(
+            onOpenMealLog: () => setState(() => _selectedIndex = 2),
+            onOpenCoach: () => setState(() => _selectedIndex = 1),
+            onOpenKitchen: () => setState(() => _selectedIndex = 3),
+          ),
           AiCoachScreen(active: _selectedIndex == 1),
           const MealLogScreen(),
           const KitchenScreen(),
