@@ -1,4 +1,3 @@
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 
@@ -16,8 +15,7 @@ void main() {
 
     expect(result, ['Chicken', 'Greek Yogurt', 'Salmon']);
   });
-  
-  
+
   test('toMap saves food preferences correctly', () {
     UserFoodProfile profile = UserFoodProfile(
       allergiesEstablished: true,
@@ -38,8 +36,6 @@ void main() {
     expect(result['dislikes'], ['Mushrooms']);
   });
 
-
-
   test('fromMap loads food preferences correctly', () {
     Map<String, dynamic> data = {
       'allergiesEstablished': true,
@@ -59,6 +55,4 @@ void main() {
     expect(profile.likes, ['Chicken']);
     expect(profile.dislikes, ['Mushrooms']);
   });
-
-
 }

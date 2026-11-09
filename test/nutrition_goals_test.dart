@@ -16,7 +16,6 @@ void main() {
     expect(goals.fat, 70);
   });
 
-  
   test('toMap saves nutrition goals correctly', () {
     NutritionGoals goals = NutritionGoals(
       calories: 2200,
@@ -33,7 +32,6 @@ void main() {
     expect(result['fat'], 70);
   });
 
-
   test('fromMap loads nutrition goals correctly', () {
     Map<String, dynamic> data = {
       'calories': 2200,
@@ -49,7 +47,6 @@ void main() {
     expect(goals.carbs, 220);
     expect(goals.fat, 70);
   });
-
 
   test('nutrition goals rejects invalid values', () {
     expect(
@@ -99,7 +96,6 @@ void main() {
     expect(maximum.fat, 100000);
   });
 
-  
   test('fromMap handles missing nutrition values', () {
     Map<String, dynamic> data = {
       'calories': 2000,
@@ -113,6 +109,4 @@ void main() {
     expect(goals.carbs, 0);
     expect(goals.fat, 0);
   });
-
-
 }

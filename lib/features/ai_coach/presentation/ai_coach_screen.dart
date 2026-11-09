@@ -1,15 +1,239 @@
 import 'package:flutter/material.dart';
-import 'package:macro_time/core/widgets/feature_placeholder.dart';
+import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/core/theme/app_fonts.dart';
+import 'package:macro_time/features/ai_coach/models/coach_message.dart';
+import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
+import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 
-class AiCoachScreen extends StatelessWidget {
-  const AiCoachScreen({super.key});
+class AiCoachScreen extends StatefulWidget {
+  const AiCoachScreen({super.key, this.controller, this.active = true});
+  final CoachController? controller;
+  final bool active;
+  @override
+  State<AiCoachScreen> createState() => _AiCoachScreenState();
+}
+
+class _AiCoachScreenState extends State<AiCoachScreen> {
+  late final CoachController _coach;
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final _inputFocus = FocusNode();
+  bool _dismissedDuringDrag = false;
+  int? _dragPointer;
+  Offset? _dragOrigin;
+  bool _horizontalDrag = false;
+
+  void _startDrag(PointerDownEvent event) {
+    if (_dragPointer != null) return;
+    _dragPointer = event.pointer;
+    _dragOrigin = event.position;
+    _dismissedDuringDrag = false;
+    _horizontalDrag = false;
+  }
+
+  void _observeDrag(PointerMoveEvent event) {
+    if (event.pointer != _dragPointer || _dragOrigin == null) return;
+    final movement = event.position - _dragOrigin!;
+    const threshold = 16.0;
+    if (movement.dx.abs() >= threshold &&
+        movement.dx.abs() >= movement.dy.abs()) {
+      _horizontalDrag = true;
+    }
+    // Observe raw movement without competing with scrolling or text selection.
+    if (_inputFocus.hasFocus &&
+        !_dismissedDuringDrag &&
+        !_horizontalDrag &&
+        movement.dy >= threshold &&
+        movement.dy > movement.dx.abs()) {
+      _dismissedDuringDrag = true;
+      FocusScope.of(context).unfocus();
+    }
+  }
+
+  void _endDrag(PointerEvent event) {
+    if (event.pointer != _dragPointer) return;
+    _dragPointer = null;
+    _dragOrigin = null;
+    _dismissedDuringDrag = false;
+    _horizontalDrag = false;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _coach = widget.controller ?? CoachController(FirebaseCoachClient());
+    _coach.addListener(_updated);
+  }
+
+  @override
+  void didUpdateWidget(covariant AiCoachScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.active && oldWidget.active) {
+      _coach.cancel();
+      FocusScope.of(context).unfocus();
+    }
+  }
+
+  void _updated() {
+    if (!mounted) return;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    });
+  }
+
+  void _send() {
+    if (_coach.send(_input.text)) _input.clear();
+  }
+
+  @override
+  void dispose() {
+    _coach.removeListener(_updated);
+    if (widget.controller == null) {
+      _coach.dispose();
+    } else {
+      _coach.cancel();
+    }
+    _input.dispose();
+    _inputFocus.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const FeaturePlaceholder(
-      title: 'AI Coach',
-      message: 'AI Coach coming soon',
-      icon: Icons.auto_awesome_outlined,
-    );
+    return SafeArea(
+        child: Column(children: [
+      Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Row(children: [
+            const Icon(Icons.auto_awesome, color: AppColors.pine),
+            const SizedBox(width: 12),
+            Expanded(
+                child: Semantics(
+                    header: true,
+                    child: const Text('AI Coach',
+                        style: AppFonts.sectionHeading))),
+          ])),
+      Expanded(
+          child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: _startDrag,
+              onPointerMove: _observeDrag,
+              onPointerUp: _endDrag,
+              onPointerCancel: _endDrag,
+              child: ListView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.manual,
+                  children: [
+                    if (_coach.messages.isEmpty)
+                      const Padding(
+                          padding:
+                              EdgeInsets.symmetric(vertical: 28, horizontal: 8),
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('How can I help?',
+                                    style: AppFonts.sectionHeading),
+                                SizedBox(height: 12),
+                                Text(
+                                    'Ask about nutrition, portions or ideas for your next meal.',
+                                    style: AppFonts.body),
+                                SizedBox(height: 16),
+                                Text(
+                                    'Coach uses your signed-in MacroTime session.'),
+                              ])),
+                    for (final message in _coach.messages)
+                      Padding(
+                          key: ValueKey(message.id),
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Align(
+                              alignment: message.role == CoachRole.user
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft,
+                              child: Container(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 560),
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                      color: message.role == CoachRole.user
+                                          ? AppColors.pine
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(18)),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (message.text.isNotEmpty)
+                                          SelectableText(message.text,
+                                              style: AppFonts.body.copyWith(
+                                                  color: message.role ==
+                                                          CoachRole.user
+                                                      ? Colors.white
+                                                      : AppColors.charcoal)),
+                                        if (message.state ==
+                                            CoachMessageState.pending)
+                                          Semantics(
+                                              liveRegion: true,
+                                              child: Text(message.text.isEmpty
+                                                  ? _coach.status
+                                                  : 'Receiving answer…')),
+                                        if (message.state ==
+                                            CoachMessageState.failed)
+                                          const Text('Response incomplete'),
+                                      ])))),
+                    if (_coach.error != null)
+                      Semantics(
+                          liveRegion: true,
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(_coach.error!, style: AppFonts.body),
+                                Wrap(spacing: 12, children: [
+                                  TextButton(
+                                      onPressed: _coach.retry,
+                                      child: const Text('Retry')),
+                                  TextButton(
+                                      onPressed: _coach.dismissFailure,
+                                      child: const Text('Ask something else')),
+                                ]),
+                              ])),
+                  ]))),
+      if (_coach.busy)
+        TextButton.icon(
+            onPressed: _coach.cancel,
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: const Text('Stop response')),
+      Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(
+                child: TextField(
+                    focusNode: _inputFocus,
+                    controller: _input,
+                    minLines: 1,
+                    maxLines: 4,
+                    maxLength: 4000,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    decoration: const InputDecoration(
+                        labelText: 'Message Coach',
+                        hintText: 'Ask a nutrition question',
+                        counterText: '',
+                        filled: true,
+                        fillColor: Colors.white,
+                        border: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.all(Radius.circular(18)))))),
+            const SizedBox(width: 8),
+            IconButton.filled(
+                tooltip: 'Send message',
+                onPressed: _coach.busy || _coach.error != null ? null : _send,
+                icon: const Icon(Icons.arrow_upward)),
+          ])),
+    ]));
   }
 }
