@@ -13,13 +13,15 @@ import 'package:macro_time/main.dart' as app;
 import 'support/load_app_fonts.dart';
 
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
+
 const _messages = [
   'Dashboard coming soon',
   'How can I help?',
   'Meal Log coming soon',
   'Kitchen & Grocery coming soon',
-  'Profile coming soon',
+  'Food Preferences',
 ];
+
 const _screenTypes = [
   DashboardScreen,
   AiCoachScreen,
@@ -73,7 +75,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('tabs show the correct placeholder and retain their screens',
+  testWidgets('tabs show the correct content and retain their screens',
       (tester) async {
     await tester.pumpWidget(const MacroTimeApp());
     final originalElements = [
@@ -103,7 +105,10 @@ void main() {
           same(originalElements[other]),
         );
         if (other != index) {
-          expect(find.text(_messages[other]), findsNothing);
+          expect(
+            find.text(_messages[other], skipOffstage: true),
+            findsNothing,
+          );
         }
       }
       expect(tester.takeException(), isNull);
@@ -134,8 +139,14 @@ void main() {
         await tester.pumpAndSettle();
 
         final message = find.text(_messages[index]);
+        if (index == 4){
+          expect(find.byType(ProfileScreen), findsOneWidget);
+          expect(find.byType(SingleChildScrollView), findsWidgets);
+        }
+
         await tester.ensureVisible(message);
         await tester.pumpAndSettle();
+
         expect(message.hitTestable(), findsOneWidget);
         final bounds = tester.getRect(message);
         expect(bounds.left, greaterThanOrEqualTo(0));
