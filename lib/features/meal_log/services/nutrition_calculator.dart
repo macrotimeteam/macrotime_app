@@ -49,7 +49,8 @@ class NutritionCalculator {
           calories: calories, protein: protein, carbs: carbs, fat: fat),
     );
   }
-    /// Calculates nutrition for seven consecutive calendar days.
+
+  /// Calculates nutrition for seven consecutive calendar days.
   /// The selected start date is the first day of the summary.
   WeeklyNutritionSummary forWeek(
     DateTime startDate,
@@ -59,7 +60,7 @@ class NutritionCalculator {
     final firstDay = DateTime(
       startDate.year,
       startDate.month,
-      startDate.day,
+      startDate.day - (startDate.weekday - DateTime.monday),
     );
 
     // Keep the meals available while calculating each day.
