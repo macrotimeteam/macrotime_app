@@ -25,8 +25,12 @@ abstract interface class MealPlanService {
 }
 
 abstract interface class MealPlanAdjustmentService {
+  /// [message] is the original edit; [clarification] only identifies its target.
+  /// Both stay separate so an exclusion such as fish is never lost on retry.
   Future<MealPlanPreview> adjust(MealPlanPreview currentPlan, String message,
-      {required String localId, MealPlanCancellation? cancellation});
+      {required String localId,
+      String? clarification,
+      MealPlanCancellation? cancellation});
 }
 
 /// Prevents further preparation/transport work after cancellation or timeout.

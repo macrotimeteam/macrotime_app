@@ -24,8 +24,12 @@ bool isMealPlanAdjustment(String input, MealPlanPreview? currentPlan) {
 /// Conservative targeting, mirrored on the server. No match asks clarification.
 /// For replacement commands, text after with/for is the desired replacement,
 /// never another target. Explicit slots take precedence over ingredient names.
-Set<String> mealAdjustmentTargets(String input, MealPlanPreview plan) {
+Set<String> mealAdjustmentTargets(String input, MealPlanPreview plan,
+    {String? clarification}) {
   if (!isMealPlanAdjustment(input, plan)) return {};
+  if (clarification != null) {
+    return mealClarificationTargets(clarification, plan);
+  }
   final text = _normalize(input);
   final subject = text.split(RegExp(r'\b(?:with|for)\b')).first;
   final slots = ['breakfast', 'lunch', 'dinner', 'snack']
@@ -52,4 +56,106 @@ Set<String> mealAdjustmentTargets(String input, MealPlanPreview plan) {
           meal.ingredients.any((item) => containsTerm(item.name)))
       .map((meal) => meal.id)
       .toSet();
+}
+
+bool abandonsMealAdjustment(String input) => RegExp(
+        r'^(?:never mind|nevermind|cancel(?: that| the adjustment)?|forget it|stop(?: that)?)(?: please)?$')
+    .hasMatch(_normalize(input));
+
+bool isMealAdjustmentQuestion(String input) {
+  final text = _normalize(input);
+  final question = RegExp(
+          r'^(?:what|how|why|who|when|where|which|is|are|does|do|can|could|should|would|will)\b')
+      .hasMatch(text);
+  final choosingMeal =
+      RegExp(r'^(?:what about|how about|do you mean|did you mean)\b')
+          .hasMatch(text);
+  final askingNutrition = RegExp(
+          r'\b(?:protein|calories|nutrition|nutrients|fiber|healthy|vitamins)\b')
+      .hasMatch(text);
+  return question && (!choosingMeal || askingNutrition);
+}
+
+// Generic language/serving words, not a food taxonomy. Mirrored server-side.
+const _clarificationWeakWords = {
+  'what',
+  'how',
+  'about',
+  'mean',
+  'did',
+  'the',
+  'meal',
+  'meals',
+  'dish',
+  'dishes',
+  'my',
+  'this',
+  'that',
+  'one',
+  'some',
+  'please',
+  'with',
+  'and',
+  'for',
+  'from',
+  'you',
+  'can',
+  'could',
+  'adjust',
+  'change',
+  'replace',
+  'swap',
+  'remove',
+  'avoid',
+  'make',
+  'food',
+  'recipe',
+  'bowl',
+  'plate',
+  'higher',
+  'lower',
+  'protein',
+  'calorie',
+  'calories',
+  'healthy',
+  'healthier',
+  'vegetarian',
+  'savory',
+};
+
+/// Exact whole-token matches, never spelling distance or guessed categories.
+/// Slot + food narrows together. Conflicting equally strong matches ask again;
+/// repeated matches for the same food can safely identify multiple meals.
+Set<String> mealClarificationTargets(String input, MealPlanPreview plan) {
+  final tokens = _normalize(input).split(' ').toSet();
+  final slots = {'breakfast', 'lunch', 'dinner', 'snack'}.intersection(tokens);
+  final foods = tokens
+      .where((word) =>
+          word.length >= 3 &&
+          !slots.contains(word) &&
+          !_clarificationWeakWords.contains(word))
+      .toSet();
+  final candidates =
+      plan.meals.where((meal) => slots.isEmpty || slots.contains(meal.slot));
+  if (foods.isEmpty) {
+    return slots.isEmpty ? {} : candidates.map((meal) => meal.id).toSet();
+  }
+  final matches = <String, Set<String>>{};
+  var bestScore = 0;
+  for (final meal in candidates) {
+    final words = _normalize(
+            [meal.name, ...meal.ingredients.map((item) => item.name)].join(' '))
+        .split(' ')
+        .toSet();
+    final found = foods.intersection(words);
+    if (found.isEmpty || found.length < bestScore) continue;
+    if (found.length > bestScore) {
+      matches.clear();
+      bestScore = found.length;
+    }
+    matches[meal.id] = found;
+  }
+  final signatures =
+      matches.values.map((words) => (words.toList()..sort()).join(' ')).toSet();
+  return signatures.length == 1 ? matches.keys.toSet() : {};
 }

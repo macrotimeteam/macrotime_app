@@ -2,7 +2,7 @@
 
 const { validatePlan } = require("./meal_plan_preview");
 
-// Ephemeral contract: {schemaVersion:1,message,currentPlan:{schemaVersion:1,
+// Ephemeral contract: {schemaVersion:1,message,clarification?:string,currentPlan:{schemaVersion:1,
 // meals:[{id,...previewMeal}]}} -> {schemaVersion:1,replacements:[{mealId,meal}]}.
 // IDs are caller-local review identities, never database paths. No app data
 // dependencies are accepted here; only the existing quota helper may write.
@@ -10,10 +10,11 @@ function normalize(value) {
   return value.toLowerCase().replaceAll("’", "'").replace(/[^a-z0-9\s']/g, " ")
     .replace(/\s+/g, " ").trim();
 }
-function selectTargets(message, meals) {
+function selectTargets(message, meals, clarification) {
   const text = normalize(message);
   if (/\bmeal plans?\b|\bplan (?:my )?meals\b|\bday of meals\b|\b(?:two|three|four|five|six|[2-9]|1[0-2]) meals\b/.test(text)) return [];
   if (!/^(?:(?:please|can you|could you) )?(?:replace|swap|change|adjust|make|remove|avoid)\b|^i (?:don't|do not|dont) (?:like|want)\b/.test(text)) return [];
+  if (clarification != null) return clarificationTargets(clarification, meals);
   const subject = text.split(/\b(?:with|for)\b/)[0];
   const slots = ["breakfast", "lunch", "dinner", "snack"]
     .filter((slot) => new RegExp(`\\b${slot}s?\\b`).test(subject));
@@ -24,6 +25,33 @@ function selectTargets(message, meals) {
   const contains = (value) => terms.some((term) => term.length >= 2 &&
     new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(normalize(value)));
   return meals.filter((meal) => contains(meal.name) || meal.ingredients.some((item) => contains(item.name)));
+}
+// Generic words only, deliberately no food taxonomy. Mirrored in Dart.
+const clarificationWeakWords = new Set([
+  "what", "how", "about", "mean", "did",
+  "the", "meal", "meals", "dish", "dishes", "my", "this", "that", "one", "some",
+  "please", "with", "and", "for", "from", "you", "can", "could", "adjust", "change",
+  "replace", "swap", "remove", "avoid", "make", "food", "recipe", "bowl", "plate",
+  "higher", "lower", "protein", "calorie", "calories", "healthy", "healthier",
+  "vegetarian", "savory",
+]);
+function clarificationTargets(input, meals) {
+  const tokens = new Set(normalize(input).split(" "));
+  const slots = ["breakfast", "lunch", "dinner", "snack"].filter(slot => tokens.has(slot));
+  const foods = [...tokens].filter(word => word.length >= 3 && !slots.includes(word) && !clarificationWeakWords.has(word));
+  const candidates = meals.filter(meal => !slots.length || slots.includes(meal.slot));
+  if (!foods.length) return slots.length ? candidates : [];
+  let matches = [], bestScore = 0;
+  for (const meal of candidates) {
+    const words = new Set(normalize([meal.name, ...meal.ingredients.map(item => item.name)].join(" ")).split(" "));
+    const found = foods.filter(word => words.has(word));
+    if (!found.length || found.length < bestScore) continue;
+    if (found.length > bestScore) { matches = []; bestScore = found.length; }
+    matches.push({ meal, signature: found.sort().join(" ") });
+  }
+  // Equally strong but different food matches are ambiguous, not a license to
+  // rewrite unrelated meals. Identical food matches can cover several meals.
+  return new Set(matches.map(item => item.signature)).size === 1 ? matches.map(item => item.meal) : [];
 }
 function validateCurrentPlan(raw) {
   const valid = validatePlan(raw);
@@ -63,6 +91,8 @@ JSON: {"schemaVersion":1,"replacements":[{"mealId":"existing target ID","meal":{
 "instructions":["Step one"],"nutrition":{"calories":400,"protein":30,"carbs":40,"fat":12}}}]}.
 Return exactly one replacement per target ID and NO other IDs. Preserve each target's slot/date/time exactly.
 Follow the adjustment (exclude disliked ingredients from every replacement); change only the target meals.
+When clarification is supplied, it identifies the target of the ORIGINAL message; preserve all original constraints.
+For example message "I don't like fish" + clarification "black cod" means replace the cod meal with a NON-FISH meal.
 All recipe and nutrition amounts describe ONE serving; required calories in kcal, protein/carbs/fat in g.
 Numbers must be finite, nonnegative, <=100000; ingredient amounts >0. Maximum 32 ingredients, 20 instruction strings.
 Maximum lengths: name 160, serving 120, ingredient name/preparation 120, unit 30, instruction 1000.
@@ -74,14 +104,18 @@ Keep JSON under 128000 UTF-8 bytes. No app actions, saved claims, hidden reasoni
 function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError }) {
   return async (request) => {
     const uid = requireAuth(request);
-    let message, meals, targets;
+    let message, clarification, meals, targets;
     try {
       const data = request.data;
       if (!data || data.schemaVersion !== 1 || typeof data.message !== "string" ||
           !data.message.trim() || data.message.length > 4000) throw Error("request");
       message = data.message.trim();
+      if (data.clarification != null) {
+        if (typeof data.clarification !== "string" || !data.clarification.trim() || data.clarification.length > 4000) throw Error("clarification");
+        clarification = data.clarification.trim();
+      }
       meals = validateCurrentPlan(data.currentPlan);
-      targets = selectTargets(message, meals);
+      targets = selectTargets(message, meals, clarification);
       if (!targets.length) throw Error("ambiguous");
     } catch (_) {
       throw new HttpsError("invalid-argument", "Choose a meal or ingredient in your current plan to adjust.");
@@ -89,7 +123,7 @@ function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parse
     await enforceRateLimit(uid, "ai");
     const targetIds = new Set(targets.map((meal) => meal.id));
     const result = await callGemini({ systemInstruction: instruction, jsonResponse: true,
-      parts: [{ text: JSON.stringify({ message, targetMeals: targets,
+      parts: [{ text: JSON.stringify({ message, ...(clarification == null ? {} : { clarification }), targetMeals: targets,
         fixedMeals: meals.filter((meal) => !targetIds.has(meal.id)) }) }] });
     try {
       if (typeof result !== "string" || Buffer.byteLength(result, "utf8") > 128000) throw Error("response");

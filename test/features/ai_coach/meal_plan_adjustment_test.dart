@@ -59,9 +59,10 @@ class AdjustmentHarness {
   final payloads = <Map<String, Object?>>[];
   final pending = <Completer<Object?>>[];
   late final CoachController coach;
-  void seed() {
+  void seed({Map<String, dynamic>? fixture}) {
     coach.send('Plan my meals tomorrow');
-    plans.pending.single.complete(MealPlanPreview.fromJson(adjustmentFixture(),
+    plans.pending.single.complete(MealPlanPreview.fromJson(
+        fixture ?? adjustmentFixture(),
         id: plans.requests.single.localId));
   }
 }

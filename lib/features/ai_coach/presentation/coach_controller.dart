@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:macro_time/features/ai_coach/models/coach_context.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/pending_meal_plan_adjustment.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_planning_intent.dart';
@@ -25,8 +26,11 @@ class CoachController extends ChangeNotifier {
   MealPlanPreview? get currentPlan => _currentPlan;
   // Snapshot for the entire logical request, including automatic/manual retry.
   MealPlanPreview? _adjustmentBase;
+  PendingMealPlanAdjustment? _pendingAdjustment;
+  PendingMealPlanAdjustment? get pendingAdjustment => _pendingAdjustment;
+  String? _adjustmentMessage, _adjustmentClarification;
   bool get adjusting => planning && _adjustmentBase != null;
-  bool _clarifyAdjustment = false;
+  String? _localReply;
   DateTime? _planDate;
   String? _planId;
   bool _planning = false;
@@ -70,10 +74,40 @@ class CoachController extends ChangeNotifier {
         error != null) {
       return false;
     }
-    _adjustmentBase =
-        isMealPlanAdjustment(text, _currentPlan) ? _currentPlan : null;
-    _clarifyAdjustment = _adjustmentBase != null &&
-        mealAdjustmentTargets(text, _adjustmentBase!).isEmpty;
+    _adjustmentBase = null;
+    _adjustmentMessage = null;
+    _adjustmentClarification = null;
+    _localReply = null;
+    final editing = isMealPlanAdjustment(text, _currentPlan);
+    final newPlan = isMealPlanningRequest(text) && !editing;
+    final pending = _pendingAdjustment;
+    if (pending != null && abandonsMealAdjustment(text)) {
+      _pendingAdjustment = null;
+      _localReply = 'Okay, your meal plan is unchanged.';
+    } else if (newPlan || (!editing && isMealAdjustmentQuestion(text))) {
+      _pendingAdjustment = null;
+    } else if (pending != null && identical(pending.basePlan, _currentPlan)) {
+      _adjustmentBase = pending.basePlan;
+      _adjustmentMessage = pending.originalRequest;
+      _adjustmentClarification = text;
+    } else if (editing) {
+      _pendingAdjustment = null;
+      _adjustmentBase = _currentPlan;
+      _adjustmentMessage = text;
+    }
+    if (_adjustmentBase != null) {
+      final targets = mealAdjustmentTargets(
+          _adjustmentMessage!, _adjustmentBase!,
+          clarification: _adjustmentClarification);
+      if (targets.isEmpty) {
+        _pendingAdjustment = PendingMealPlanAdjustment(
+            basePlan: _adjustmentBase!, originalRequest: _adjustmentMessage!);
+        _localReply = 'Which meal would you like me to adjust?';
+      } else {
+        // The accepted request is frozen in the active snapshot for retries.
+        _pendingAdjustment = null;
+      }
+    }
     _planning = _adjustmentBase != null ||
         (mealPlanService != null && isMealPlanningRequest(text));
     _planDate = DateTime.now();
@@ -113,9 +147,8 @@ class CoachController extends ChangeNotifier {
     error = null;
     status = 'Thinking…';
     _planningRecovery = 0;
-    if (_clarifyAdjustment) {
-      _replace('Which meal would you like me to adjust?',
-          CoachMessageState.complete);
+    if (_localReply != null) {
+      _replace(_localReply!, CoachMessageState.complete);
       busy = false;
       notifyListeners();
       return;
@@ -143,6 +176,7 @@ class CoachController extends ChangeNotifier {
         final plan = await _runPlanAttempt();
         if (!_active(request)) return;
         _currentPlan = plan;
+        _pendingAdjustment = null;
         _replace(
             'Meal preview: ${plan.meals.map((meal) => meal.name).join(', ')}',
             CoachMessageState.complete,
@@ -199,8 +233,10 @@ class CoachController extends ChangeNotifier {
           throw const CoachFailure(
               'Meal plan adjustments are not available yet.');
         }
-        return service.adjust(_adjustmentBase!, _lastPrompt!,
-            localId: _planId!, cancellation: cancellation);
+        return service.adjust(_adjustmentBase!, _adjustmentMessage!,
+            localId: _planId!,
+            clarification: _adjustmentClarification,
+            cancellation: cancellation);
       }
       return mealPlanService!.generate(_lastPrompt!,
           localId: _planId!,
@@ -297,7 +333,13 @@ class CoachController extends ChangeNotifier {
   }
 
   void cancel() {
-    if (!busy || _disposed) return;
+    if (_disposed) return;
+    final hadPending = _pendingAdjustment != null;
+    _pendingAdjustment = null;
+    if (!busy) {
+      if (hadPending) notifyListeners();
+      return;
+    }
     _fail(_request, 'Response stopped. You can retry.');
     ++_request;
   }
@@ -307,11 +349,13 @@ class CoachController extends ChangeNotifier {
     _dismissedTurnIds.addAll(
         _messages.skip(_messages.length - 2).map((message) => message.id));
     error = null;
+    _pendingAdjustment = null;
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _pendingAdjustment = null;
     _disposed = true;
     ++_request;
     _stopPlanningWork();

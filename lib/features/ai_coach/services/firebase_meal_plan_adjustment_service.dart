@@ -24,7 +24,9 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
 
   @override
   Future<MealPlanPreview> adjust(MealPlanPreview currentPlan, String message,
-      {required String localId, MealPlanCancellation? cancellation}) async {
+      {required String localId,
+      String? clarification,
+      MealPlanCancellation? cancellation}) async {
     void checkCancellation() {
       if (cancellation?.cancelled ?? false) {
         throw const CoachFailure('Response stopped. You can retry.');
@@ -33,7 +35,15 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
 
     try {
       checkCancellation();
-      final targets = mealAdjustmentTargets(message, currentPlan);
+      if (message.trim().isEmpty ||
+          message.length > 4000 ||
+          (clarification != null &&
+              (clarification.trim().isEmpty || clarification.length > 4000))) {
+        throw const CoachFailure(
+            'Send a short meal adjustment and clarification.');
+      }
+      final targets = mealAdjustmentTargets(message, currentPlan,
+          clarification: clarification);
       if (targets.isEmpty) {
         throw const CoachFailure('Which meal would you like me to adjust?');
       }
@@ -42,6 +52,7 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
       final raw = await _transport({
         'schemaVersion': 1,
         'message': message,
+        if (clarification != null) 'clarification': clarification,
         'currentPlan': currentPlan.toJson(includeMealIds: true),
       });
       checkCancellation();
