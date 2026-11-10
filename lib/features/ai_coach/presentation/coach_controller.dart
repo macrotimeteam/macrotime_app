@@ -6,11 +6,13 @@ import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_planning_intent.dart';
+import 'package:macro_time/features/ai_coach/services/meal_adjustment_intent.dart';
 
 class CoachController extends ChangeNotifier {
   CoachController(this.client,
       {this.contextProvider,
       this.mealPlanService,
+      this.mealPlanAdjustmentService,
       // Covers the backend's 35s provider deadline, then up to two recoveries.
       // 3 * 40s + 0.9s + 1.8s backoff fits inside the 125s logical deadline.
       this.planAttemptTimeout = const Duration(seconds: 40),
@@ -18,6 +20,13 @@ class CoachController extends ChangeNotifier {
       this.timeout = const Duration(seconds: 45)});
   final CoachClient client;
   final MealPlanService? mealPlanService;
+  final MealPlanAdjustmentService? mealPlanAdjustmentService;
+  MealPlanPreview? _currentPlan;
+  MealPlanPreview? get currentPlan => _currentPlan;
+  // Snapshot for the entire logical request, including automatic/manual retry.
+  MealPlanPreview? _adjustmentBase;
+  bool get adjusting => planning && _adjustmentBase != null;
+  bool _clarifyAdjustment = false;
   DateTime? _planDate;
   String? _planId;
   bool _planning = false;
@@ -61,7 +70,12 @@ class CoachController extends ChangeNotifier {
         error != null) {
       return false;
     }
-    _planning = mealPlanService != null && isMealPlanningRequest(text);
+    _adjustmentBase =
+        isMealPlanAdjustment(text, _currentPlan) ? _currentPlan : null;
+    _clarifyAdjustment = _adjustmentBase != null &&
+        mealAdjustmentTargets(text, _adjustmentBase!).isEmpty;
+    _planning = _adjustmentBase != null ||
+        (mealPlanService != null && isMealPlanningRequest(text));
     _planDate = DateTime.now();
     _planId = 'preview-${DateTime.now().microsecondsSinceEpoch}-$_id';
     _history = _messages
@@ -99,12 +113,22 @@ class CoachController extends ChangeNotifier {
     error = null;
     status = 'Thinking…';
     _planningRecovery = 0;
+    if (_clarifyAdjustment) {
+      _replace('Which meal would you like me to adjust?',
+          CoachMessageState.complete);
+      busy = false;
+      notifyListeners();
+      return;
+    }
     final request = ++_request;
     _timer = Timer(
         _planning ? planTimeout : timeout,
         () => _fail(request,
             _planning ? _planFailure : 'Coach took too long. Please retry.'));
-    if (_planning) status = 'Planning your meals...';
+    if (_planning) {
+      status =
+          adjusting ? 'Updating your meal plan…' : 'Planning your meals...';
+    }
     notifyListeners();
     if (_planning) {
       _generatePlan(request);
@@ -118,6 +142,7 @@ class CoachController extends ChangeNotifier {
       try {
         final plan = await _runPlanAttempt();
         if (!_active(request)) return;
+        _currentPlan = plan;
         _replace(
             'Meal preview: ${plan.meals.map((meal) => meal.name).join(', ')}',
             CoachMessageState.complete,
@@ -167,10 +192,21 @@ class CoachController extends ChangeNotifier {
     });
     // Both handlers belong to this attempt, so a late response cannot complete
     // a later attempt or leave an unhandled asynchronous error after cancel.
-    Future<MealPlanPreview>.sync(() => mealPlanService!.generate(_lastPrompt!,
-        localId: _planId!,
-        currentDate: _planDate!,
-        cancellation: cancellation)).then((plan) {
+    Future<MealPlanPreview>.sync(() {
+      if (_adjustmentBase != null) {
+        final service = mealPlanAdjustmentService;
+        if (service == null) {
+          throw const CoachFailure(
+              'Meal plan adjustments are not available yet.');
+        }
+        return service.adjust(_adjustmentBase!, _lastPrompt!,
+            localId: _planId!, cancellation: cancellation);
+      }
+      return mealPlanService!.generate(_lastPrompt!,
+          localId: _planId!,
+          currentDate: _planDate!,
+          cancellation: cancellation);
+    }).then((plan) {
       if (!result.isCompleted) result.complete(plan);
     }, onError: (Object error, StackTrace stack) {
       if (!result.isCompleted) result.completeError(error, stack);

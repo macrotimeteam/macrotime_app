@@ -17,6 +17,12 @@ class PreviewIngredient {
   late final String name, unit;
   late final double amount;
   late final String? preparation;
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'amount': amount,
+        'unit': unit,
+        if (preparation != null) 'preparation': preparation,
+      };
 }
 
 class MealPreview {
@@ -47,10 +53,22 @@ class MealPreview {
   late final List<PreviewIngredient> ingredients;
   late final List<String> instructions;
   late final MealNutrition nutrition;
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'slot': slot,
+        'date': date == null ? null : calendarDate(date!),
+        'time': time,
+        'serving': serving,
+        'ingredients': ingredients.map((item) => item.toJson()).toList(),
+        'instructions': instructions,
+        'nutrition': nutrition.values,
+      };
 }
 
 /// Ephemeral reviewed proposal; never a saved meal or a database record.
 class MealPlanPreview {
+  MealPlanPreview._(this.id, List<MealPreview> items)
+      : meals = List.unmodifiable(items);
   MealPlanPreview.fromJson(Object? raw, {required this.id}) {
     if (utf8.encode(jsonEncode(raw)).length > 128000) {
       throw const FormatException('Response too large');
@@ -67,4 +85,63 @@ class MealPlanPreview {
   }
   final String id;
   late final List<MealPreview> meals;
+  Map<String, Object?> toJson({bool includeMealIds = false}) => {
+        'schemaVersion': 1,
+        'meals': meals
+            .map((meal) => {
+                  if (includeMealIds) 'id': meal.id,
+                  ...meal.toJson(),
+                })
+            .toList(),
+      };
+
+  /// Validate the entire replacement batch before constructing a new version.
+  /// Unchanged meals are the same immutable objects, including all their IDs.
+  MealPlanPreview applyReplacements(
+    Object? raw, {
+    required String newId,
+    required Set<String> targetIds,
+  }) {
+    int bytes;
+    try {
+      bytes = utf8.encode(jsonEncode(raw)).length;
+    } on JsonUnsupportedObjectError {
+      throw const FormatException('Adjustment must contain finite JSON values');
+    }
+    if (newId == id || bytes > 128000) {
+      throw const FormatException('Invalid adjustment version or size');
+    }
+    final root = planObject(raw);
+    if (root['schemaVersion'] != 1 ||
+        targetIds.isEmpty ||
+        !targetIds.every((id) => meals.any((meal) => meal.id == id))) {
+      throw const FormatException('Invalid adjustment targets');
+    }
+    final replacements = <String, MealPreview>{};
+    for (final item in planList(root['replacements'], meals.length)) {
+      final entry = planObject(item);
+      final oldId = planText(entry['mealId'], 200);
+      if (!targetIds.contains(oldId) || replacements.containsKey(oldId)) {
+        throw const FormatException('Unknown or duplicate replacement ID');
+      }
+      final index = meals.indexWhere((meal) => meal.id == oldId);
+      final previous = meals[index];
+      final replacement =
+          MealPreview.fromJson(entry['meal'], id: '$newId-$index');
+      if (replacement.slot != previous.slot ||
+          replacement.date != previous.date ||
+          replacement.time != previous.time) {
+        throw const FormatException('Replacement changed meal schedule');
+      }
+      replacements[oldId] = replacement;
+    }
+    if (replacements.length != targetIds.length) {
+      throw const FormatException('Incomplete adjustment');
+    }
+    final updated = MealPlanPreview._(
+        newId, meals.map((meal) => replacements[meal.id] ?? meal).toList());
+    // The combined result must still satisfy the original plan size/schema limits.
+    MealPlanPreview.fromJson(updated.toJson(), id: newId);
+    return updated;
+  }
 }

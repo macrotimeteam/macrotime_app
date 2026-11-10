@@ -8,10 +8,17 @@ import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
+import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_adjustment_service.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 
 class AiCoachScreen extends StatefulWidget {
-  const AiCoachScreen({super.key, this.controller, this.active = true});
+  const AiCoachScreen(
+      {super.key,
+      this.controller,
+      this.active = true,
+      this.reviewedPlanDestination});
   final CoachController? controller;
+  final ReviewedMealPlanDestination? reviewedPlanDestination;
   final bool active;
   @override
   State<AiCoachScreen> createState() => _AiCoachScreenState();
@@ -24,6 +31,8 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   final _inputFocus = FocusNode();
   final _planKeys = <String, GlobalKey>{};
   String? _latestPlan;
+  String? _adjustmentPlanId;
+  bool _saving = false;
   bool _dismissedDuringDrag = false;
   int? _dragPointer;
   Offset? _dragOrigin;
@@ -69,8 +78,46 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     super.initState();
     _coach = widget.controller ??
         CoachController(FirebaseCoachClient(),
-            mealPlanService: FirebaseMealPlanService());
+            mealPlanService: FirebaseMealPlanService(),
+            mealPlanAdjustmentService: FirebaseMealPlanAdjustmentService());
     _coach.addListener(_updated);
+    _inputFocus.addListener(_focusChanged);
+  }
+
+  void _focusChanged() {
+    if (!_inputFocus.hasFocus && _adjustmentPlanId != null && mounted) {
+      setState(() => _adjustmentPlanId = null);
+    }
+  }
+
+  void _adjustPlan() {
+    setState(() => _adjustmentPlanId = _coach.currentPlan?.id);
+    _inputFocus.requestFocus();
+    if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
+  }
+
+  Future<void> _savePlan() async {
+    final plan = _coach.currentPlan;
+    if (plan == null || _saving) return;
+    final destination = widget.reviewedPlanDestination;
+    if (destination == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Meal plan saving will be available when Meal Log is connected.')));
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await destination.saveReviewedPlan(plan);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('The meal plan could not be saved. Please try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -93,7 +140,19 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
       if (newPlan) {
         // Start the reveal at its heading rather than jumping past early meals.
         final anchor = _planKeys[plan.id]?.currentContext;
-        if (anchor != null) Scrollable.ensureVisible(anchor);
+        if (anchor != null) {
+          Scrollable.ensureVisible(anchor);
+        } else {
+          // A long earlier plan can put this lazy list child outside the cache.
+          // Build the new end first, then align its heading on the next layout.
+          _scroll.jumpTo(_scroll.position.maxScrollExtent);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted || !_scroll.hasClients) return;
+            final builtAnchor = _planKeys[plan.id]?.currentContext;
+            if (builtAnchor != null) Scrollable.ensureVisible(builtAnchor);
+          });
+          WidgetsBinding.instance.scheduleFrame();
+        }
       } else {
         _scroll.jumpTo(_scroll.position.maxScrollExtent);
       }
@@ -101,7 +160,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   }
 
   void _send() {
-    if (_coach.send(_input.text)) _input.clear();
+    if (_coach.send(_input.text)) {
+      _input.clear();
+      setState(() => _adjustmentPlanId = null);
+    }
   }
 
   @override
@@ -113,6 +175,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
       _coach.cancel();
     }
     _input.dispose();
+    _inputFocus.removeListener(_focusChanged);
     _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -171,7 +234,14 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                               ? MealPlanReview(
                                   key: _planKeys.putIfAbsent(
                                       message.plan!.id, () => GlobalKey()),
-                                  plan: message.plan!)
+                                  plan: message.plan!,
+                                  showActions: message.plan!.id ==
+                                      _coach.currentPlan?.id,
+                                  onAdjust: _coach.busy || _coach.error != null
+                                      ? null
+                                      : _adjustPlan,
+                                  onSave:
+                                      _coach.busy || _saving ? null : _savePlan)
                               : Align(
                                   alignment: message.role == CoachRole.user
                                       ? Alignment.centerRight
@@ -204,6 +274,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                 CoachMessageState.pending)
                                               if (_coach.planning)
                                                 PlanningStatus(
+                                                    adjusting: _coach.adjusting,
                                                     recovery:
                                                         _coach.planningRecovery)
                                               else
@@ -253,13 +324,16 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                     maxLength: 4000,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                         labelText: 'Message Coach',
-                        hintText: 'Ask a nutrition question',
+                        hintText: _adjustmentPlanId != null &&
+                                _adjustmentPlanId == _coach.currentPlan?.id
+                            ? "Tell Coach what you'd like to change"
+                            : 'Ask a nutrition question',
                         counterText: '',
                         filled: true,
                         fillColor: Colors.white,
-                        border: OutlineInputBorder(
+                        border: const OutlineInputBorder(
                             borderRadius:
                                 BorderRadius.all(Radius.circular(18)))))),
             const SizedBox(width: 8),

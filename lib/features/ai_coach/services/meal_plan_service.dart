@@ -24,6 +24,11 @@ abstract interface class MealPlanService {
       MealPlanCancellation? cancellation});
 }
 
+abstract interface class MealPlanAdjustmentService {
+  Future<MealPlanPreview> adjust(MealPlanPreview currentPlan, String message,
+      {required String localId, MealPlanCancellation? cancellation});
+}
+
 /// Prevents further preparation/transport work after cancellation or timeout.
 /// An already-dispatched Firebase callable cannot be aborted by the SDK.
 class MealPlanCancellation {

@@ -5,8 +5,15 @@ import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.da
 import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
 
 class MealPlanReview extends StatefulWidget {
-  const MealPlanReview({super.key, required this.plan});
+  const MealPlanReview(
+      {super.key,
+      required this.plan,
+      this.showActions = false,
+      this.onAdjust,
+      this.onSave});
   final MealPlanPreview plan;
+  final bool showActions;
+  final VoidCallback? onAdjust, onSave;
   @override
   State<MealPlanReview> createState() => _MealPlanReviewState();
 }
@@ -123,6 +130,18 @@ class _MealPlanReviewState extends State<MealPlanReview>
               for (final meal in plan.meals.where((meal) => meal.date == date))
                 _card(meal, orderedMeals.indexOf(meal)),
             ],
+            if (widget.showActions)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Wrap(spacing: 12, runSpacing: 8, children: [
+                  OutlinedButton(
+                      onPressed: widget.onAdjust,
+                      child: const Text('Adjust Plan')),
+                  FilledButton(
+                      onPressed: widget.onSave,
+                      child: const Text('Save Meal Plan')),
+                ]),
+              ),
           ],
         ));
   }
