@@ -150,6 +150,7 @@ void main() {
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(host(SingleChildScrollView(
           child: MealPlanReview(plan: previewFixture()))));
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.text('Greek Yogurt Protein Bowl'));
       await tester.tap(find.text('Greek Yogurt Protein Bowl'));
@@ -192,7 +193,7 @@ void main() {
         find.byType(TextField), 'make me a meal plan for tomorrow');
     await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
-    expect(find.text('Planning your meals...'), findsOneWidget);
+    expect(find.text('Planning your meals…'), findsOneWidget);
     plans.complete(0);
     await tester.pumpAndSettle();
     expect(client.prompts, isEmpty);

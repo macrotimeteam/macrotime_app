@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
@@ -24,29 +25,51 @@ class FirebaseMealPlanService implements MealPlanService {
 
   @override
   Future<MealPlanPreview> generate(String message,
-      {required String localId, required DateTime currentDate}) async {
+      {required String localId,
+      required DateTime currentDate,
+      MealPlanCancellation? cancellation}) async {
+    void checkCancellation() {
+      if (cancellation?.cancelled ?? false) {
+        throw const CoachFailure('Response stopped. You can retry.');
+      }
+    }
+
     try {
+      checkCancellation();
       await _prepare();
+      checkCancellation();
       final raw = await _transport({
         'schemaVersion': 1,
         'message': message,
         'currentDate': calendarDate(currentDate)
       });
+      checkCancellation();
       return MealPlanPreview.fromJson(raw, id: localId);
     } on CoachFailure {
       rethrow;
     } on FirebaseFunctionsException catch (error) {
-      throw CoachFailure(switch (error.code) {
-        'not-found' =>
-          'Meal previews are not available on the server yet. Please try again later.',
-        'unauthenticated' => 'Sign in to MacroTime to preview a meal plan.',
-        'resource-exhausted' => 'Coach is busy. Please try again later.',
-        'deadline-exceeded' => 'Meal planning took too long. Please retry.',
-        _ => 'Coach could not create a meal preview. Please retry.',
-      });
+      throw CoachFailure(
+          switch (error.code) {
+            'not-found' =>
+              'Meal previews are not available on the server yet. Please try again later.',
+            'unauthenticated' => 'Sign in to MacroTime to preview a meal plan.',
+            'resource-exhausted' => 'Coach is busy. Please try again later.',
+            'deadline-exceeded' => 'Meal planning took too long. Please retry.',
+            _ => 'Coach could not create a meal preview. Please retry.',
+          },
+          retryable: const [
+            'unavailable',
+            'deadline-exceeded',
+            'internal',
+            'network-request-failed'
+          ].contains(error.code));
     } on FormatException {
       throw const CoachFailure(
-          'Coach returned an unreadable meal plan. Please retry.');
+          'Coach returned an unreadable meal plan. Please retry.',
+          retryable: true);
+    } on TimeoutException {
+      throw const CoachFailure('Meal planning took too long. Please retry.',
+          retryable: true);
     } catch (_) {
       throw const CoachFailure(
           'Coach could not create a meal preview. Please retry.');

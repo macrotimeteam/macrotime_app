@@ -14,9 +14,13 @@ import 'meal_preview_test.dart' show planFixture;
 class FakeMealPlans implements MealPlanService {
   final requests = <({String message, String localId, DateTime date})>[];
   final pending = <Completer<MealPlanPreview>>[];
+  final cancellations = <MealPlanCancellation?>[];
   @override
   Future<MealPlanPreview> generate(String message,
-      {required String localId, required DateTime currentDate}) {
+      {required String localId,
+      required DateTime currentDate,
+      MealPlanCancellation? cancellation}) {
+    cancellations.add(cancellation);
     requests.add((message: message, localId: localId, date: currentDate));
     final result = Completer<MealPlanPreview>();
     pending.add(result);
@@ -154,11 +158,11 @@ void main() {
   test('timeout and disposal suppress late structured results', () async {
     final plans = FakeMealPlans();
     final coach = CoachController(FakeClient(),
-        mealPlanService: plans, timeout: const Duration(milliseconds: 5));
+        mealPlanService: plans, planTimeout: const Duration(milliseconds: 5));
     coach.send('plan my meals today');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(coach.busy, isFalse);
-    expect(coach.error, contains('too long'));
+    expect(coach.error, contains("couldn't finish"));
     plans.complete(0);
     await tick();
     expect(coach.messages.last.plan, isNull);

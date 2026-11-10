@@ -31,7 +31,8 @@ class FirebaseCoachClient implements CoachClient {
     } catch (_) {
       _initialization = null;
       throw const CoachFailure(
-          'Coach could not connect. Check your connection and retry.');
+          'Coach could not connect. Check your connection and retry.',
+          retryable: true);
     }
     final user = await FirebaseAuth.instance.authStateChanges().first;
     if (user == null) {

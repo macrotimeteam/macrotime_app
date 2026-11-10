@@ -4,17 +4,104 @@ import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
 
-class MealPlanReview extends StatelessWidget {
+class MealPlanReview extends StatefulWidget {
   const MealPlanReview({super.key, required this.plan});
   final MealPlanPreview plan;
   @override
+  State<MealPlanReview> createState() => _MealPlanReviewState();
+}
+
+class _MealPlanReviewState extends State<MealPlanReview>
+    with
+        SingleTickerProviderStateMixin,
+        AutomaticKeepAliveClientMixin<MealPlanReview> {
+  late final AnimationController _reveal = AnimationController(vsync: this);
+  bool _started = false;
+  bool _reduceMotion = false;
+  int get _duration => (widget.plan.meals.length - 1) * 400 + 280;
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
+    if (!_started) {
+      _started = true;
+      _startReveal();
+    } else if (_reduceMotion) {
+      _reveal.value = 1;
+    }
+  }
+
+  void _startReveal() {
+    _reveal.duration = Duration(milliseconds: _duration);
+    if (_reduceMotion) {
+      _reveal.value = 1;
+    } else {
+      _reveal.forward(from: 0);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MealPlanReview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.plan.id != widget.plan.id) _startReveal();
+  }
+
+  @override
+  void dispose() {
+    _reveal.dispose();
+    super.dispose();
+  }
+
+  Widget _card(MealPreview meal, int index) => Align(
+        alignment: Alignment.centerLeft,
+        child: FractionallySizedBox(
+            widthFactor: .85,
+            child: ClipRect(
+              child: AnimatedBuilder(
+                  animation: _reveal,
+                  builder: (context, child) {
+                    final elapsed = _reveal.value * _duration - index * 400;
+                    final slide = Curves.easeOutCubic
+                        .transform((elapsed / 280).clamp(0.0, 1.0));
+                    final fade = (elapsed / 150).clamp(0.0, 1.0);
+                    return IgnorePointer(
+                        ignoring: slide < 1,
+                        child: ExcludeSemantics(
+                            excluding: fade == 0,
+                            child: Opacity(
+                                opacity: fade,
+                                child: FractionalTranslation(
+                                    key: ValueKey('meal-reveal-${meal.id}'),
+                                    translation: Offset(slide - 1, 0),
+                                    child: child))));
+                  },
+                  child: MealPreviewCard(
+                      meal: meal,
+                      onTap: () {
+                        FocusScope.of(context).unfocus();
+                        Navigator.of(context).push(MaterialPageRoute<void>(
+                            builder: (_) => MealDetailsScreen(meal: meal)));
+                      })),
+            )),
+      );
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
+    final plan = widget.plan;
     final dates = plan.meals.map((meal) => meal.date).toSet().toList()
       ..sort((a, b) => a == null
           ? (b == null ? 0 : 1)
           : b == null
               ? -1
               : a.compareTo(b));
+    final orderedMeals = [
+      for (final date in dates) ...plan.meals.where((meal) => meal.date == date)
+    ];
     return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
         child: Column(
@@ -34,13 +121,7 @@ class MealPlanReview extends StatelessWidget {
                                   .formatFullDate(date),
                           style: AppFonts.body))),
               for (final meal in plan.meals.where((meal) => meal.date == date))
-                MealPreviewCard(
-                    meal: meal,
-                    onTap: () {
-                      FocusScope.of(context).unfocus();
-                      Navigator.of(context).push(MaterialPageRoute<void>(
-                          builder: (_) => MealDetailsScreen(meal: meal)));
-                    }),
+                _card(meal, orderedMeals.indexOf(meal)),
             ],
           ],
         ));

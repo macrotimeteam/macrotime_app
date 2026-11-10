@@ -11,12 +11,30 @@ class CoachController extends ChangeNotifier {
   CoachController(this.client,
       {this.contextProvider,
       this.mealPlanService,
+      // Covers the backend's 35s provider deadline, then up to two recoveries.
+      // 3 * 40s + 0.9s + 1.8s backoff fits inside the 125s logical deadline.
+      this.planAttemptTimeout = const Duration(seconds: 40),
+      this.planTimeout = const Duration(seconds: 125),
       this.timeout = const Duration(seconds: 45)});
   final CoachClient client;
   final MealPlanService? mealPlanService;
   DateTime? _planDate;
   String? _planId;
   bool _planning = false;
+  bool get planning => busy && _planning;
+  int get planningRecovery => _planningRecovery;
+  int _planningRecovery = 0;
+  final Duration planAttemptTimeout, planTimeout;
+  Timer? _attemptTimer, _retryTimer;
+  Completer<MealPlanPreview>? _attemptResult;
+  Completer<void>? _retryReady;
+  MealPlanCancellation? _attemptCancellation;
+  static const _planFailure =
+      "Coach couldn't finish this meal plan. Please retry.";
+  static const _retryDelays = [
+    Duration(milliseconds: 900),
+    Duration(milliseconds: 1800)
+  ];
   final CoachContextProvider? contextProvider;
   final Duration timeout;
   final _messages = <CoachMessage>[];
@@ -80,9 +98,12 @@ class CoachController extends ChangeNotifier {
     busy = true;
     error = null;
     status = 'Thinking…';
+    _planningRecovery = 0;
     final request = ++_request;
     _timer = Timer(
-        timeout, () => _fail(request, 'Coach took too long. Please retry.'));
+        _planning ? planTimeout : timeout,
+        () => _fail(request,
+            _planning ? _planFailure : 'Coach took too long. Please retry.'));
     if (_planning) status = 'Planning your meals...';
     notifyListeners();
     if (_planning) {
@@ -93,24 +114,91 @@ class CoachController extends ChangeNotifier {
   }
 
   Future<void> _generatePlan(int request) async {
-    try {
-      final plan = await mealPlanService!
-          .generate(_lastPrompt!, localId: _planId!, currentDate: _planDate!);
-      if (!_active(request)) return;
-      _replace(
-          'Meal preview: ${plan.meals.map((meal) => meal.name).join(', ')}',
-          CoachMessageState.complete,
-          plan: plan);
-      busy = false;
-      _timer?.cancel();
-      notifyListeners();
-    } catch (failure) {
-      _fail(
-          request,
-          failure is CoachFailure
-              ? failure.message
-              : 'Coach could not create a meal preview. Please retry.');
+    for (var attempt = 0; attempt < 3 && _active(request); attempt++) {
+      try {
+        final plan = await _runPlanAttempt();
+        if (!_active(request)) return;
+        _replace(
+            'Meal preview: ${plan.meals.map((meal) => meal.name).join(', ')}',
+            CoachMessageState.complete,
+            plan: plan);
+        busy = false;
+        _stopPlanningWork();
+        notifyListeners();
+        return;
+      } catch (failure) {
+        if (!_active(request)) return;
+        final retryable = failure is TimeoutException ||
+            (failure is CoachFailure && failure.retryable);
+        if (!retryable || attempt == 2) {
+          _fail(
+              request,
+              retryable
+                  ? _planFailure
+                  : failure is CoachFailure
+                      ? failure.message
+                      : _planFailure);
+          return;
+        }
+        _planningRecovery++;
+        notifyListeners();
+        final ready = Completer<void>();
+        _retryReady = ready;
+        _retryTimer = Timer(_retryDelays[attempt], () {
+          if (!ready.isCompleted) ready.complete();
+        });
+        await ready.future;
+        if (identical(_retryReady, ready)) _retryReady = null;
+      }
     }
+  }
+
+  Future<MealPlanPreview> _runPlanAttempt() async {
+    final result = Completer<MealPlanPreview>();
+    final cancellation = MealPlanCancellation();
+    _attemptResult = result;
+    _attemptCancellation = cancellation;
+    _attemptTimer = Timer(planAttemptTimeout, () {
+      cancellation.cancel();
+      if (!result.isCompleted) {
+        result
+            .completeError(TimeoutException('Meal planning attempt timed out'));
+      }
+    });
+    // Both handlers belong to this attempt, so a late response cannot complete
+    // a later attempt or leave an unhandled asynchronous error after cancel.
+    Future<MealPlanPreview>.sync(() => mealPlanService!.generate(_lastPrompt!,
+        localId: _planId!,
+        currentDate: _planDate!,
+        cancellation: cancellation)).then((plan) {
+      if (!result.isCompleted) result.complete(plan);
+    }, onError: (Object error, StackTrace stack) {
+      if (!result.isCompleted) result.completeError(error, stack);
+    });
+    try {
+      return await result.future;
+    } finally {
+      if (identical(_attemptResult, result)) {
+        _attemptTimer?.cancel();
+        _attemptResult = null;
+        _attemptCancellation = null;
+      }
+    }
+  }
+
+  void _stopPlanningWork() {
+    _timer?.cancel();
+    _attemptTimer?.cancel();
+    _retryTimer?.cancel();
+    _attemptCancellation?.cancel();
+    final result = _attemptResult;
+    if (result != null && !result.isCompleted) {
+      result.completeError(
+          const CoachFailure('Response stopped. You can retry.'));
+    }
+    final ready = _retryReady;
+    if (ready != null && !ready.isCompleted) ready.complete();
+    _retryReady = null;
   }
 
   Future<void> _listen(int request) async {
@@ -167,7 +255,7 @@ class CoachController extends ChangeNotifier {
     busy = false;
     error = message;
     _replace(_messages.last.text, CoachMessageState.failed);
-    _timer?.cancel();
+    _stopPlanningWork();
     _subscription?.cancel();
     notifyListeners();
   }
@@ -190,7 +278,7 @@ class CoachController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     ++_request;
-    _timer?.cancel();
+    _stopPlanningWork();
     _subscription?.cancel();
     super.dispose();
   }

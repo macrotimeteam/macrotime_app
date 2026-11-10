@@ -12,15 +12,16 @@ class MealPreviewCard extends StatelessWidget {
         button: true,
         label: 'Review ${meal.slot}, ${meal.name}',
         child: Card(
-          margin: const EdgeInsets.symmetric(vertical: 5),
+          margin: const EdgeInsets.symmetric(vertical: 4),
           color: Colors.white,
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
               onTap: onTap,
               child: Padding(
-                padding: const EdgeInsets.all(16),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -32,27 +33,53 @@ class MealPreviewCard extends StatelessWidget {
                             Text(meal.slot.toUpperCase(),
                                 style: AppFonts.body.copyWith(
                                     color: AppColors.pine,
+                                    fontSize: 11.5,
+                                    height: 1.2,
+                                    letterSpacing: .5,
                                     fontWeight: FontWeight.w700)),
                             if (meal.time != null)
-                              Text(TimeOfDay(
-                                      hour: int.parse(meal.time!.split(':')[0]),
-                                      minute:
-                                          int.parse(meal.time!.split(':')[1]))
-                                  .format(context)),
+                              Text(
+                                  TimeOfDay(
+                                          hour: int.parse(
+                                              meal.time!.split(':')[0]),
+                                          minute: int.parse(
+                                              meal.time!.split(':')[1]))
+                                      .format(context),
+                                  style: AppFonts.body.copyWith(
+                                      fontSize: 12.5,
+                                      height: 1.2,
+                                      fontWeight: FontWeight.w500,
+                                      color: AppColors.sage)),
                           ]),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Row(children: [
                         Expanded(
                             child: Text(meal.name,
-                                style: AppFonts.body
-                                    .copyWith(fontWeight: FontWeight.w700))),
+                                maxLines: MediaQuery.textScalerOf(context)
+                                            .scale(16.5) >
+                                        16.5 * 1.3
+                                    ? null
+                                    : 2,
+                                overflow: MediaQuery.textScalerOf(context)
+                                            .scale(16.5) >
+                                        16.5 * 1.3
+                                    ? TextOverflow.visible
+                                    : TextOverflow.ellipsis,
+                                style: AppFonts.body.copyWith(
+                                    fontSize: 16.5,
+                                    height: 1.25,
+                                    fontWeight: FontWeight.w700))),
                         const ExcludeSemantics(
                             child: Icon(Icons.chevron_right,
-                                color: AppColors.pine))
+                                size: 18, color: AppColors.pine))
                       ]),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       Text(meal.nutrition.macroSummary,
-                          style: AppFonts.body.copyWith(color: AppColors.sage)),
+                          style: AppFonts.body.copyWith(
+                              fontSize: 13,
+                              height: 1.3,
+                              fontWeight: FontWeight.w500,
+                              color: AppColors.sage)),
                     ]),
               )),
         ),

@@ -1,6 +1,7 @@
 import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
+import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
@@ -21,6 +22,8 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _inputFocus = FocusNode();
+  final _planKeys = <String, GlobalKey>{};
+  String? _latestPlan;
   bool _dismissedDuringDrag = false;
   int? _dragPointer;
   Offset? _dragOrigin;
@@ -81,10 +84,19 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
 
   void _updated() {
     if (!mounted) return;
+    final plan = _coach.messages.isEmpty ? null : _coach.messages.last.plan;
+    final newPlan = plan != null && plan.id != _latestPlan;
+    if (newPlan) _latestPlan = plan.id;
     setState(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      if (newPlan) {
+        // Start the reveal at its heading rather than jumping past early meals.
+        final anchor = _planKeys[plan.id]?.currentContext;
+        if (anchor != null) Scrollable.ensureVisible(anchor);
+      } else {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
     });
   }
 
@@ -156,7 +168,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                           key: ValueKey(message.id),
                           padding: const EdgeInsets.only(bottom: 16),
                           child: message.plan != null
-                              ? MealPlanReview(plan: message.plan!)
+                              ? MealPlanReview(
+                                  key: _planKeys.putIfAbsent(
+                                      message.plan!.id, () => GlobalKey()),
+                                  plan: message.plan!)
                               : Align(
                                   alignment: message.role == CoachRole.user
                                       ? Alignment.centerRight
@@ -187,12 +202,17 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                                 Colors.white)),
                                             if (message.state ==
                                                 CoachMessageState.pending)
-                                              Semantics(
-                                                  liveRegion: true,
-                                                  child: Text(message
-                                                          .text.isEmpty
-                                                      ? _coach.status
-                                                      : 'Receiving answer…')),
+                                              if (_coach.planning)
+                                                PlanningStatus(
+                                                    recovery:
+                                                        _coach.planningRecovery)
+                                              else
+                                                Semantics(
+                                                    liveRegion: true,
+                                                    child: Text(message
+                                                            .text.isEmpty
+                                                        ? _coach.status
+                                                        : 'Receiving answer…')),
                                             if (message.role ==
                                                     CoachRole.assistant &&
                                                 message.state ==

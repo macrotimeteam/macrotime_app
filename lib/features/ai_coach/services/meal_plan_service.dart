@@ -19,7 +19,17 @@ abstract interface class MealPlanningContextProvider {
 
 abstract interface class MealPlanService {
   Future<MealPlanPreview> generate(String message,
-      {required String localId, required DateTime currentDate});
+      {required String localId,
+      required DateTime currentDate,
+      MealPlanCancellation? cancellation});
+}
+
+/// Prevents further preparation/transport work after cancellation or timeout.
+/// An already-dispatched Firebase callable cannot be aborted by the SDK.
+class MealPlanCancellation {
+  bool _cancelled = false;
+  bool get cancelled => _cancelled;
+  void cancel() => _cancelled = true;
 }
 
 /// Future explicit confirmation boundary; deliberately has no implementation.

@@ -10,8 +10,11 @@ class CoachEvent {
 }
 
 class CoachFailure implements Exception {
-  const CoachFailure(this.message);
+  const CoachFailure(this.message, {this.retryable = false});
   final String message;
+
+  /// Used by structured planning recovery; ordinary chat remains manual retry.
+  final bool retryable;
 }
 
 abstract interface class CoachClient {
