@@ -94,7 +94,7 @@ void main() {
     'How many calories are in yogurt?',
     'What is fiber?'
   ]) {
-    test('$text remains normal chat with a current plan', () async {
+    test('$text clarifies within the active plan', () async {
       final h = AdjustmentHarness();
       addTearDown(h.coach.dispose);
       h.seed();
@@ -102,7 +102,7 @@ void main() {
       final old = h.coach.currentPlan;
       h.coach.send(text);
       await tick();
-      expect(h.client.prompts, [text]);
+      expect(h.client.prompts, isEmpty);
       expect(h.payloads, isEmpty);
       expect(h.coach.currentPlan, same(old));
     });

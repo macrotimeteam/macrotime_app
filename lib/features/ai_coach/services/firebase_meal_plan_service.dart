@@ -6,6 +6,7 @@ import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
 
 typedef MealPlanTransport = Future<Object?> Function(Map<String, Object?> data);
 
@@ -60,39 +61,15 @@ class FirebaseMealPlanService implements MealPlanService {
     } on CoachFailure {
       rethrow;
     } on FirebaseFunctionsException catch (error) {
-      throw CoachFailure(
-          switch (error.code) {
-            'not-found' =>
-              'Meal previews are not available on the server yet. Please try again later.',
-            'unauthenticated' => 'Sign in to MacroTime to preview a meal plan.',
-            'resource-exhausted' => 'Coach is busy. Please try again later.',
-            'deadline-exceeded' => 'Meal planning took too long. Please retry.',
-            'failed-precondition'
-                when error.details is Map &&
-                    error.details['reason'] == 'macro-targets-not-met' =>
-              'Coach could not make a full-day plan close enough to your goals. Try a new plan.',
-            'failed-precondition'
-                when error.details is Map &&
-                    error.details['reason'] == 'kitchen-empty' =>
-              'Your Kitchen is empty. Would you like to Plan Freely?',
-            _ => 'Coach could not create a meal preview. Please retry.',
-          },
-          retryable: const [
-            'unavailable',
-            'deadline-exceeded',
-            'internal',
-            'network-request-failed'
-          ].contains(error.code));
+      throw mealPlanFirebaseFailure(error, adjustment: false);
     } on FormatException {
-      throw const CoachFailure(
-          'Coach returned an unreadable meal plan. Please retry.',
+      throw mealPlanFailure(CoachFailureReason.invalidStructure,
           retryable: true);
     } on TimeoutException {
-      throw const CoachFailure('Meal planning took too long. Please retry.',
-          retryable: true);
+      throw mealPlanFailure(CoachFailureReason.timeout,
+          adjustment: false, retryable: true);
     } catch (_) {
-      throw const CoachFailure(
-          'Coach could not create a meal preview. Please retry.');
+      throw mealPlanFailure(CoachFailureReason.connection);
     }
   }
 }

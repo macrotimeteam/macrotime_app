@@ -31,7 +31,7 @@ Future<void> tapAction(WidgetTester tester, String text) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
-  testWidgets('current actions focus input and set local hint without sending',
+  testWidgets('active plan shows chat helper and editing hint without a button',
       (tester) async {
     final h = AdjustmentHarness();
     addTearDown(h.coach.dispose);
@@ -39,11 +39,11 @@ void main() {
     await tester.pump();
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
-    expect(find.text('Adjust Plan'), findsOneWidget);
+    expect(find.text('Adjust Plan'), findsNothing);
     expect(find.text('Save Meal Plan'), findsOneWidget);
-    await tapAction(tester, 'Adjust Plan');
+    expect(
+        find.text('Adjust this plan anytime using the chat.'), findsOneWidget);
     final field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.focusNode!.hasFocus, isTrue);
     expect(field.decoration!.hintText, "Tell Coach what you'd like to change");
     expect(h.coach.messages.length, 2);
     expect(h.pending, isEmpty);
@@ -51,12 +51,12 @@ void main() {
     await tester.pump();
     expect(
         tester.widget<TextField>(find.byType(TextField)).decoration!.hintText,
-        'Ask a nutrition question');
+        "Tell Coach what you'd like to change");
     expect(h.coach.messages.length, 2);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
-      'Adjust shortcut keeps nutrition questions normal and resets hint',
+      'active plan clarifies questions instead of returning normal chat advice',
       (tester) async {
     final h = AdjustmentHarness();
     addTearDown(h.coach.dispose);
@@ -64,17 +64,16 @@ void main() {
     await tester.pump();
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
-    await tapAction(tester, 'Adjust Plan');
     await tester.enterText(
         find.byType(TextField), 'How much protein is in salmon?');
     await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
-    expect(h.client.prompts, ['How much protein is in salmon?']);
+    expect(h.client.prompts, isEmpty);
     expect(h.pending, isEmpty);
     expect(find.byType(PlanningStatus), findsNothing);
     expect(
         tester.widget<TextField>(find.byType(TextField)).decoration!.hintText,
-        'Ask a nutrition question');
+        "Tell Coach what you'd like to change");
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
@@ -95,6 +94,7 @@ void main() {
     expect(find.text('Saved'), findsNothing);
     expect(find.text('Added to Meal Log'), findsNothing);
     expect(h.coach.currentPlan, same(plan));
+    expect(h.coach.activePlanEditing, isTrue);
     expect(h.pending, isEmpty);
     expect(h.coach.messages.length, 2);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -127,7 +127,7 @@ void main() {
     expect(reviews.singleWhere((r) => r.plan.id == current.id).showActions,
         isTrue);
     expect(oldState.mounted, isFalse);
-    expect(find.text('Adjust Plan'), findsOneWidget);
+    expect(find.text('Adjust Plan'), findsNothing);
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tapAction(tester, 'Save Meal Plan');
     expect(destination.received.single, same(current));
@@ -182,19 +182,21 @@ void main() {
                   child: MealPlanReview(
                       plan: h.coach.currentPlan!,
                       showActions: true,
-                      onAdjust: () {},
                       onSave: () {}))),
           disable: true));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Save Meal Plan'));
-      expect(
-          find.ancestor(
-              of: find.text('Save Meal Plan'), matching: find.byType(Wrap)),
+      expect(find.text('Adjust Plan'), findsNothing);
+      expect(find.text('Adjust this plan anytime using the chat.'),
           findsOneWidget);
       expect(tester.takeException(), isNull);
       if (scale == 2) {
-        expect(tester.getTopLeft(find.text('Save Meal Plan')).dy,
-            greaterThan(tester.getTopLeft(find.text('Adjust Plan')).dy));
+        expect(
+            tester
+                .getTopLeft(
+                    find.text('Adjust this plan anytime using the chat.'))
+                .dy,
+            greaterThan(tester.getTopLeft(find.text('Save Meal Plan')).dy));
       }
       await tester.pumpWidget(const SizedBox.shrink());
     });

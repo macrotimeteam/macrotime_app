@@ -1,13 +1,10 @@
 "use strict";
 
 // Ratios of the supplied goals, never a second definition of default goals.
-// Preferred: calories ±5%, carbs/fat ±10%, protein -10%/+15% (small excess).
-// After at most 3 calls: every date must have calories 85–115%, carbs/fat
-// 80–120%, protein 80–125%. Otherwise return an honest quality failure.
-const preferred = { calories: [.95, 1.05], protein: [.9, 1.15], carbs: [.9, 1.1], fat: [.9, 1.1] };
-const fallback = { calories: [.85, 1.15], protein: [.8, 1.25], carbs: [.8, 1.2], fat: [.8, 1.2] };
+// Full-day free planning: every macro on every date MUST be 98–102%.
+// No broad fallback, protein exception, or display rounding affects acceptance.
+const preferred = { calories: [.98, 1.02], protein: [.98, 1.02], carbs: [.98, 1.02], fat: [.98, 1.02] };
 const keys = Object.keys(preferred);
-const clean = value => Number(value.toFixed(6));
 const normalized = message => message.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
 
 function isKitchenOnlyRequest(message) {
@@ -39,8 +36,7 @@ function calculatePlanTotals(plan, currentDate) {
     const totals = dates.get(day);
     for (const key of keys) totals[key] += meal.nutrition[key];
   }
-  return [...dates].map(([date, totals]) => ({ date,
-    totals: Object.fromEntries(keys.map(key => [key, clean(totals[key])])) }));
+  return [...dates].map(([date, totals]) => ({ date, totals }));
 }
 
 function evaluatePlanAgainstGoals(plan, goals, currentDate) {
@@ -48,17 +44,16 @@ function evaluatePlanAgainstGoals(plan, goals, currentDate) {
   const days = calculatePlanTotals(plan, currentDate).map(({ date, totals }) => {
     const within = limits => keys.every(key => {
       const ratio = totals[key] / goals[key], [min, max] = limits[key];
-      return ratio + 1e-9 >= min && ratio - 1e-9 <= max;
+      return ratio >= min && ratio <= max;
     });
-    const differences = Object.fromEntries(keys.map(key => [key, clean(goals[key] - totals[key])]));
+    const differences = Object.fromEntries(keys.map(key => [key, goals[key] - totals[key]]));
     for (const key of keys) errors.push(Math.abs(totals[key] / goals[key] - 1));
     return { date, totals, differences,
       deficits: Object.fromEntries(keys.map(key => [key, Math.max(0, differences[key])])),
       excesses: Object.fromEntries(keys.map(key => [key, Math.max(0, -differences[key])])),
-      withinTolerance: within(preferred), fallbackAllowed: within(fallback) };
+      withinTolerance: within(preferred) };
   });
   return { days, withinTolerance: days.every(day => day.withinTolerance),
-    fallbackAllowed: days.every(day => day.fallbackAllowed),
     // Penalize the worst miss as well as average error across ALL dates/macros.
     score: Math.max(...errors) + errors.reduce((sum, error) => sum + error, 0) / errors.length };
 }
@@ -81,5 +76,5 @@ function validCorrection(previous, next, currentDate) {
   return true;
 }
 
-module.exports = { preferred, fallback, isKitchenOnlyRequest, isCompleteDayRequest,
+module.exports = { preferred, isKitchenOnlyRequest, isCompleteDayRequest,
   calculatePlanTotals, evaluatePlanAgainstGoals, validCorrection };

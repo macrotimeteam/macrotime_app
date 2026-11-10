@@ -213,14 +213,14 @@ void main() {
     }
   });
   for (final message in (cases['chat'] as List).take(5)) {
-    test('ordinary timing question stays on chat: $message', () async {
+    test('active timing question never escapes to chat: $message', () async {
       final h = AdjustmentHarness();
       addTearDown(h.coach.dispose);
       h.seed();
       await tick();
       h.coach.send(message as String);
       await tick();
-      expect(h.client.prompts, [message]);
+      expect(h.client.prompts, isEmpty);
       expect(h.payloads, isEmpty);
     });
   }
@@ -266,12 +266,10 @@ void main() {
     final old = h.coach.currentPlan!;
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
-    await tester.ensureVisible(find.text('Adjust Plan'));
-    await tester.pump();
-    await tester.tap(find.text('Adjust Plan'));
-    await tester.pump();
     await tester.enterText(find.byType(TextField), 'Move dinner to 8 PM');
     await tester.tap(find.byTooltip('Send message'));
+    await tester.pump();
+    await tester.pump();
     await tester.pump();
     await tester.pump();
     expect(find.text('Adjusting your meal times…'), findsOneWidget);

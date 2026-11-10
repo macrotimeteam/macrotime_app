@@ -88,8 +88,9 @@ Maximum 12 meals, 32 ingredients per meal, 20 ordered instruction strings per me
 Maximum lengths: meal name 160, serving 120, ingredient name/preparation 120, unit 30, instruction 1000.
 Ingredient amounts must be positive. Keep the complete response below 128000 UTF-8 bytes.
 Planning goals are supplied as validated inputs, not personalized health advice. Profile/allergies are not connected.
-For a COMPLETE DAY, aim for the SUM of that date's meals to match goals: calories within about 5%,
-protein/carbs/fat within about 10%. Protein may meet or slightly exceed its target.
+For a COMPLETE DAY, the SUM of that date's meals MUST place EACH of calories/protein/carbs/fat
+between 98% and 102% of its supplied goal, inclusive. No protein excess exception or broad fallback.
+Before returning, calculate all four daily sums and correct ANY deficit or excess outside that window.
 For several days, apply the DAILY goals separately to each date, never to the combined multi-day total.
 For partial-day/one-meal requests, use a sensible portion of the daily budget, not the entire daily goal.
 Use realistic foods and portions; do not invent absurd portions merely to hit arithmetic exactly.
@@ -129,8 +130,8 @@ function createMealPlanPreview({ requireAuth, enforceRateLimit, callGemini, pars
     await enforceRateLimit(uid, "ai");
     const completeDay = isCompleteDayRequest(message);
     const deadline = now() + 35000; // Shared budget fits the existing 40s client attempt.
-    let best, bestFallback;
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    let best;
+    for (let attempt = 1; attempt <= 4; attempt++) {
       const timeoutMs = deadline - now();
       if (timeoutMs <= 0) break;
       const context = { message, currentDate, goals, completeDay,
@@ -141,8 +142,8 @@ function createMealPlanPreview({ requireAuth, enforceRateLimit, callGemini, pars
         result = await callGemini({ systemInstruction: instruction,
           parts: [{ text: JSON.stringify(context) }], jsonResponse: true, timeoutMs });
       } catch (error) {
-        // Retain honest measured fallback on a correction transport failure;
-        // auth/access/quota failures still propagate without further attempts.
+        // An outside-target candidate is never a transport fallback. If a
+        // correction cannot finish, return controlled macro failure below.
         if (best && ["deadline-exceeded", "unavailable"].includes(error.code)) break;
         throw error;
       }
@@ -160,14 +161,10 @@ function createMealPlanPreview({ requireAuth, enforceRateLimit, callGemini, pars
       const quality = evaluatePlanAgainstGoals(plan, goals, currentDate);
       if (quality.withinTolerance) return plan;
       if (!best || quality.score < best.quality.score) best = { plan, quality };
-      if (quality.fallbackAllowed && (!bestFallback || quality.score < bestFallback.quality.score)) {
-        bestFallback = { plan, quality };
-      }
     }
-    if (bestFallback) return bestFallback.plan;
-    // Nonretryable in Flutter: do not multiply the three-call quality budget
+    // Nonretryable in Flutter: do not multiply the four-call quality budget
     // with the controller's separate transient transport recovery loop.
-    throw new HttpsError("failed-precondition", "Coach could not make a full-day plan close enough to your goals. Please try a new plan.",
+    throw new HttpsError("failed-precondition", "I couldn't get all four macros within 98–102% of your targets.",
       { reason: "macro-targets-not-met" });
   };
 }

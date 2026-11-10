@@ -5,7 +5,7 @@ const { createMealPlanPreview, validateGoals } = require("./meal_plan_preview");
 const { createMealPlanAdjust } = require("./meal_plan_adjust");
 const fixture = require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json");
 const goals = {calories:2000,protein:150,carbs:200,fat:67};
-function request() { return { auth:{uid:"owner"}, data:{schemaVersion:1,message:"Plan my meals today",currentDate:"2026-11-10",goals:{...goals}} }; }
+function request() { return { auth:{uid:"owner"}, data:{schemaVersion:1,message:"Plan breakfast and lunch",currentDate:"2026-11-10",goals:{...goals}} }; }
 function api(factory = createMealPlanPreview, result = fixture) {
   const calls = [], quotas = [];
   const handler = factory({ HttpsError,
@@ -19,8 +19,8 @@ test("generation uses validated daily goals, practical tolerances and real porti
   const result=await backend.handler(input);
   assert.deepEqual(validateGoals(goals),goals);
   assert.deepEqual(JSON.parse(backend.calls[0].parts[0].text).goals,goals);
-  assert.match(backend.calls[0].systemInstruction,/calories within about 5%/);
-  assert.match(backend.calls[0].systemInstruction,/protein\/carbs\/fat within about 10%/);
+  assert.match(backend.calls[0].systemInstruction,/between 98% and 102%/);
+  assert.match(backend.calls[0].systemInstruction,/calories\/protein\/carbs\/fat/);
   assert.match(backend.calls[0].systemInstruction,/separately to each date/);
   assert.match(backend.calls[0].systemInstruction,/realistic foods and portions/);
   assert.match(backend.calls[0].systemInstruction,/partial-day\/one-meal/i);

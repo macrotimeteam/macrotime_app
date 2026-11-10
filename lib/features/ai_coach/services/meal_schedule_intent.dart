@@ -14,6 +14,10 @@ bool isMealPlanScheduleAdjustment(String input, MealPlanPreview? plan) {
   final slot = RegExp(r'\b(?:breakfast|lunch|dinner|snack)\b').hasMatch(text);
   final command =
       text.replaceFirst(RegExp(r'^(?:please )?(?:(?:can|could) you )?'), '');
+  if (RegExp(r'^(?:move|make|shift|reschedule)\b').hasMatch(command) &&
+      RegExp(r'\b(?:earlier|later|before|after)\b').hasMatch(text)) {
+    return true;
+  }
   if (slot &&
       RegExp(r'^(?:move|shift|reschedule|schedule|time)\b').hasMatch(command)) {
     return true;
@@ -27,7 +31,7 @@ bool isMealPlanScheduleAdjustment(String input, MealPlanPreview? plan) {
   }
   return RegExp(r'^i\b').hasMatch(text) &&
       !RegExp(r"^i (?:don't|do not|never)\b").hasMatch(text) &&
-      RegExp(r'\b(?:workout|work out|class|meeting|shift|work)\b')
+      RegExp(r'\b(?:workout|work out|gym|class|meeting|shift|work)\b')
           .hasMatch(text) &&
       RegExp(r'\b(?:at|from|earlier|later|before|after)\b').hasMatch(text);
 }
@@ -75,7 +79,7 @@ MealScheduleEvent? parseMealScheduleEvent(String input, {String? meridiem}) {
       .toList();
   if (range.length != 1) return null;
   final text = input.toLowerCase();
-  final type = RegExp(r'\b(?:workout|work out)\b').hasMatch(text)
+  final type = RegExp(r'\b(?:workout|work out|gym)\b').hasMatch(text)
       ? 'workout'
       : RegExp(r'\bclass\b').hasMatch(text)
           ? 'class'
@@ -111,7 +115,7 @@ MealScheduleEvent? parseMealScheduleEvent(String input, {String? meridiem}) {
   if (ordered.isEmpty) return null;
   final (start, end) = ordered.first;
   final home = RegExp(
-          '\\b(?:get|arrive|return|am|be)\\s+(?:back\\s+)?home\\s*(?:(?:at|around|by)\\s+)?($token)\\b',
+          '\\b(?:get|come|arrive|return|am|be)\\s+(?:back\\s+)?home\\s*(?:(?:at|around|by)\\s+)?($token)\\b',
           caseSensitive: false)
       .firstMatch(input);
   // An extra event/alternative time must clarify, rather than being ignored.
@@ -250,8 +254,10 @@ MealScheduleResolution _resolveRange(
               .toSet()
               .length >
           1) {
-    return const MealScheduleResolution(
-        question: 'Which meal would you like me to adjust?');
+    return MealScheduleResolution(
+        question: times.isEmpty && ['earlier', 'later'].contains(direction)
+            ? 'Which meal would you like me to move $direction?'
+            : 'Which meal would you like me to adjust?');
   }
   return MealScheduleResolution(
       targetIds: times.keys.toSet(),
@@ -277,10 +283,10 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
   if (RegExp(r'\bfrom\b', caseSensitive: false).hasMatch(message)) {
     return _resolveRange(message, plan, clarification);
   }
-  final event =
-      RegExp(r'\b(?:workout|work out|class|meeting)\b|^i\b.*\b(?:shift|work)\b')
-          .hasMatch(text);
-  final workout = RegExp(r'\b(?:workout|work out)\b').hasMatch(text);
+  final event = RegExp(
+          r'\b(?:workout|work out|gym|class|meeting)\b|^i\b.*\b(?:shift|work)\b')
+      .hasMatch(text);
+  final workout = RegExp(r'\b(?:workout|work out|gym)\b').hasMatch(text);
   final originalClock = parseMealTime(message);
   String? clock;
   if (clarification != null &&
@@ -314,7 +320,7 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
     targets = slots.isEmpty ? clarified : clarified.intersection(targets);
   } else if (slots.isEmpty &&
       event &&
-      RegExp(r'\b(?:workout|work out)\b').hasMatch(text)) {
+      RegExp(r'\b(?:workout|work out|gym)\b').hasMatch(text)) {
     final eventMinutes = mealTimeMinutes(clock!);
     targets = plan.meals
         .where((m) {
@@ -342,8 +348,10 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
               .toSet()
               .length >
           1) {
-    return const MealScheduleResolution(
-        question: 'Which meal would you like me to adjust?');
+    return MealScheduleResolution(
+        question: targets.isEmpty && ['earlier', 'later'].contains(direction)
+            ? 'Which meal would you like me to move $direction?'
+            : 'Which meal would you like me to adjust?');
   }
   if (!event &&
       clock == null &&

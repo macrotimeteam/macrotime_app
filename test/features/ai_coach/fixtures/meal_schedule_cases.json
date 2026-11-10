@@ -8,6 +8,7 @@
     ["8:60 pm", null], ["0 pm", null], ["13 pm", null], ["7pm and 8pm", null]
   ],
   "events": [
+    {"message":"I go to the gym from 7 pm to 8 pm and come home at 8:30","event":{"type":"workout","startTime":"19:00","endTime":"20:00","availableAfterTime":"20:30"}},
     {"message":"I workout from 7 pm to 8 pm","event":{"type":"workout","startTime":"19:00","endTime":"20:00","availableAfterTime":"20:00"}},
     {"message":"I workout from 7 PM to 8 PM and get home around 8:30","event":{"type":"workout","startTime":"19:00","endTime":"20:00","availableAfterTime":"20:30"}},
     {"message":"I have class from 6:30 pm to 8 pm","event":{"type":"class","startTime":"18:30","endTime":"20:00","availableAfterTime":"20:00"}},
@@ -27,6 +28,7 @@
     {"message":"I workout from 7 PM to 8 PM and get home around 8:30 or 9:30","event":null}
   ],
   "requests": [
+    {"message":"I go to the gym from 7 pm to 8 pm and come home at 8:30","slots":["snack","dinner"],"eventTime":"19:00","times":{"snack":"17:30","dinner":"20:30"}},
     {"message":"I workout from 7 pm to 8 pm","slots":["snack","dinner"],"eventTime":"19:00","times":{"snack":"17:30","dinner":"20:00"}},
     {"message":"I workout from 7 PM to 8 PM and get home around 8:30","slots":["snack","dinner"],"eventTime":"19:00","times":{"snack":"17:30","dinner":"20:30"}},
     {"message":"I have class from 6:30 pm to 8 pm","slots":["dinner"],"eventTime":"18:30","times":{"dinner":"20:00"}},

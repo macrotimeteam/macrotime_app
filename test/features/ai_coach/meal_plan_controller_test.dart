@@ -40,7 +40,7 @@ class FakeMealPlans implements MealPlanService {
 
 void main() {
   test(
-      'structured route produces one typed plan, chat history retains a concise summary',
+      'structured route stays active until discard, then ordinary chat resumes',
       () async {
     final client = FakeClient();
     final plans = FakeMealPlans();
@@ -59,8 +59,17 @@ void main() {
     final id = coach.messages.last.plan!.id;
     coach.send('what is fiber?');
     await tick();
+    expect(client.prompts, isEmpty);
+    expect(coach.activePlanEditing, isTrue);
+    coach.send('discard this plan');
+    expect(coach.activePlanEditing, isFalse);
+    coach.send('what is fiber?');
+    await tick();
     expect(client.prompts, ['what is fiber?']);
-    expect(client.histories.single.last.text, contains('Meal preview:'));
+    expect(
+        client.histories.single.any(
+            (message) => message.text == 'make me a meal plan for tomorrow'),
+        isTrue);
     client.streams.single
         .add(const CoachEvent(CoachEventKind.delta, 'Fiber helps'));
     await tick();
@@ -169,7 +178,7 @@ void main() {
     coach.send('plan my meals today');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(coach.busy, isFalse);
-    expect(coach.error, contains("couldn't finish"));
+    expect(coach.error, contains('took too long'));
     plans.complete(0);
     await tick();
     expect(coach.messages.last.plan, isNull);
@@ -224,8 +233,8 @@ void main() {
       await expectLater(
           service.generate('plan my meals today',
               localId: 'x', currentDate: DateTime(2026)),
-          throwsA(isA<CoachFailure>()
-              .having((e) => e.message, 'message', contains('unreadable'))));
+          throwsA(isA<CoachFailure>().having(
+              (e) => e.message, 'message', contains('invalid meal update'))));
     }
   });
   for (final code in [

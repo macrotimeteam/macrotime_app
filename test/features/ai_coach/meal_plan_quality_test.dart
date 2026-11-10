@@ -106,7 +106,7 @@ void main() {
     final old = coach.currentPlan;
     coach.send('Plan my meals tomorrow');
     await tester.pump();
-    expect(coach.error, contains('close enough to your goals'));
+    expect(coach.error, contains('98–102%'));
     expect(coach.error, isNot(contains('private provider')));
     expect(coach.currentPlan, same(old));
     await tester.pump(const Duration(minutes: 3));

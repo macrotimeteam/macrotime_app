@@ -35,7 +35,7 @@ function backend(responses = [], { limited = false, now = () => 0, onCall } = {}
     parseJsonObject: JSON.parse,
     callGemini: async options => {
       calls.push(options); onCall?.(calls.length);
-      const value = responses[calls.length - 1];
+      const value = responses[calls.length - 1] ?? (Object.hasOwn(responses.at(-1) || {}, "replacements") ? selection([]) : undefined);
       if (value instanceof Error) throw value;
       return typeof value === "string" ? value : JSON.stringify(value);
     } });
@@ -49,7 +49,7 @@ for (const species of ["cod", "salmon", "tuna"]) {
     const api = backend([selection(["current-3"]), replacement(current)]);
     const result = await api.handler(input);
     assert.deepEqual(result, { ...replacement(current), targetMealIds: ["current-3"] });
-    assert.equal(api.calls.length, 2);
+    assert.equal(api.calls.length, 3);
     assert.deepEqual(api.quotas, [["owner", "ai"]]);
     const select = sent(api.calls[0]);
     assert.equal(select.message, "I don't like fish");
@@ -73,6 +73,26 @@ test("semantic selection can identify multiple fish meals without touching other
   const result = await api.handler(request("I don't like fish", current));
   assert.deepEqual(result.targetMealIds, ["current-1", "current-3"]);
   assert.deepEqual(sent(api.calls[1]).fixedMeals.map(meal => meal.id), ["current-0", "current-2"]);
+});
+for (const species of ["salmon","cod","tuna","tilapia","shrimp"]) {
+  test(`semantic replacement is rejected when exclusion verification still finds ${species}`, async () => {
+    const current = plan(), bad = replacement(current);
+    bad.replacements[0].meal.name = `Baked ${species}`;
+    bad.replacements[0].meal.ingredients[0].name = species;
+    const before = structuredClone(current);
+    const api = backend([selection(["current-3"]), bad, selection(["current-3"])]);
+    await assert.rejects(api.handler(request("I don't like fish",current)), error =>
+      error.code === "failed-precondition" && error.details.reason === "category-exclusion-not-met");
+    assert.equal(api.calls.length,3);
+    assert.deepEqual(sent(api.calls[2]).meals[0].ingredients[0],species);
+    assert.deepEqual(current,before);
+  });
+}
+test("more protein at breakfast targets only the existing breakfast", async () => {
+  const current = plan(), api = backend([replacement(current,["current-0"])]);
+  await api.handler(request("More protein at breakfast",current));
+  assert.deepEqual(sent(api.calls[0]).targetMeals.map(meal=>meal.id),["current-0"]);
+  assert.equal(api.calls.length,1);
 });
 for (const message of ["Avoid seafood", "I don't like red meat", "Remove dairy", "I don't want nuts"]) {
   test(`category language uses the constrained selector: ${message}`, async () => {
@@ -110,7 +130,7 @@ const invalidSelections = [
 for (const [index, invalid] of invalidSelections.entries()) {
   test(`invalid/mixed semantic selection is rejected before any replacement: ${index}`, async () => {
     const api = backend([invalid]);
-    await assert.rejects(api.handler(request()), error => error.code === "internal" && error.details.reason === "unreadable-response");
+    await assert.rejects(api.handler(request()), error => error.code === "internal" && error.details.reason === "semantic-target-invalid");
     assert.equal(api.calls.length, 1);
   });
 }
@@ -148,7 +168,7 @@ test("provider failures keep transient/permanent codes and share one timeout bud
     now: () => clock, onCall: () => { clock += 10000; },
   });
   await api.handler(request());
-  assert.deepEqual(api.calls.map(call => call.timeoutMs), [35000, 25000]);
+  assert.deepEqual(api.calls.map(call => call.timeoutMs), [35000, 25000, 15000]);
 });
 for (const [message, expected] of [
   ["I workout from 7 PM to 8 PM and get home around 8:30", { "current-2": "17:30", "current-3": "20:30" }],

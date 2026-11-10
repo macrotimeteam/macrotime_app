@@ -10,6 +10,7 @@ import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart
 import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_adjustment_intent.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
 
 class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
   FirebaseMealPlanAdjustmentService(
@@ -108,31 +109,14 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
     } on CoachFailure {
       rethrow;
     } on FirebaseFunctionsException catch (error) {
-      throw CoachFailure(
-          switch (error.code) {
-            'not-found' =>
-              'Meal plan adjustments are not available on the server yet. Please try again later.',
-            'unauthenticated' => 'Sign in to MacroTime to adjust a meal plan.',
-            'resource-exhausted' => 'Coach is busy. Please try again later.',
-            _ => 'Coach could not update your meal plan. Please retry.',
-          },
-          retryable: const [
-            'unavailable',
-            'deadline-exceeded',
-            'internal',
-            'network-request-failed'
-          ].contains(error.code));
+      throw mealPlanFirebaseFailure(error);
     } on FormatException {
-      throw const CoachFailure(
-          'Coach returned an unreadable meal update. Please retry.',
+      throw mealPlanFailure(CoachFailureReason.invalidStructure,
           retryable: true);
     } on TimeoutException {
-      throw const CoachFailure(
-          'Updating your meal plan took too long. Please retry.',
-          retryable: true);
+      throw mealPlanFailure(CoachFailureReason.timeout, retryable: true);
     } catch (_) {
-      throw const CoachFailure(
-          'Coach could not update your meal plan. Please retry.');
+      throw mealPlanFailure(CoachFailureReason.connection);
     }
   }
 }

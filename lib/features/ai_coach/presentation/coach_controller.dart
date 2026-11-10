@@ -10,6 +10,7 @@ import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_planning_intent.dart';
 import 'package:macro_time/features/ai_coach/services/meal_adjustment_intent.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
 
 class CoachController extends ChangeNotifier {
   CoachController(this.client,
@@ -31,6 +32,7 @@ class CoachController extends ChangeNotifier {
   final MealPlanAdjustmentService? mealPlanAdjustmentService;
   MealPlanPreview? _currentPlan;
   MealPlanPreview? get currentPlan => _currentPlan;
+  bool get activePlanEditing => _currentPlan != null;
   // Snapshot for the entire logical request, including automatic/manual retry.
   MealPlanPreview? _adjustmentBase;
   PendingMealPlanAdjustment? _pendingAdjustment;
@@ -68,6 +70,7 @@ class CoachController extends ChangeNotifier {
   bool busy = false;
   String status = 'Thinking…';
   String? error;
+  CoachFailureReason? errorReason;
   var _id = 0;
   var _request = 0;
   var _disposed = false;
@@ -78,11 +81,14 @@ class CoachController extends ChangeNotifier {
 
   bool send(String input) {
     final text = input.trim();
+    final discard = RegExp(r'^(?:discard|cancel)(?: this| the| my)? plan[.!]?$',
+            caseSensitive: false)
+        .hasMatch(text);
     if (_disposed ||
         busy ||
         text.isEmpty ||
         text.length > 4000 ||
-        error != null) {
+        (error != null && !discard)) {
       return false;
     }
     _adjustmentBase = null;
@@ -95,13 +101,36 @@ class CoachController extends ChangeNotifier {
     final choosesFree = _pendingFreePlanRequest != null &&
         RegExp(r'^(?:yes[, ]+)?plan freely[.!]?$', caseSensitive: false)
             .hasMatch(text);
-    final planningText = choosesFree ? _pendingFreePlanRequest! : text;
-    final scheduleEdit = isMealPlanScheduleAdjustment(text, _currentPlan);
-    final editing = scheduleEdit || isMealPlanAdjustment(text, _currentPlan);
-    final newPlan =
-        (choosesFree || isMealPlanningRequest(planningText)) && !editing;
+    final restart = activePlanEditing &&
+        RegExp(r'^start over[.!]?$', caseSensitive: false).hasMatch(text);
+    final planningText = choosesFree
+        ? _pendingFreePlanRequest!
+        : restart
+            ? 'Plan my meals today'
+            : text;
+    final recipeEdit = isMealPlanAdjustment(text, _currentPlan);
+    final newPlan = choosesFree ||
+        restart ||
+        (isMealPlanningRequest(planningText) && !recipeEdit);
+    final scheduleEdit = !newPlan &&
+        (isMealPlanScheduleAdjustment(text, _currentPlan) ||
+            (activePlanEditing &&
+                !recipeEdit &&
+                RegExp(r'\b(?:workout|gym|class|meeting|work|shift|meal time|before|after|earlier|later)\b',
+                        caseSensitive: false)
+                    .hasMatch(text)));
+    final editing = !newPlan && (scheduleEdit || recipeEdit);
     final pending = _pendingAdjustment;
-    if (kitchenOnly) {
+    if (discard && activePlanEditing) {
+      _messages.removeWhere((message) =>
+          message.id == _currentPlanMessageId && message.plan != null);
+      _currentPlan = null;
+      _currentPlanMessageId = null;
+      _pendingAdjustment = null;
+      _pendingFreePlanRequest = null;
+      _localReply =
+          'Plan discarded. You can ask Coach a question or request a new plan.';
+    } else if (kitchenOnly) {
       _pendingAdjustment = null;
       _pendingFreePlanRequest = freelyPlanRequest(text);
       _localReply =
@@ -129,6 +158,13 @@ class CoachController extends ChangeNotifier {
       _adjustmentKind = scheduleEdit
           ? MealPlanAdjustmentKind.schedule
           : MealPlanAdjustmentKind.recipe;
+    }
+    if (activePlanEditing &&
+        !newPlan &&
+        _adjustmentBase == null &&
+        _localReply == null) {
+      _localReply =
+          'What would you like to change in this plan? Tell me the meal and the change.';
     }
     if (_adjustmentBase != null) {
       final schedule = _adjustmentKind == MealPlanAdjustmentKind.schedule
@@ -195,6 +231,7 @@ class CoachController extends ChangeNotifier {
   void _start() {
     busy = true;
     error = null;
+    errorReason = null;
     status = 'Thinking…';
     _planningRecovery = 0;
     if (_localReply != null) {
@@ -206,8 +243,14 @@ class CoachController extends ChangeNotifier {
     final request = ++_request;
     _timer = Timer(
         _planning ? planTimeout : timeout,
-        () => _fail(request,
-            _planning ? _planFailure : 'Coach took too long. Please retry.'));
+        () => _fail(
+            request,
+            _planning
+                ? mealPlanFailure(CoachFailureReason.timeout,
+                        adjustment: adjusting)
+                    .message
+                : 'Coach took too long. Please retry.',
+            reason: CoachFailureReason.timeout));
     if (_planning) {
       status = scheduling
           ? 'Adjusting your meal times…'
@@ -256,16 +299,25 @@ class CoachController extends ChangeNotifier {
           notifyListeners();
           return;
         }
-        final retryable = failure is TimeoutException ||
-            (failure is CoachFailure && failure.retryable);
+        final safeFailure = failure is TimeoutException
+            ? mealPlanFailure(CoachFailureReason.timeout,
+                retryable: true, adjustment: adjusting)
+            : failure;
+        final retryable = safeFailure is CoachFailure && safeFailure.retryable;
         if (!retryable || attempt == 2) {
           _fail(
               request,
-              retryable
-                  ? _planFailure
-                  : failure is CoachFailure
-                      ? failure.message
-                      : _planFailure);
+              safeFailure is CoachFailure &&
+                      safeFailure.reason != CoachFailureReason.unknown
+                  ? safeFailure.message
+                  : retryable
+                      ? _planFailure
+                      : failure is CoachFailure
+                          ? failure.message
+                          : _planFailure,
+              reason: safeFailure is CoachFailure
+                  ? safeFailure.reason
+                  : CoachFailureReason.unknown);
           return;
         }
         _planningRecovery++;
@@ -406,10 +458,12 @@ class CoachController extends ChangeNotifier {
   }
 
   bool _active(int request) => !_disposed && busy && request == _request;
-  void _fail(int request, String message) {
+  void _fail(int request, String message,
+      {CoachFailureReason reason = CoachFailureReason.unknown}) {
     if (!_active(request)) return;
     busy = false;
     error = message;
+    errorReason = reason;
     _replace(_messages.last.text, CoachMessageState.failed);
     _stopPlanningWork();
     _subscription?.cancel();
@@ -434,6 +488,7 @@ class CoachController extends ChangeNotifier {
     _dismissedTurnIds.addAll(
         _messages.skip(_messages.length - 2).map((message) => message.id));
     error = null;
+    errorReason = null;
     _pendingAdjustment = null;
     notifyListeners();
   }

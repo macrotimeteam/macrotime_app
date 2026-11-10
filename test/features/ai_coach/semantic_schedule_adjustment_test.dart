@@ -85,8 +85,7 @@ void main() {
     expect(h.coach.busy, isFalse);
     expect(h.coach.pendingAdjustment!.originalRequest, "I don't like fish");
     expect(h.coach.currentPlan, same(old));
-    expect(
-        h.coach.messages.last.text, 'Which meal would you like me to adjust?');
+    expect(h.coach.messages.last.text, contains('Which meal should I change?'));
     h.coach.send('cod');
     await tick();
     expect(h.payloads.last['message'], "I don't like fish");
@@ -203,7 +202,7 @@ void main() {
         same(h.coach.currentPlan));
     await tester.scrollUntilVisible(find.text('Save Meal Plan'), 250,
         scrollable: find.byType(Scrollable).first);
-    expect(find.text('Adjust Plan'), findsOneWidget);
+    expect(find.text('Adjust Plan'), findsNothing);
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -263,7 +262,7 @@ void main() {
     expect(find.byType(CoachResponseText), findsNothing);
     await tester.scrollUntilVisible(find.text('Save Meal Plan'), 250,
         scrollable: find.byType(Scrollable).first);
-    expect(find.text('Adjust Plan'), findsOneWidget);
+    expect(find.text('Adjust Plan'), findsNothing);
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

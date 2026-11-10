@@ -5,11 +5,12 @@ function isScheduleAdjustment(input) {
   if (/^\b(?:what|how|why|is|are|does|do|should|would)\b|\bmeal plans?\b|\bplan (?:my )?meals\b/.test(text)) return false;
   const slot = /\b(?:breakfast|lunch|dinner|snack)\b/.test(text);
   const command = text.replace(/^(?:please )?(?:(?:can|could) you )?/, "");
+  if (/^(?:move|make|shift|reschedule)\b/.test(command) && /\b(?:earlier|later|before|after)\b/.test(text)) return true;
   if (slot && /^(?:move|shift|reschedule|schedule|time)\b/.test(command)) return true;
   if (slot && /^(?:make|eat|i need|i want|can i eat|can (?:breakfast|lunch|dinner|snack) be)\b/.test(command) &&
       /\b(?:at|to|before|after|earlier|later|noon)\b|\b(?:breakfast|lunch|dinner|snack)\s+\d/.test(text)) return true;
   return /^i\b/.test(text) && !/^i (?:don't|do not|never)\b/.test(text) &&
-    /\b(?:workout|work out|class|meeting|shift|work)\b/.test(text) && /\b(?:at|from|earlier|later|before|after)\b/.test(text);
+    /\b(?:workout|work out|gym|class|meeting|shift|work)\b/.test(text) && /\b(?:at|from|earlier|later|before|after)\b/.test(text);
 }
 function parseMealTime(input) {
   const matches = [...input.trim().matchAll(/\b(?:noon|midnight|\d{1,2}(?::\d{1,2})?\s*(?:am|pm)?)\b/gi)];
@@ -37,7 +38,7 @@ function parseMealScheduleEvent(input, meridiem) {
   const range = [...input.matchAll(new RegExp(`\\bfrom\\s+(${token})\\s+(?:to|until|through|[-–])\\s+(${token})\\b`, "gi"))];
   if (range.length !== 1) return null;
   const text = input.toLowerCase();
-  const type = /\b(?:workout|work out)\b/.test(text) ? "workout" : /\bclass\b/.test(text) ? "class"
+  const type = /\b(?:workout|work out|gym)\b/.test(text) ? "workout" : /\bclass\b/.test(text) ? "class"
     : /\bmeeting\b/.test(text) ? "meeting" : /\b(?:work|shift)\b/.test(text) ? "work" : null;
   if (!type) return null;
   const clock = value => parseMealTime(value) || (meridiem == null ? null : parseMealTime(`${value} ${meridiem}`));
@@ -53,7 +54,7 @@ function parseMealScheduleEvent(input, meridiem) {
   pairs.sort((a,b) => (a[1] - a[0]) - (b[1] - b[0]));
   if (!pairs.length) return null;
   const [start, end] = pairs[0];
-  const home = new RegExp(`\\b(?:get|arrive|return|am|be)\\s+(?:back\\s+)?home\\s*(?:(?:at|around|by)\\s+)?(${token})\\b`, "i").exec(input);
+  const home = new RegExp(`\\b(?:get|come|arrive|return|am|be)\\s+(?:back\\s+)?home\\s*(?:(?:at|around|by)\\s+)?(${token})\\b`, "i").exec(input);
   // Do not silently ignore an extra event/alternative time in the same turn.
   if ([...input.matchAll(new RegExp(`\\b${token}\\b`, "gi"))].length !== (home ? 3 : 2)) return null;
   let available = end;
@@ -89,7 +90,8 @@ function resolveRange(message, meals, clarification) {
     if (changed !== old) times[meal.id] = clockFromMinutes(changed);
   }
   const targets = meals.filter(meal => Object.hasOwn(times, meal.id));
-  if (!targets.length || new Set(targets.map(meal => meal.date)).size > 1) return { question: "Which meal would you like me to adjust?" };
+  if (!targets.length || new Set(targets.map(meal => meal.date)).size > 1) return { question:
+    !targets.length && ["earlier","later"].includes(direction) ? `Which meal would you like me to move ${direction}?` : "Which meal would you like me to adjust?" };
   return { targets, times, time: null, event, eventTime: event.startTime, workout, direction };
 }
 
@@ -99,8 +101,8 @@ function resolveSchedule(message, meals, clarification, selectClarification) {
   if (!isScheduleAdjustment(message)) return { question: "Which meal time would you like to change?" };
   if (/\b(?:vegetarian|savory|higher protein|lower calorie|replace)\b/.test(text)) return { question: "Please request recipe changes and time changes separately." };
   if (/\bfrom\b/i.test(message)) return resolveRange(message, meals, clarification);
-  const event = /\b(?:workout|work out|class|meeting)\b|^i\b.*\b(?:shift|work)\b/.test(text);
-  const workout = /\b(?:workout|work out)\b/.test(text), originalClock = parseMealTime(message);
+  const event = /\b(?:workout|work out|gym|class|meeting)\b|^i\b.*\b(?:shift|work)\b/.test(text);
+  const workout = /\b(?:workout|work out|gym)\b/.test(text), originalClock = parseMealTime(message);
   let clock = null;
   if (clarification != null && /^\s*(?:am|pm)\s*$/i.test(clarification)) {
     const originalTimes = [...message.matchAll(/\b\d{1,2}(?::\d{1,2})?\b/g)];
@@ -113,7 +115,7 @@ function resolveSchedule(message, meals, clarification, selectClarification) {
   let targets = meals.filter(meal => slots.includes(meal.slot));
   const clarified = clarification == null ? [] : selectClarification(clarification, meals);
   if (clarified.length) targets = slots.length ? targets.filter(meal => clarified.some(m => m.id === meal.id)) : clarified;
-  else if (!slots.length && event && /\b(?:workout|work out)\b/.test(text)) {
+  else if (!slots.length && event && /\b(?:workout|work out|gym)\b/.test(text)) {
     const at = minutes(clock);
     targets = meals.filter(meal => {
       if (meal.time == null) return false;
@@ -124,7 +126,8 @@ function resolveSchedule(message, meals, clarification, selectClarification) {
     // Match only actual class/meeting/work collisions, within 30 minutes.
     targets = meals.filter(meal => meal.time != null && Math.abs(minutes(meal.time) - minutes(clock)) <= 30);
   }
-  if (!targets.length || new Set(targets.map(meal => meal.date)).size > 1) return { question: "Which meal would you like me to adjust?" };
+  if (!targets.length || new Set(targets.map(meal => meal.date)).size > 1) return { question:
+    !targets.length && ["earlier","later"].includes(direction) ? `Which meal would you like me to move ${direction}?` : "Which meal would you like me to adjust?" };
   if (!event && !clock && (direction == null || /\d|noon|midnight/.test(text))) return { question: "What time should that meal be? Please include AM or PM." };
   let time = event ? (originalClock && clarification != null ? parseMealTime(clarification) : null) : clock;
   if (event && !workout && !time) {

@@ -9,9 +9,24 @@ class CoachEvent {
   final String text;
 }
 
+enum CoachFailureReason {
+  unknown,
+  timeout,
+  invalidStructure,
+  semanticTarget,
+  macroTargets,
+  scheduleParsing,
+  connection,
+  authentication,
+  categoryExclusion,
+  unavailable,
+}
+
 class CoachFailure implements Exception {
-  const CoachFailure(this.message, {this.retryable = false});
+  const CoachFailure(this.message,
+      {this.retryable = false, this.reason = CoachFailureReason.unknown});
   final String message;
+  final CoachFailureReason reason;
 
   /// Used by structured planning recovery; ordinary chat remains manual retry.
   final bool retryable;

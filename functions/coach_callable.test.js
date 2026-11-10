@@ -108,7 +108,8 @@ test("semantic recipe selection uses the existing callable and writes only owner
   const meal = { ...current.meals[3], name: "Roasted chicken", ingredients: [{ name: "chicken", amount: 150, unit: "g" }] };
   delete meal.id;
   const replies = [{ schemaVersion: 1, targetMealIds: ["current-3"] },
-    { schemaVersion: 1, replacements: [{ mealId: "current-3", meal }] }];
+    { schemaVersion: 1, replacements: [{ mealId: "current-3", meal }] },
+    { schemaVersion: 1, targetMealIds: [] }];
   let calls = 0;
   const api = backend(() => ({ status: 200, ok: true, json: async () => ({
     candidates: [{ content: { parts: [{ text: JSON.stringify(replies[calls++]) }] } }],
@@ -117,7 +118,7 @@ test("semantic recipe selection uses the existing callable and writes only owner
     schemaVersion: 1, message: "I don't like fish", currentPlan: current,
   } });
   assert.deepEqual(Array.from(result.targetMealIds), ["current-3"]);
-  assert.equal(api.requests.length, 2);
+  assert.equal(api.requests.length, 3);
   assert.deepEqual(api.writes, ["ai_usage/semantic-owner"]);
   assert.deepEqual(api.logs, []);
 });

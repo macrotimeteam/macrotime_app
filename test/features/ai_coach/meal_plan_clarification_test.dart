@@ -209,7 +209,7 @@ void main() {
       expect(h.coach.messages.last.text, 'Okay, your meal plan is unchanged.');
       h.coach.send('black cod');
       await tick();
-      expect(h.client.prompts, ['black cod']);
+      expect(h.client.prompts, isEmpty);
     });
   }
   for (final question in [
@@ -220,7 +220,7 @@ void main() {
     'Is it healthy to eat cod every day?',
     'How about the protein in chicken?'
   ]) {
-    test('$question clears pending state before normal chat', () async {
+    test('$question clarifies within the active plan', () async {
       final h = AdjustmentHarness();
       addTearDown(h.coach.dispose);
       h.seed(fixture: codPlanFixture());
@@ -231,7 +231,7 @@ void main() {
       await tick();
       expect(h.coach.pendingAdjustment, isNull);
       expect(h.coach.currentPlan, same(old));
-      expect(h.client.prompts, [question]);
+      expect(h.client.prompts, isEmpty);
       expect(h.pending, isEmpty);
     });
   }
@@ -383,7 +383,7 @@ void main() {
     await tester.ensureVisible(find.text('Save Meal Plan'));
     await tester.pump();
     expect(find.text('Save Meal Plan'), findsOneWidget);
-    expect(find.text('Adjust Plan'), findsOneWidget);
+    expect(find.text('Adjust Plan'), findsNothing);
     expect(find.text('Roasted chicken with quinoa'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

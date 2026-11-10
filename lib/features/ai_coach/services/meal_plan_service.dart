@@ -48,7 +48,8 @@ abstract interface class MealPlanAdjustmentService {
 /// A validated no-match selection is conversation, not a failed/partial edit.
 class MealPlanClarification implements Exception {
   const MealPlanClarification();
-  String get question => 'Which meal would you like me to adjust?';
+  String get question =>
+      "I couldn't confidently identify the food to avoid. Which meal should I change?";
 }
 
 /// Prevents further preparation/transport work after cancellation or timeout.

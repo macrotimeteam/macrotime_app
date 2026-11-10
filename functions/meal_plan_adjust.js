@@ -20,7 +20,7 @@ function normalize(value) {
 function selectTargets(message, meals, clarification) {
   const text = normalize(message);
   if (/\bmeal plans?\b|\bplan (?:my )?meals\b|\bday of meals\b|\b(?:two|three|four|five|six|[2-9]|1[0-2]) meals\b/.test(text)) return [];
-  if (!/^(?:(?:please|can you|could you) )?(?:replace|swap|change|adjust|make|remove|avoid)\b|^i (?:don't|do not|dont) (?:like|want)\b/.test(text)) return [];
+  if (!/^(?:(?:please|can you|could you) )?(?:replace|swap|change|adjust|make|remove|avoid)\b|^i (?:don't|do not|dont) (?:like|want)\b|^(?:more|less|higher|lower) (?:protein|carbs|fat|calories)\b/.test(text)) return [];
   if (clarification != null) return clarificationTargets(clarification, meals);
   const subject = text.split(/\b(?:with|for)\b/)[0];
   const slots = ["breakfast", "lunch", "dinner", "snack"]
@@ -99,6 +99,7 @@ JSON: {"schemaVersion":1,"replacements":[{"mealId":"existing target ID","meal":{
 Return exactly one replacement per target ID and NO other IDs. Preserve each target's slot/date/time exactly.
 Follow the adjustment (exclude disliked ingredients from every replacement); change only the target meals.
 For category dislikes, exclude the ENTIRE disliked category, not just the originally selected species/ingredient.
+For fish avoidance, exclude fish AND seafood, including cod, tuna, tilapia, shrimp and salmon; never swap one for another.
 Preserve each replaced meal's approximate macro contribution using replacementMacroBudgets:
 aim for similar calories/protein/carbs/fat (about 10% variation) unless the user explicitly requests a macro/calorie change.
 Use realistic portions and honor the requested food change first. Never alter fixedMeals to rebalance the day.
@@ -137,7 +138,8 @@ function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parse
         if (!targets.length && !selectSemantically) throw Error("ambiguous");
       }
     } catch (_) {
-      throw new HttpsError("invalid-argument", "Choose a meal or ingredient in your current plan to adjust.");
+      throw new HttpsError("invalid-argument", "Choose a meal or ingredient in your current plan to adjust.",
+        { reason: request.data?.kind === "schedule" ? "schedule-parse-failed" : "meal-target-unclear" });
     }
     await enforceRateLimit(uid, "ai");
     // Target selection and replacement share one provider budget, fitting the
@@ -165,7 +167,7 @@ function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parse
         if (typeof selection !== "string" || Buffer.byteLength(selection, "utf8") > 16000) throw Error("selection size");
         targets = semantic.validateTargetSelection(parseJsonObject(selection), meals);
       } catch (_) {
-        throw new HttpsError("internal", "Coach returned an unreadable target selection. Please retry.", { reason: "unreadable-response" });
+        throw new HttpsError("internal", "Coach could not identify the meal to change.", { reason: "semantic-target-invalid" });
       }
       if (!targets.length) return { schemaVersion: 1, needsClarification: true };
     }
@@ -175,14 +177,32 @@ function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parse
         fixedMeals: meals.filter((meal) => !targetIds.has(meal.id)),
         replacementMacroBudgets: targets.map(meal => ({ mealId:meal.id,
           ...Object.fromEntries(["calories","protein","carbs","fat"].map(key => [key,meal.nutrition[key]])) })) }) }] });
+    let validated;
     try {
       if (typeof result !== "string" || Buffer.byteLength(result, "utf8") > 128000) throw Error("response");
-      const validated = validateReplacements(parseJsonObject(result), targets, meals);
-      return selectSemantically ? { ...validated, targetMealIds: [...targetIds] } : validated;
+      validated = validateReplacements(parseJsonObject(result), targets, meals);
     } catch (_) {
       throw new HttpsError("internal", "Coach returned an unreadable meal update. Please retry.",
         { reason: "unreadable-response" });
     }
+    if (selectSemantically) {
+      // A second classification checks the actual replacement ingredients before
+      // anything reaches Flutter. It cannot modify recipes or widen target IDs.
+      const proposed = validated.replacements.map(({ mealId, meal }) => ({ id: mealId, ...meal }));
+      const check = await generate({ systemInstruction: semantic.instruction, jsonResponse: true,
+        parts: [{ text: JSON.stringify({ message, meals: proposed.map(meal => ({
+          id: meal.id, name: meal.name, ingredients: meal.ingredients.map(item => item.name) })) }) }] });
+      let violations;
+      try {
+        if (typeof check !== "string" || Buffer.byteLength(check, "utf8") > 16000) throw Error("verification size");
+        violations = semantic.validateTargetSelection(parseJsonObject(check), proposed);
+      } catch (_) {
+        throw new HttpsError("internal", "Coach could not verify the food exclusion.", { reason: "semantic-target-invalid" });
+      }
+      if (violations.length) throw new HttpsError("failed-precondition", "The replacement still contained a food you asked to avoid.",
+        { reason: "category-exclusion-not-met" });
+    }
+    return selectSemantically ? { ...validated, targetMealIds: [...targetIds] } : validated;
   };
 }
 module.exports = { createMealPlanAdjust, selectTargets, validateCurrentPlan, validateReplacements };

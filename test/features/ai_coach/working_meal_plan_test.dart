@@ -188,14 +188,14 @@ void main() {
       (tester) async {
     final h = AdjustmentHarness();
     addTearDown(h.coach.dispose);
-    h.seed();
-    await tester.pump();
-    final initialPlanMessageId = h.coach.currentPlanMessageId;
     h.coach.send('What is fiber?');
     await tester.pump();
     h.client.streams.single
         .add(const CoachEvent(CoachEventKind.answer, 'Fiber helps digestion.'));
     await tester.pump();
+    h.seed();
+    await tester.pump();
+    final initialPlanMessageId = h.coach.currentPlanMessageId;
     final userMessages = ['Plan my meals tomorrow', 'What is fiber?'];
     for (var i = 0; i < 4; i++) {
       final old = h.coach.currentPlan!;
@@ -230,7 +230,7 @@ void main() {
     await tester.scrollUntilVisible(find.text('Save Meal Plan'), 250,
         scrollable: find.byType(Scrollable).first);
     await tester.pump();
-    expect(find.text('Adjust Plan'), findsOneWidget);
+    expect(find.text('Adjust Plan'), findsNothing);
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });

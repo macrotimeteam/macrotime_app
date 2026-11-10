@@ -7,7 +7,7 @@ String _normalize(String value) => value
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
-/// Editing language only. A question remains chat even after Adjust Plan.
+/// Explicit recipe edits. Other active-session messages clarify in controller.
 bool isMealPlanAdjustment(String input, MealPlanPreview? currentPlan) {
   if (currentPlan == null) return false;
   final text = _normalize(input);
@@ -17,7 +17,7 @@ bool isMealPlanAdjustment(String input, MealPlanPreview? currentPlan) {
     return false;
   }
   return RegExp(
-          r"^(?:(?:please|can you|could you) )?(?:replace|swap|change|adjust|make|remove|avoid)\b|^i (?:don't|do not|dont) (?:like|want)\b")
+          r"^(?:(?:please|can you|could you) )?(?:replace|swap|change|adjust|make|remove|avoid)\b|^i (?:don't|do not|dont) (?:like|want)\b|^(?:more|less|higher|lower) (?:protein|carbs|fat|calories)\b")
       .hasMatch(text);
 }
 

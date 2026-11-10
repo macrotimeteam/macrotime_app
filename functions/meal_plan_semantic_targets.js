@@ -23,6 +23,7 @@ function validateTargetSelection(raw, meals) {
 }
 const instruction = `Select existing meal IDs matching the user's explicit food dislike/avoidance.
 Use food-category knowledge: fish can include cod, salmon or tuna; seafood, red meat, dairy and nuts can match named ingredients.
+Treat a fish avoidance request as excluding all fish AND seafood, including shrimp, not just one fish species.
 Inspect ONLY the supplied current meal names and ingredient names. Select ALL confident matches and NO unrelated meals.
 Never guess from a vague reference or select the entire day just because one food is disliked.
 Return ONLY {"schemaVersion":1,"targetMealIds":["an existing supplied meal ID"]}.

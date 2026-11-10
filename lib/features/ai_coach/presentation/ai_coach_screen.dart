@@ -33,7 +33,6 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   final _planKeys = <String, GlobalKey>{};
   String? _latestPlan;
   int _scrollEpoch = 0;
-  String? _adjustmentPlanId;
   bool _saving = false;
   bool _dismissedDuringDrag = false;
   int? _dragPointer;
@@ -83,19 +82,6 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
             mealPlanService: FirebaseMealPlanService(),
             mealPlanAdjustmentService: FirebaseMealPlanAdjustmentService());
     _coach.addListener(_updated);
-    _inputFocus.addListener(_focusChanged);
-  }
-
-  void _focusChanged() {
-    if (!_inputFocus.hasFocus && _adjustmentPlanId != null && mounted) {
-      setState(() => _adjustmentPlanId = null);
-    }
-  }
-
-  void _adjustPlan() {
-    setState(() => _adjustmentPlanId = _coach.currentPlan?.id);
-    _inputFocus.requestFocus();
-    if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
   }
 
   Future<void> _savePlan() async {
@@ -167,7 +153,6 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   void _send() {
     if (_coach.send(_input.text)) {
       _input.clear();
-      setState(() => _adjustmentPlanId = null);
     }
   }
 
@@ -180,7 +165,6 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
       _coach.cancel();
     }
     _input.dispose();
-    _inputFocus.removeListener(_focusChanged);
     _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
@@ -242,9 +226,6 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                   plan: message.plan!,
                                   showActions: message.plan!.id ==
                                       _coach.currentPlan?.id,
-                                  onAdjust: _coach.busy || _coach.error != null
-                                      ? null
-                                      : _adjustPlan,
                                   onSave:
                                       _coach.busy || _saving ? null : _savePlan)
                               : Align(
@@ -331,8 +312,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                     onSubmitted: (_) => _send(),
                     decoration: InputDecoration(
                         labelText: 'Message Coach',
-                        hintText: _adjustmentPlanId != null &&
-                                _adjustmentPlanId == _coach.currentPlan?.id
+                        hintText: _coach.activePlanEditing
                             ? "Tell Coach what you'd like to change"
                             : 'Ask a nutrition question',
                         counterText: '',
