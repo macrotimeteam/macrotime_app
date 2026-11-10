@@ -1,0 +1,439 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:macro_time/core/theme/app_theme.dart';
+import 'package:macro_time/features/meal_log/models/meal_category.dart';
+import 'package:macro_time/features/meal_log/models/meal_entry.dart';
+import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
+import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
+import 'package:macro_time/features/meal_log/presentation/batch_meal_log_screen.dart';
+import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
+import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
+import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storage.dart';
+import 'package:macro_time/features/meal_log/services/meal_entry_id.dart';
+import '../../support/meal_log_directory.dart';
+// ignore: depend_on_referenced_packages
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+class _ControlledStorage implements MealLogStorage {
+  final memory = MemoryMealLogStorage();
+  Completer<void>? wait;
+  bool failRead = false;
+  bool failWrite = false;
+  String? lastAttempt;
+  @override
+  String get key => memory.key;
+  @override
+  Future<String?> read() async {
+    if (wait != null) await wait!.future;
+    if (failRead) {
+      throw const MealLogStorageException('Read failed. Please retry.');
+    }
+    return memory.read();
+  }
+
+  @override
+  Future<void> write(String value) async {
+    lastAttempt = value;
+    if (failWrite) throw const MealLogStorageException('Save failed.');
+    await memory.write(value);
+  }
+}
+
+void main() {
+  final day = DateTime(2026, 10, 11);
+  MealEntry entry(String id) => MealEntry(
+      id: id,
+      date: day,
+      category: MealCategory.breakfast,
+      foodName: 'Oats',
+      servingLabel: 'cup',
+      servings: 1,
+      nutritionPerServing:
+          NutritionValues(calories: 100, protein: 5, carbs: 15, fat: 2));
+
+  Future<void> show(WidgetTester tester, MealLogRepository repository) async {
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(
+            body: MealLogScreen(repository: repository, initialDate: day))));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> scroll(WidgetTester tester, Finder finder, double delta) async {
+    /// Text fields have their own scrollables; move the outer list instead.
+    await tester.scrollUntilVisible(finder, delta,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+  }
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+  // Check whether the requested widget is currently built.
+  if (finder.evaluate().isEmpty) {
+    // Scroll the main list until the widget becomes available.
+    await tester.scrollUntilVisible(
+      finder,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
+
+  // Make sure the widget is visible before tapping.
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+
+  // Tap the widget and wait for the screen to update.
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+  Future<void> fill(WidgetTester tester) async {
+    final values = ['Rice', 'cup', '2', '100', '5', '15', '2'];
+    for (var i = 0; i < values.length; i++) {
+      final field = find.byKey(ValueKey('meal-field-$i'));
+      await scroll(tester, field, 200);
+      await tester.enterText(field, values[i]);
+    }
+    // Scroll down to the Save meal button after filling the fields.
+await scroll(tester, find.text('Save meal'), 200);
+  }
+
+  testWidgets('batch logging saves two meals together', (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+
+    await tap(tester, find.text('Log Multiple Meals'));
+    expect(find.byType(BatchMealLogScreen), findsOneWidget);
+    expect(find.text('Add another meal', skipOffstage: false), findsOneWidget);
+
+    for (final food in ['Oats', 'Banana']) {
+      await tester.ensureVisible(find.text('Add another meal'));
+      await tester.tap(find.text('Add another meal'));
+      await tester.pumpAndSettle();
+
+      final values = [food, 'cup', '1', '100', '5', '15', '2'];
+
+      for (var i = 0; i < values.length; i++) {
+        final field = find.byKey(ValueKey('meal-field-$i'));
+        await scroll(tester, field, 200);
+        await tester.enterText(field, values[i]);
+      }
+
+      await scroll(tester, find.text('Add meal'), 200);
+
+      await tap(tester, find.text('Save meal'));
+      expect(find.text(food), findsOneWidget);
+    }
+
+    expect(await repository.loadForDate(day), isEmpty);
+
+    await tap(tester, find.text('Save all meals'));
+
+    final saved = await repository.loadForDate(day);
+    expect(saved.length, 2);
+    expect(saved.map((meal) => meal.foodName).toSet(), {'Oats', 'Banana'});
+  });
+  testWidgets('shows four groups empty state and zero daily totals',
+      (tester) async {
+    await show(tester, MealLogRepository(MemoryMealLogStorage()));
+    expect(find.text('No meals logged for this date.'), findsOneWidget);
+    expect(find.text('Calories: 0.0 kcal'), findsOneWidget);
+    for (final label in ['Breakfast', 'Lunch', 'Dinner', 'Snack']) {
+      await scroll(tester, find.text(label), 200);
+      expect(find.text(label), findsOneWidget);
+    }
+  });
+
+  testWidgets('zero servings prompts deletion confirmation', (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await repository.add(entry('zero-test'));
+
+    await show(tester, repository);
+    await scroll(tester, find.text('Edit'), 200);
+    await tap(tester, find.text('Edit'));
+
+    await tester.enterText(
+      find.byKey(const ValueKey('meal-field-2')),
+      '0',
+    );
+
+    await scroll(tester, find.text('Save meal'), 200);
+    await tap(tester, find.text('Save meal'));
+
+    expect(find.text('Delete meal?'), findsOneWidget);
+
+    await tap(tester, find.widgetWithText(TextButton, 'Cancel'));
+    expect((await repository.loadForDate(day)).length, 1);
+
+    await tap(tester, find.text('Save meal'));
+    await tap(tester, find.widgetWithText(TextButton, 'Delete'));
+
+    expect(await repository.loadForDate(day), isEmpty);
+  });
+  testWidgets('add scales totals edit keeps ID and confirmed delete removes it',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+    await tap(tester, find.text('Add Breakfast'));
+    await fill(tester);
+    await tap(tester, find.text('Save meal'));
+    final original = (await repository.loadForDate(day)).single;
+    expect(original.id, matches(RegExp(r'^[0-9a-f]{32}$')));
+    await tester.dragUntilVisible(
+      find.text('Daily nutrition'),
+      find.byType(ListView).first,
+      const Offset(0, 300),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Calories: 200.0 kcal'), findsOneWidget);
+    expect(find.text('Protein: 10.0 g'), findsNWidgets(2));
+    await scroll(tester, find.text('Edit'), 200);
+    await tap(tester, find.text('Edit'));
+    await tester.enterText(
+        find.byKey(const ValueKey('meal-field-0')), 'Edited rice');
+    await scroll(tester, find.text('Save meal'), 200);
+    await tap(tester, find.text('Save meal'));
+    expect((await repository.loadForDate(day)).single.id, original.id);
+    await scroll(tester, find.text('Delete'), 200);
+    await tap(tester, find.text('Delete'));
+    await tap(tester, find.widgetWithText(TextButton, 'Delete').last);
+    expect(await repository.loadForDate(day), isEmpty);
+  });
+
+  testWidgets('cancel deletion preserves identical meals and target ID',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await repository.add(entry('a'));
+    await repository.add(entry('b'));
+    await show(tester, repository);
+    await scroll(tester, find.byKey(const ValueKey('a')), 200);
+    await tap(
+        tester,
+        find.descendant(
+            of: find.byKey(const ValueKey('a')),
+            matching: find.text('Delete')));
+    await tap(tester, find.text('Cancel'));
+    expect((await repository.loadForDate(day)).length, 2);
+    await tap(
+        tester,
+        find.descendant(
+            of: find.byKey(const ValueKey('a')),
+            matching: find.text('Delete')));
+    await tap(tester, find.widgetWithText(TextButton, 'Delete').last);
+    expect((await repository.loadForDate(day)).single.id, 'b');
+  });
+
+  testWidgets('date navigation filters meals and opens date picker',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await repository.add(entry('today'));
+    await show(tester, repository);
+    await tap(tester, find.byTooltip('Next day'));
+    expect(find.text('No meals logged for this date.'), findsOneWidget);
+    await tap(tester, find.byTooltip('Previous day'));
+    expect(find.text('Calories: 100.0 kcal'), findsOneWidget);
+    await tap(tester, find.byKey(const ValueKey('meal-date')));
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await tap(tester, find.text('Cancel'));
+  });
+
+  for (final firstBoundary in [true, false]) {
+    testWidgets(
+        '${firstBoundary ? "first" : "last"} date boundary keeps arrows and picker in range',
+        (tester) async {
+      final boundary = firstBoundary ? DateTime(1900) : DateTime(2100, 12, 31);
+      final blockedTooltip = firstBoundary ? 'Previous day' : 'Next day';
+      final inwardTooltip = firstBoundary ? 'Next day' : 'Previous day';
+      final repository = MealLogRepository(MemoryMealLogStorage());
+      await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+              body: MealLogScreen(
+                  repository: repository, initialDate: boundary))));
+      await tester.pumpAndSettle();
+      final dateText = find.descendant(
+          of: find.byKey(const ValueKey('meal-date')),
+          matching: find.byType(Text));
+      final originalLabel = tester.widget<Text>(dateText).data;
+      expect(
+          tester
+              .widget<IconButton>(find.byWidgetPredicate((widget) =>
+                  widget is IconButton && widget.tooltip == blockedTooltip))
+              .onPressed,
+          isNull);
+      await tap(
+          tester,
+          find.byWidgetPredicate((widget) =>
+              widget is IconButton && widget.tooltip == blockedTooltip));
+      expect(tester.widget<Text>(dateText).data, originalLabel);
+      await tap(tester, find.byKey(const ValueKey('meal-date')));
+      final picker =
+          tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+      expect(picker.initialDate, boundary);
+      expect(picker.firstDate, DateTime(1900));
+      expect(picker.lastDate, DateTime(2100, 12, 31));
+      expect(tester.takeException(), isNull);
+      await tap(tester, find.text('Cancel'));
+      await tap(tester, find.byTooltip(inwardTooltip));
+      expect(tester.widget<Text>(dateText).data, isNot(originalLabel));
+      expect(
+          tester
+              .widget<IconButton>(find.byWidgetPredicate((widget) =>
+                  widget is IconButton && widget.tooltip == blockedTooltip))
+              .onPressed,
+          isNotNull);
+      await tap(
+          tester,
+          find.byWidgetPredicate((widget) =>
+              widget is IconButton && widget.tooltip == blockedTooltip));
+      expect(tester.widget<Text>(dateText).data, originalLabel);
+      expect(
+          tester
+              .widget<IconButton>(find.byWidgetPredicate((widget) =>
+                  widget is IconButton && widget.tooltip == blockedTooltip))
+              .onPressed,
+          isNull);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'out-of-range initial date clamps to ${firstBoundary ? "first" : "last"} boundary',
+        (tester) async {
+      final boundary = firstBoundary ? DateTime(1900) : DateTime(2100, 12, 31);
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: MealLogScreen(
+                  repository: MealLogRepository(MemoryMealLogStorage()),
+                  initialDate: firstBoundary
+                      ? DateTime(1899, 12, 31)
+                      : DateTime(2101)))));
+      await tester.pumpAndSettle();
+      await tap(tester, find.byKey(const ValueKey('meal-date')));
+      expect(
+          tester
+              .widget<DatePickerDialog>(find.byType(DatePickerDialog))
+              .initialDate,
+          boundary);
+      expect(tester.takeException(), isNull);
+      await tap(tester, find.text('Cancel'));
+    });
+  }
+
+  testWidgets('loading failure retry and save failure keep data visible',
+      (tester) async {
+    final storage = _ControlledStorage()..wait = Completer<void>();
+    final repository = MealLogRepository(storage);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: MealLogScreen(repository: repository, initialDate: day))));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    storage.failRead = true;
+    storage.wait!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Read failed. Please retry.'), findsOneWidget);
+    storage.failRead = false;
+    await tap(tester, find.text('Retry'));
+    await tap(tester, find.text('Add Breakfast'));
+    await fill(tester);
+    storage.failWrite = true;
+    await tap(tester, find.text('Save meal'));
+    expect(find.text('Could not save this meal. Check values and retry.'),
+        findsOneWidget);
+    expect(await repository.loadForDate(day), isEmpty);
+    storage.failWrite = false;
+    await tap(tester, find.text('Save meal'));
+    expect((await repository.loadForDate(day)).length, 1);
+  });
+
+  testWidgets('invalid fields block saving', (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+    await tap(tester, find.text('Add Breakfast'));
+    await scroll(tester, find.text('Save meal'), 200);
+    await tap(tester, find.text('Save meal'));
+    expect(await repository.loadForDate(day), isEmpty);
+    expect(find.text('Enter zero or a positive number'), findsWidgets);
+  });
+
+  testWidgets(
+      'native directory lookup failure shows retry without memory fallback',
+      (tester) async {
+    addTearDown((await tester.runAsync(useTestMealLogDirectory))!);
+    final directory = PathProviderPlatform.instance as TestMealLogDirectory;
+    directory.failLookup = true;
+    await tester
+        .pumpWidget(const MaterialApp(home: Scaffold(body: MealLogScreen())));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not locate saved meal storage. Please retry.'),
+        findsOneWidget);
+    expect(
+        tester
+            .widget<TextButton>(
+                find.widgetWithText(TextButton, 'Add Breakfast'))
+            .onPressed,
+        isNull);
+    directory.failLookup = false;
+    await tester.tap(find.text('Retry'));
+    await settleNativeMeals(tester);
+    expect(find.text('Daily nutrition'), findsOneWidget);
+    expect(
+        tester
+            .widget<TextButton>(
+                find.widgetWithText(TextButton, 'Add Breakfast'))
+            .onPressed,
+        isNotNull);
+  }, skip: kIsWeb);
+
+  testWidgets('browser default uses labeled preview with a working form',
+      (tester) async {
+    await tester
+        .pumpWidget(const MaterialApp(home: Scaffold(body: MealLogScreen())));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Browser preview â€” meals clear on refresh.'), findsOneWidget);
+    await tap(tester, find.text('Add Breakfast'));
+    expect(find.text('Add meal'), findsOneWidget);
+  }, skip: !kIsWeb);
+
+  testWidgets('failed deletion preserves row and can be retried',
+      (tester) async {
+    final storage = _ControlledStorage();
+    final repository = MealLogRepository(storage);
+    await repository.add(entry('a'));
+    await show(tester, repository);
+    storage.failWrite = true;
+    await scroll(tester, find.text('Delete'), 200);
+    await tap(tester, find.text('Delete'));
+    await tap(tester, find.widgetWithText(TextButton, 'Delete').last);
+    expect(
+        find.text('Could not delete the meal. Please retry.'), findsOneWidget);
+    expect((await repository.loadForDate(day)).single.id, 'a');
+    storage.failWrite = false;
+    await tap(tester, find.widgetWithText(TextButton, 'Delete').first);
+    await tap(tester, find.widgetWithText(TextButton, 'Delete').last);
+    expect(await repository.loadForDate(day), isEmpty);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('narrow phone at ${scale}x text scrolls without overflow',
+        (tester) async {
+      tester.view.physicalSize = const Size(320, 480);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await show(tester, MealLogRepository(MemoryMealLogStorage()));
+      await scroll(tester, find.text('Add Snack'), 200);
+      expect(tester.takeException(), isNull);
+      await tap(tester, find.text('Add Snack'));
+      await scroll(tester, find.text('Save meal'), 200);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  test('secure meal IDs have 128-bit hexadecimal shape and are distinct', () {
+    final ids = {for (var i = 0; i < 100; i++) createMealEntryId()};
+    expect(ids.length, 100);
+    expect(ids.every((id) => RegExp(r'^[0-9a-f]{32}$').hasMatch(id)), isTrue);
+  });
+}
