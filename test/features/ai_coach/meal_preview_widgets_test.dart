@@ -80,8 +80,7 @@ void main() {
     expect(find.text('8:00 AM'), findsNothing);
     expect(find.byType(MealPreviewCard), findsNWidgets(2));
   });
-  testWidgets(
-      'nutrition panel shows known zero and DV, hides unknowns and leaves sugars without DV',
+  testWidgets('nutrition panel shows known zero, unknown rows and no sugar DV',
       (tester) async {
     final n = MealNutrition.fromJson({
       'calories': 430,
@@ -94,14 +93,18 @@ void main() {
     });
     await tester.pumpWidget(host(SingleChildScrollView(
         child: NutritionFactsPanel(nutrition: n, serving: '1 bowl'))));
-    expect(find.text('Calories 430'), findsOneWidget);
+    expect(find.text('Nutrition Facts'), findsOneWidget);
+    expect(find.text('Serving size 1 bowl'), findsOneWidget);
+    expect(find.text('Calories'), findsOneWidget);
+    expect(find.text('430'), findsOneWidget);
     expect(find.text('Sodium 0 mg'), findsOneWidget);
     expect(find.text('0%'), findsOneWidget);
     expect(find.text('Dietary Fiber 7 g'), findsOneWidget);
     expect(find.text('25%'), findsOneWidget);
-    expect(find.textContaining('Saturated Fat'), findsNothing);
-    expect(find.textContaining('Vitamin D'), findsNothing);
-    expect(find.textContaining('Includes Added Sugars'), findsNothing);
+    expect(find.text('Saturated Fat —'), findsOneWidget);
+    expect(find.text('Vitamin D —'), findsOneWidget);
+    expect(find.text('Includes Added Sugars —'), findsOneWidget);
+    expect(find.textContaining('unavailable, not zero'), findsOneWidget);
     final sugarRow = find
         .ancestor(of: find.text('Total Sugars 5 g'), matching: find.byType(Row))
         .first;
@@ -135,6 +138,26 @@ void main() {
     expect(find.text('Iron 18 mg'), findsOneWidget);
     expect(find.text('Potassium 4700 mg'), findsOneWidget);
     expect(find.text('Trans Fat 0 g'), findsOneWidget);
+    expect(find.text('Includes Added Sugars 50 g'), findsOneWidget);
+    final addedRow = find
+        .ancestor(
+            of: find.text('Includes Added Sugars 50 g'),
+            matching: find.byType(Padding))
+        .first;
+    expect(tester.widget<Padding>(addedRow).padding,
+        const EdgeInsets.fromLTRB(22, 2, 0, 3));
+    for (final label in [
+      'Total Fat 78 g',
+      'Saturated Fat 20 g',
+      'Cholesterol 300 mg',
+      'Sodium 2300 mg',
+      'Total Carbohydrate 275 g',
+      'Dietary Fiber 28 g',
+      'Total Sugars 20 g',
+      'Protein 50 g'
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
     expect(find.text('100%'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
@@ -156,13 +179,17 @@ void main() {
       await tester.tap(find.text('Greek Yogurt Protein Bowl'));
       await tester.pumpAndSettle();
       expect(find.byType(MealDetailsScreen), findsOneWidget);
+      expect(find.text('BREAKFAST · 8:00 AM'), findsOneWidget);
+      expect(find.text('Serving: 1 bowl'), findsOneWidget);
       for (final content in [
         find.textContaining('Nothing has been saved.'),
+        find.text('Nutrition summary'),
         find.text('Ingredients'),
-        find.textContaining('200 g Greek yogurt'),
+        find.textContaining('Greek yogurt, plain'),
+        find.text('200 g'),
         find.text('Instructions'),
-        find.text('1. Spoon the yogurt into a bowl.'),
-        find.text('2. Top with blueberries and serve.'),
+        find.text('Spoon the yogurt into a bowl.'),
+        find.text('Top with blueberries and serve.'),
       ]) {
         await tester.scrollUntilVisible(content, 120);
         await tester.pumpAndSettle();
@@ -172,6 +199,8 @@ void main() {
       await tester.scrollUntilVisible(find.text('Nutrition Facts'), 180);
       await tester.pumpAndSettle();
       expect(find.text('Nutrition Facts').hitTestable(), findsOneWidget);
+      expect(find.text('1.', skipOffstage: false), findsOneWidget);
+      expect(find.text('2.', skipOffstage: false), findsOneWidget);
       expect(find.byType(FilledButton), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pageBack();
@@ -205,7 +234,8 @@ void main() {
     await tester.tap(find.text('Grilled Chicken Quinoa Bowl'));
     await tester.pumpAndSettle();
     expect(find.byType(MealDetailsScreen), findsOneWidget);
-    expect(find.textContaining('150 g Chicken breast'), findsOneWidget);
+    expect(find.textContaining('Chicken breast'), findsOneWidget);
+    expect(find.text('150 g'), findsNWidgets(2));
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(controller.messages.length, 2);

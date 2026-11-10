@@ -259,6 +259,42 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                         .copyWith(
                                                             color:
                                                                 Colors.white)),
+                                            if (_coach.planningChoice
+                                                    ?.messageId ==
+                                                message.id) ...[
+                                              const SizedBox(height: 12),
+                                              Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 8,
+                                                  children: [
+                                                    if (_coach.planningChoice!
+                                                            .kind ==
+                                                        PlanningChoiceKind.mode)
+                                                      OutlinedButton(
+                                                          onPressed: () => _coach
+                                                              .selectPlanningMode(
+                                                                  PlanningMode
+                                                                      .kitchen),
+                                                          child: const Text(
+                                                              'Use Kitchen Only')),
+                                                    FilledButton(
+                                                        onPressed: () => _coach
+                                                            .selectPlanningMode(
+                                                                PlanningMode
+                                                                    .free),
+                                                        child: const Text(
+                                                            'Plan Freely')),
+                                                    if (_coach.planningChoice!
+                                                            .kind ==
+                                                        PlanningChoiceKind
+                                                            .emptyKitchen)
+                                                      TextButton(
+                                                          onPressed: _coach
+                                                              .cancelPlanningChoice,
+                                                          child: const Text(
+                                                              'Cancel')),
+                                                  ]),
+                                            ],
                                             if (message.state ==
                                                 CoachMessageState.pending)
                                               if (_coach.planning ||

@@ -17,6 +17,17 @@ import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'dart:convert';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 
+enum PlanningChoiceKind { mode, emptyKitchen }
+
+enum PlanningMode { kitchen, free }
+
+class PlanningChoice {
+  const PlanningChoice(this.kind, this.messageId, this.requestId);
+  final PlanningChoiceKind kind;
+  final int messageId;
+  final String requestId;
+}
+
 class CoachController extends ChangeNotifier {
   CoachController(this.client,
       {this.contextProvider,
@@ -39,6 +50,7 @@ class CoachController extends ChangeNotifier {
   final _recentPlans = <MealPlanPreview>[];
   List<String> _focusMealIds = [];
   bool _toolTurn = false;
+  PlanningChoice? planningChoice;
   CoachProgressKind progressKind = CoachProgressKind.conversation;
 
   // This only chooses waiting copy. The model decides and executes every action.
@@ -302,6 +314,7 @@ class CoachController extends ChangeNotifier {
       return false;
     }
     if (error != null) dismissFailure();
+    planningChoice = null;
     _toolTurn = true;
     _planning = false;
     _pendingAdjustment = null;
@@ -333,6 +346,7 @@ class CoachController extends ChangeNotifier {
       'recentPlans': recent,
       'focusMealIds': List<String>.of(_focusMealIds),
       'fallbackGoals': MealPlanningGoals.temporaryDefaults.toJson(),
+      'offerPlanningChoice': true,
     };
     _lastPrompt = text;
     _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
@@ -364,6 +378,20 @@ class CoachController extends ChangeNotifier {
     try {
       final result = await turnService!.run(_toolRequest!, _toolBase);
       if (!_active(request)) return;
+      if (result.kind == CoachTurnKind.planningChoice ||
+          result.kind == CoachTurnKind.kitchenEmpty) {
+        _replace(result.message, CoachMessageState.complete);
+        planningChoice = PlanningChoice(
+            result.kind == CoachTurnKind.planningChoice
+                ? PlanningChoiceKind.mode
+                : PlanningChoiceKind.emptyKitchen,
+            _messages.last.id,
+            _toolRequest!['requestId'] as String);
+        busy = false;
+        _timer?.cancel();
+        notifyListeners();
+        return;
+      }
       final hadPlan = _currentPlan != null;
       if (result.planChanged) {
         if (_currentPlan != null) {
@@ -406,6 +434,7 @@ class CoachController extends ChangeNotifier {
         _recentPlans.clear();
         _focusMealIds = [];
         _toolRequest = null;
+        planningChoice = null;
         _toolBase = null;
         _lastPrompt = null;
         _dismissedTurnIds.clear();
@@ -423,6 +452,50 @@ class CoachController extends ChangeNotifier {
               ? failure.message
               : 'Coach could not complete the request. Retry to check its result.');
     }
+  }
+
+  bool selectPlanningMode(PlanningMode mode) {
+    final choice = planningChoice;
+    if (_disposed ||
+        busy ||
+        choice == null ||
+        choice.requestId != _toolRequest?['requestId'] ||
+        choice.messageId != _messages.last.id ||
+        (choice.kind == PlanningChoiceKind.emptyKitchen &&
+            mode != PlanningMode.free)) {
+      return false;
+    }
+    planningChoice = null;
+    _toolRequest = {
+      ..._toolRequest!,
+      'planningMode': mode.name,
+    }..remove('offerPlanningChoice');
+    progressKind = CoachProgressKind.generation;
+    _messages.add(CoachMessage(
+        id: _id++,
+        role: CoachRole.user,
+        text: mode == PlanningMode.free ? 'Plan Freely' : 'Use Kitchen Only'));
+    _messages.add(CoachMessage(
+        id: _id++,
+        role: CoachRole.assistant,
+        text: '',
+        state: CoachMessageState.pending));
+    _startToolTurn();
+    return true;
+  }
+
+  bool cancelPlanningChoice() {
+    final choice = planningChoice;
+    if (_disposed ||
+        busy ||
+        choice == null ||
+        choice.messageId != _messages.last.id) {
+      return false;
+    }
+    planningChoice = null;
+    _replace("Okay, I won't make a meal plan.", CoachMessageState.complete);
+    notifyListeners();
+    return true;
   }
 
   void _replace(String text, CoachMessageState state, {MealPlanPreview? plan}) {

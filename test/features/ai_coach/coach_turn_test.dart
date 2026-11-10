@@ -633,4 +633,152 @@ void main() {
     expect(find.textContaining('Stopped waiting'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+      'new plan waits for typed mode choice and resumes original request',
+      (tester) async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
+    const original = 'Plan my meals tomorrow with extra protein';
+    h.coach.send(original);
+    await tester.pump();
+    expect(h.payloads.single['offerPlanningChoice'], isTrue);
+    h.pending.single.complete(response(h.payloads.single,
+        kind: 'planningChoice',
+        message: 'How would you like me to plan your meals?'));
+    await tester.pumpAndSettle();
+    expect(h.coach.currentPlan, isNull);
+    expect(find.text('Use Kitchen Only'), findsOneWidget);
+    expect(find.text('Plan Freely'), findsOneWidget);
+    await tester.tap(find.text('Plan Freely'));
+    await tester.pump();
+    expect(h.payloads.last['message'], original);
+    expect(h.payloads.last['currentDate'], h.payloads.first['currentDate']);
+    expect(h.payloads.last['planningMode'], 'free');
+    expect(h.payloads.last.containsKey('offerPlanningChoice'), isFalse);
+    expect(h.payloads.last['requestId'], h.payloads.first['requestId']);
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isFalse);
+    h.pending.last.complete(response(h.payloads.last, plan: toolPlan()));
+    await tester.pumpAndSettle();
+    expect(find.byType(MealPlanReview, skipOffstage: false), findsOneWidget);
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'empty Kitchen offers free fallback and cancel leaves plan intact',
+      (tester) async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    h.coach.send('Plan my meals today');
+    await tester.pump();
+    h.pending.single.complete(response(h.payloads.single, plan: toolPlan()));
+    await tester.pump();
+    final previous = h.coach.currentPlan;
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
+    h.coach.send('Make a new plan for Monday using my pantry');
+    await tester.pumpAndSettle();
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'planningChoice',
+        message: 'How would you like me to plan your meals?'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use Kitchen Only'));
+    await tester.pump();
+    expect(h.payloads.last['planningMode'], 'kitchen');
+    expect(h.coach.currentPlan, same(previous));
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'kitchenEmpty',
+        message:
+            'Your Kitchen is empty. Would you like me to plan freely instead?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Plan Freely'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(
+        find.widgetWithText(OutlinedButton, 'Use Kitchen Only'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(h.coach.currentPlan, same(previous));
+    expect(h.payloads.length, 3);
+    expect(find.text('Plan Freely'), findsNothing);
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('stale planning choice cannot affect a newer conversation', () async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    h.coach.send('Plan my meals today');
+    await tick();
+    h.pending.single.complete(response(h.payloads.single,
+        kind: 'planningChoice',
+        message: 'How would you like me to plan your meals?'));
+    await tick();
+    expect(h.coach.planningChoice, isNotNull);
+    h.coach.send('What is fiber?');
+    await tick();
+    expect(h.coach.planningChoice, isNull);
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isFalse);
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'conversation', message: 'Fiber helps digestion.'));
+    await tick();
+    expect(h.coach.messages.last.text, 'Fiber helps digestion.');
+  });
+
+  test('empty Kitchen free fallback keeps original request and retry identity',
+      () async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    const original = 'Plan Monday meals with more protein';
+    h.coach.send(original);
+    await tick();
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'planningChoice', message: 'Choose a planning mode.'));
+    await tick();
+    expect(h.coach.selectPlanningMode(PlanningMode.kitchen), isTrue);
+    await tick();
+    final requestId = h.payloads.last['requestId'];
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'kitchenEmpty',
+        message: 'Your Kitchen is empty. Plan freely instead?'));
+    await tick();
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
+    await tick();
+    expect(h.payloads.last['message'], original);
+    expect(h.payloads.last['requestId'], requestId);
+    expect(h.payloads.last['planningMode'], 'free');
+    final previous = h.coach.currentPlan;
+    h.pending.last.completeError(const FormatException('temporary failure'));
+    await tick();
+    expect(h.coach.currentPlan, same(previous));
+    h.coach.retry();
+    await tick();
+    expect(h.payloads.last['requestId'], requestId);
+    expect(h.payloads.last['planningMode'], 'free');
+    h.pending.last.complete(response(h.payloads.last, plan: toolPlan()));
+    await tick();
+    expect(h.coach.currentPlan, isNotNull);
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
+  });
+
+  test('failed replacement preserves existing cards after mode selection',
+      () async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    await h.seed();
+    final previous = h.coach.currentPlan;
+    h.coach.send('Plan meals for next week');
+    await tick();
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'planningChoice', message: 'Choose a planning mode.'));
+    await tick();
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
+    await tick();
+    h.pending.last.completeError(const FormatException('bad plan'));
+    await tick();
+    expect(h.coach.currentPlan, same(previous));
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
+  });
 }

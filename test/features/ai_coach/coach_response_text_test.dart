@@ -83,6 +83,15 @@ void main() {
     expect(text.textSpan!.toPlainText(), '31g protein\n\nPer 100g.');
     expect(text.enableInteractiveSelection, isTrue);
   });
+  test('cooking answer keeps ingredients and numbered steps readable', () {
+    const answer =
+        '**Chicken bowl**\nIngredients:\n- 150 g chicken\n- 100 g rice\nInstructions:\n1. Cook chicken thoroughly.\n2. Serve with rice.';
+    final shown = TextSpan(children: coachResponseSpans(answer)).toPlainText();
+    expect(shown, startsWith('Chicken bowl\nIngredients:'));
+    expect(shown, contains('• 150 g chicken'));
+    expect(shown, contains('1. Cook chicken thoroughly.'));
+    expect(shown, contains('2. Serve with rice.'));
+  });
   testWidgets(
       'user text is exact and never parsed, even with malformed failed state',
       (tester) async {

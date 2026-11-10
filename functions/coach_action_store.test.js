@@ -30,7 +30,7 @@ test("owner context reads exactly that user's profile/goals/inventory/log, never
   const api = database({
     'users/owner/profile/food_preferences': { allergies: ['peanut'], dietaryPreferences: [], likes: ['rice'], dislikes: [], allergiesEstablished: true },
     'users/owner/profile/nutrition_goals': { calories: 2000, protein: 150, carbs: 200, fat: 67 },
-    'users/owner/kitchen/one': { name: 'rice', quantity: '2 bags' },
+    'users/owner/kitchen/one': { name: 'rice', quantity: '2 bags', weightGrams: 450 },
     'users/victim/profile/food_preferences': { allergies: ['PRIVATE'] },
     'users/victim/meal_logs/2026-11-10': { entries: { lunch: [{ name: 'PRIVATE' }] } },
     'users/owner/meal_logs/2026-11-10': { entries: { lunch: [{ name: 'Chicken', portion: '100 g', ...nutrition }] } },
@@ -39,6 +39,7 @@ test("owner context reads exactly that user's profile/goals/inventory/log, never
   assert.deepEqual(context.profile.allergies, ['peanut']);
   assert.equal(context.goals.calories, 2000); assert.equal(context.nutrition.consumed.protein, 31);
   assert.equal(context.inventory[0].name, 'rice');
+  assert.equal(context.inventory[0].weightGrams, 450);
   assert.ok(api.reads.every(path => path.startsWith('users/owner/')));
   assert.doesNotMatch(JSON.stringify(context), /PRIVATE/);
 });

@@ -13,7 +13,13 @@ abstract interface class CoachTurnService {
       Map<String, Object?> request, MealPlanPreview? current);
 }
 
-enum CoachTurnKind { complete, conversation, clarification }
+enum CoachTurnKind {
+  complete,
+  conversation,
+  clarification,
+  planningChoice,
+  kitchenEmpty
+}
 
 class CoachSessionChanged extends CoachFailure {
   const CoachSessionChanged()
@@ -44,7 +50,13 @@ class CoachTurnResult {
         root['baseVersion'] != currentVersion?['versionId'] ||
         root['planChanged'] is! bool ||
         root['temporaryGoals'] is! bool ||
-        !['complete', 'conversation', 'clarification'].contains(root['kind'])) {
+        ![
+          'complete',
+          'conversation',
+          'clarification',
+          'planningChoice',
+          'kitchenEmpty'
+        ].contains(root['kind'])) {
       throw const FormatException('Invalid action result');
     }
     final receipts = root['receipts'];

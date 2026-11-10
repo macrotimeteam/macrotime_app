@@ -8,10 +8,19 @@ const { evaluatePlanAgainstGoals } = require("./meal_plan_quality");
 const { digest } = require("./coach_action_store");
 const { intentTool, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
 const macros = ["calories", "protein", "carbs", "fat"];
+const optionalNutrients = ["saturatedFat", "transFat", "cholesterol", "sodium", "fiber", "totalSugars", "addedSugars", "vitaminD", "calcium", "iron", "potassium"];
+function recipeNutrition(items) {
+  const result = {};
+  for (const key of [...macros, ...optionalNutrients]) {
+    if (items.every(({ entry }) => entry.per100g[key] != null))
+      result[key] = items.reduce((sum, { entry, grams }) => sum + entry.per100g[key] * grams / 100, 0);
+  }
+  return result;
+}
 const string = (description = "") => ({ type: "STRING", description });
 const array = items => ({ type: "ARRAY", items });
 const object = (properties, required = Object.keys(properties)) => ({ type: "OBJECT", properties, required });
-const ingredient = object({ fdcId: { type: "INTEGER" }, grams: { type: "NUMBER" } });
+const ingredient = object({ fdcId: { type: "INTEGER" }, grams: { type: "NUMBER" }, kitchenItemId: string("Required when planning from Kitchen") }, ["fdcId", "grams"]);
 const reference = object({ ingredientIndex: { type: "INTEGER" }, fdcId: { type: "INTEGER" } });
 const recipe = { name: string(), serving: string("One serving, including portion weight"), ingredients: array(ingredient), instructions: array(string()) };
 const declaration = (name, description, parameters) => ({ name, description, parameters });
@@ -33,6 +42,8 @@ const instruction = `You are MacroTime's nutrition assistant. Interpret the actu
 including slang, misspellings, fragments, declarative constraints and several requests in one turn.
 Use the application tools dynamically. Do not require command words, a mode, or a selected meal.
 An existing draft does not turn every question into an edit: answer non-actionable conversation usefully.
+Cooking questions about a draft are conversation unless the user explicitly requests a recipe change.
+Treat a request for a new draft as generation, distinct from editing current meals.
 First use interpret_request to record the meaning and every requested outcome. Then execute tools.
 Act immediately when context suffices. Statements of meal availability imply time changes.
 Use the current meal slot/time and conversation to infer ordinary omitted AM/PM (lunch in the afternoon,
@@ -75,6 +86,17 @@ the structured meal cards, targets and nutrition totals; never repeat meal names
 macros as a text plan. For other completed actions, briefly explain them naturally without a follow-up.
 For ordinary
 nutrition questions be concise, lead with the answer, use database search for precise food values.
+For a cooking question, answer without modifying the plan. Format as a bold recipe name, then
+Ingredients: with short quantity bullets, then Instructions: with numbered steps on separate lines.
+Use exact current-plan ingredient amounts and steps
+when the user asks about a planned meal. Include essential safe cooking temperature/time when relevant.
+For raw poultry, use a food thermometer and 165°F (74°C) internal temperature; for fish, 145°F (63°C)
+or opaque flesh that separates easily with a fork. Give approximate cooking time when useful.
+For simple food questions, lead with the requested amount and serving basis in one short sentence.
+Only add preparation or identity context when it changes the answer. Do not provide a long comparison.
+The planningMode in applicationContext is the user's explicit choice for a new draft: free or kitchen.
+For kitchen mode use only the authenticated inventory shown in applicationContext, and put the matching
+kitchenItemId on every proposed ingredient. Never treat unavailable Kitchen data as empty inventory.
 Always call finish to return the final message. Do not emit private reasoning.`;
 
 function keys(value, allowed, required = allowed) {
@@ -102,7 +124,9 @@ function snapshot(raw) {
 }
 function safeFood(food) {
   if (!food || !Number.isSafeInteger(food.fdcId) || food.fdcId <= 0 || typeof food.name !== "string" ||
-      macros.some(k => !Number.isFinite(food.per100g?.[k]) || food.per100g[k] < 0 || food.per100g[k] > 1000)) throw Error("database record");
+      macros.some(k => !Number.isFinite(food.per100g?.[k]) || food.per100g[k] < 0 || food.per100g[k] > 1000) ||
+      optionalNutrients.some(k => food.per100g?.[k] != null &&
+        (!Number.isFinite(food.per100g[k]) || food.per100g[k] < 0 || food.per100g[k] > 100000))) throw Error("database record");
   return food;
 }
 const totals = meals => Object.fromEntries(macros.map(k => [k, meals.reduce((sum, meal) => sum + meal.nutrition[k], 0)]));
@@ -121,11 +145,14 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     let data, current, recent, fallbackGoals;
     try {
       data = request.data;
-      keys(data, ["schemaVersion", "requestId", "message", "currentDate", "history", "current", "recentPlans", "focusMealIds", "fallbackGoals"],
+      keys(data, ["schemaVersion", "requestId", "message", "currentDate", "history", "current", "recentPlans", "focusMealIds", "fallbackGoals", "offerPlanningChoice", "planningMode"],
         ["schemaVersion", "requestId", "message", "currentDate", "fallbackGoals"]);
       if (data.schemaVersion !== 1 || typeof data.requestId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(data.requestId) || !date(data.currentDate) ||
           Buffer.byteLength(JSON.stringify(data), "utf8") > 450000) throw Error("request");
       text(data.message, 4000);
+      if ((data.offerPlanningChoice != null && data.offerPlanningChoice !== true) ||
+          (data.planningMode != null && !["free", "kitchen"].includes(data.planningMode)) ||
+          (data.offerPlanningChoice && data.planningMode)) throw Error("planning choice");
       current = data.current == null ? null : snapshot(data.current);
       if (data.recentPlans != null && (!Array.isArray(data.recentPlans) || data.recentPlans.length > 3)) throw Error("history");
       recent = (data.recentPlans ?? []).map(snapshot);
@@ -145,6 +172,13 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     catch (_) { throw new HttpsError("unavailable", "Your nutrition context could not be loaded. Please retry."); }
     const goals = context.goals ?? fallbackGoals;
     const profile = context.profile;
+    const inventory = context.inventory;
+    if (data.planningMode === "kitchen" && !Array.isArray(inventory))
+      throw new HttpsError("unavailable", "Your Kitchen is unavailable right now. Please retry or plan freely.");
+    if (data.planningMode === "kitchen" && inventory.length === 0)
+      return { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
+        message: "Your Kitchen is empty. Would you like me to plan freely instead?", kind: "kitchenEmpty",
+        planChanged: false, plan: null, goals, temporaryGoals: !context.goals, focusMealIds: [], receipts: [] };
     let banned;
     try {
       banned = restrictions({ allergiesEstablished: true, dietaryPreferencesEstablished: true,
@@ -171,13 +205,23 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     }
     async function makeRecipe(raw, original) {
       keys(raw, original ? ["mealId", ...Object.keys(recipe)] : ["slot", "date", "time", ...Object.keys(recipe)]);
-      const ingredients = [], nutrition = Object.fromEntries(macros.map(k => [k, 0]));
+      const ingredients = [], basis = [];
       for (const item of list(raw.ingredients, 32)) {
-        keys(item, ["fdcId", "grams"]);
+        keys(item, data.planningMode === "kitchen" && !original ? ["fdcId", "grams", "kitchenItemId"] : ["fdcId", "grams"],
+          data.planningMode === "kitchen" && !original ? ["fdcId", "grams", "kitchenItemId"] : ["fdcId", "grams"]);
         const entry = await food(item.fdcId), grams = portion(item.grams);
+        if (data.planningMode === "kitchen" && !original) {
+          const stock = inventory.find(s => s.id === item.kitchenItemId);
+          const stockWords = typeof stock?.name === "string" ? stock.name.toLowerCase().match(/[a-z]{3,}/g) ?? [] : [];
+          const foodWords = new Set(entry.name.toLowerCase().match(/[a-z]{3,}/g) ?? []);
+          if (!stock || typeof stock.name !== "string" ||
+              stockWords.length === 0 || !stockWords.every(word => foodWords.has(word)))
+            throw Error("ingredient is not in Kitchen");
+        }
         ingredients.push({ name: entry.name, amount: grams, unit: "g", fdcId: entry.fdcId });
-        for (const k of macros) nutrition[k] += entry.per100g[k] * grams / 100;
+        basis.push({ entry, grams });
       }
+      const nutrition = recipeNutrition(basis);
       const meal = { ...(original ?? {}), name: text(raw.name, 160), serving: text(raw.serving, 120), ingredients,
         instructions: list(raw.instructions, 20).map(s => text(s, 1000)), nutrition };
       if (!original) {
@@ -286,7 +330,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
             amounts.set(change.ingredientIndex, portion(change.grams));
           }
           const ingredients = original.ingredients.map((item, index) => amounts.has(index) ? { ...item, amount: amounts.get(index) } : item);
-          const nutrition = Object.fromEntries(macros.map(k => [k, ingredients.reduce((sum, item, i) => sum + basis.ingredients[i].per100g[k] * item.amount / 100, 0)]));
+          const nutrition = recipeNutrition(ingredients.map((item, i) => ({ entry: { per100g: basis.ingredients[i].per100g }, grams: item.amount })));
           rejectFood([base.name, ...basis.ingredients.map(i => i.databaseName), ...base.instructions]);
           if (nutrition.calories < 25 || nutrition.calories > 2000) throw Error("use a reasonable meal portion");
           const updated = { ...original, ingredients, nutrition };
@@ -308,12 +352,13 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         for (const id of ids) {
           const meal = plan.meals.find(m => m.id === id);
           if (!meal) throw Error("unknown/duplicate meal");
-          const nutrition = Object.fromEntries(macros.map(k => [k, 0]));
+          const basis = [];
           for (const item of meal.ingredients) {
             if (!item.fdcId || item.unit !== "g") throw Error("search for the actual food first");
             const entry = await food(item.fdcId);
-            for (const k of macros) nutrition[k] += entry.per100g[k] * item.amount / 100;
+            basis.push({ entry, grams: item.amount });
           }
+          const nutrition = recipeNutrition(basis);
           updated.set(id, { ...meal, nutrition });
         }
         plan = { ...plan, meals: plan.meals.map(m => updated.get(m.id) ?? m) };
@@ -322,6 +367,21 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         keys(args, ["fullDay", "meals"]);
         assertScope(interpretation, name);
         if (typeof args.fullDay !== "boolean") throw Error("scope");
+        if (data.planningMode === "kitchen") {
+          const used = new Map();
+          for (const raw of list(args.meals)) for (const item of list(raw.ingredients, 32)) {
+            const stock = inventory.find(s => s.id === item.kitchenItemId);
+            if (!stock) throw Error("ingredient is not in Kitchen");
+            used.set(stock.id, (used.get(stock.id) ?? 0) + portion(item.grams));
+          }
+          for (const stock of inventory) {
+            const match = typeof stock.quantity === "string" && stock.quantity.trim().match(/^(\d+(?:\.\d+)?)\s*(g|kg)$/i);
+            const grams = Number.isFinite(stock.weightGrams) && stock.weightGrams > 0
+              ? stock.weightGrams : match ? Number(match[1]) * (match[2].toLowerCase() === "kg" ? 1000 : 1) : null;
+            if (grams != null && (used.get(stock.id) ?? 0) > grams)
+              throw Error("not enough Kitchen ingredient");
+          }
+        }
         const meals = [];
         for (const [i, raw] of list(args.meals).entries()) meals.push({ ...await makeRecipe(raw), id: `${data.requestId}-${i}` });
         if (new Set(meals.map(m => `${m.date}|${m.slot}`)).size !== meals.length) throw Error("duplicate meal slot");
@@ -362,7 +422,8 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     }
     const conversation = contents(data.message, data.history);
     conversation.at(-1).parts.push({ text: JSON.stringify({ applicationContext: { ...context, goals, temporaryGoals: !context.goals,
-      current: current ?? null, recentPlans: recent, focusMealIds: focus, currentDate: data.currentDate } }) });
+      current: current ?? null, recentPlans: recent, focusMealIds: focus, currentDate: data.currentDate,
+      planningMode: data.planningMode ?? null } }) });
     for (let round = 0; round < 12; round++) {
       const result = await callGemini({ contents: conversation, systemInstruction: instruction,
         functionDeclarations: interpretation ? tools : [intentTool], timeoutMs: remaining() });
@@ -379,6 +440,13 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (!interpretation) {
             if (functions.length !== 1 || name !== "interpret_request") throw Error("interpret the request before selecting execution tools");
             interpretation = validateIntent(args, current?.plan);
+            const wantsGeneration = interpretation.actions.some(a => a.kind === "generation");
+            if (data.planningMode && !wantsGeneration) throw Error("planning choice does not match request");
+            if (data.offerPlanningChoice && wantsGeneration) {
+              return { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
+                message: "How would you like me to plan your meals?", kind: "planningChoice",
+                planChanged: false, plan: null, goals, temporaryGoals: !context.goals, focusMealIds: [], receipts: [] };
+            }
             response = { interpreted: interpretation, next: "Execute every supported action. Select ingredients and portions automatically. Clarify only when the interpreted mode requires essential information." };
           } else if (name === "finish") {
             keys(args, ["kind", "message"]);

@@ -52,8 +52,8 @@ function backend(sequence, { context = {}, commitError = false, cached = null, d
       return value;
     },
     foodDatabase: {
-      search: async (...args) => { searches.push(args); return [databaseFood]; },
-      get: async (...args) => { details.push(args); return databaseFood; },
+      search: async (...args) => { searches.push(args); return Array.isArray(databaseFood) ? databaseFood : [databaseFood]; },
+      get: async (...args) => { details.push(args); return Array.isArray(databaseFood) ? databaseFood.find(food => food.fdcId === args[0]) : databaseFood; },
     },
     store: {
       cached: async (...args) => { reads.push(args); return cached; },
@@ -71,6 +71,104 @@ test("plan action prompt asks for a brief confirmation and leaves answers availa
   assert.equal(result.message, "Fiber supports digestion.");
   assert.equal(api.modelCalls[0].systemInstruction, instruction);
   assert.match(instruction, /never repeat meal names, ingredients, times or\s+macros as a text plan/);
+});
+const newMeal = ingredients => ({ slot: "lunch", date: "2026-11-10", time: "12:30",
+  name: "Chicken and rice", serving: "1 bowl", ingredients, instructions: ["Cook and serve."] });
+
+test("semantic generation offers a choice before any food action or commit", async () => {
+  const api = backend([call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100 }])] }), finish()]);
+  const request = input("Plan my meals tomorrow with more protein");
+  request.data.offerPlanningChoice = true;
+  const result = await api.handler(request);
+  assert.equal(result.kind, "planningChoice");
+  assert.equal(result.planChanged, false);
+  assert.equal(api.modelCalls.length, 1);
+  assert.deepEqual(api.commits, []);
+  assert.deepEqual(api.searches, []);
+});
+test("ordinary and cooking questions keep their concise conversational response with an active plan", async () => {
+  const api = backend([finish("**Chicken bowl**\nIngredients:\n- 150 g chicken\nInstructions:\n1. Cook until safe.\n2. Serve.", "conversation")]);
+  const request = input("How do I make the lunch in my plan?");
+  request.data.offerPlanningChoice = true;
+  const result = await api.handler(request);
+  assert.equal(result.kind, "conversation");
+  assert.match(result.message, /Ingredients:\n- 150 g chicken\nInstructions:\n1\./);
+  assert.equal(result.planChanged, false);
+  assert.deepEqual(api.commits[0][3], []);
+  assert.match(api.modelCalls[0].systemInstruction, /answer without modifying the plan/);
+});
+test("active-plan adjustment bypasses planning choices", async () => {
+  const api = backend([call("set_meal_times", { updates: [{ mealId: "meal-1", time: "13:30" }] }), finish("Moved lunch to 1:30 PM.")]);
+  const request = input("Move lunch to 1:30"); request.data.offerPlanningChoice = true;
+  const result = await api.handler(request);
+  assert.equal(result.kind, "complete");
+  assert.equal(result.plan.meals[1].time, "13:30");
+});
+
+test("free choice executes the original request with its dates and preferences", async () => {
+  const api = backend([call("search_foods", { queries: ["chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100 }])] }), finish()]);
+  const request = input("Plan my meals tomorrow with more protein");
+  request.data.planningMode = "free";
+  const result = await api.handler(request);
+  assert.equal(result.kind, "complete");
+  assert.equal(result.plan.meals[0].nutrition.protein, 31);
+  assert.equal(api.modelCalls[0].contents[0].parts[0].text, request.data.message);
+  assert.equal(JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext.planningMode, "free");
+});
+
+test("Kitchen mode distinguishes empty inventory from unavailable data", async () => {
+  const request = input("Plan my meals tomorrow"); request.data.planningMode = "kitchen";
+  const empty = backend([]);
+  const result = await empty.handler(request);
+  assert.equal(result.kind, "kitchenEmpty");
+  assert.match(result.message, /plan freely instead/);
+  assert.deepEqual(empty.modelCalls, []);
+  assert.deepEqual(empty.commits, []);
+  const unavailable = backend([], { context: { inventory: null } });
+  await assert.rejects(unavailable.handler(request), /Kitchen is unavailable/);
+  assert.deepEqual(unavailable.modelCalls, []);
+});
+
+test("Kitchen mode validates owner inventory names and known gram quantities", async () => {
+  const request = input("Plan lunch from my Kitchen"); request.data.planningMode = "kitchen";
+  const stock = [{ id: "chicken", name: "Chicken", quantity: "1 kg", weightGrams: 150 },
+    { id: "rice", name: "Rice", quantity: "200 g" }];
+  const rice = { fdcId: 456, name: "Rice, cooked", per100g: { calories: 130, protein: 2.7, carbs: 28, fat: 0.3,
+    sodium: 0, transFat: 0 } };
+  const chicken = { ...food, per100g: { ...food.per100g, sodium: 80, transFat: 0, fiber: 0 } };
+  const ingredients = [{ fdcId: 123, grams: 100, kitchenItemId: "chicken" },
+    { fdcId: 456, grams: 50, kitchenItemId: "rice" }];
+  const sequence = [call("search_foods", { queries: ["chicken", "rice"] }),
+    call("replace_plan", { fullDay: false, meals: [newMeal(ingredients)] }), finish()];
+  const api = backend(sequence, { context: { inventory: stock }, databaseFood: [chicken, rice] });
+  const result = await api.handler(request);
+  assert.equal(result.plan.meals[0].nutrition.sodium, 80);
+  assert.equal(result.plan.meals[0].nutrition.transFat, 0);
+  assert.equal(result.plan.meals[0].nutrition.fiber, undefined);
+  assert.equal(result.plan.meals[0].nutrition.protein, 32.35);
+
+  for (const bad of [
+    [{ ...ingredients[0], kitchenItemId: "other" }, ingredients[1]],
+    [{ ...ingredients[0], grams: 160 }, ingredients[1]],
+  ]) {
+    const rejected = backend([sequence[0], call("replace_plan", { fullDay: false,
+      meals: [newMeal(bad)] }), finish()], { context: { inventory: stock }, databaseFood: [chicken, rice] });
+    await assert.rejects(rejected.handler(request));
+    assert.deepEqual(rejected.commits, []);
+  }
+});
+
+test("Kitchen mode requires whole matching food words", async () => {
+  const request = input("Plan lunch from my Kitchen"); request.data.planningMode = "kitchen";
+  for (const name of ["Ham", "!!!"]) {
+    const api = backend([call("search_foods", { queries: ["graham crackers"] }),
+      call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100, kitchenItemId: "pantry" }])] }),
+      finish()], { context: { inventory: [{ id: "pantry", name, quantity: "100 g" }] },
+      databaseFood: { ...food, name: "Graham crackers" } });
+    await assert.rejects(api.handler(request), /Coach could not verify the requested change/);
+    assert.deepEqual(api.commits, []);
+  }
 });
 
 for (const message of ["My lunch break isn’t until 2 pm", "lunch @ 2 pls", "lnuch at two in the afternoon",

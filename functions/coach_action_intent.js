@@ -5,7 +5,7 @@
 const kinds = ["schedule", "nutrition", "recipe", "generation", "undo", "discard", "log", "recalculate"];
 const intentTool = {
   name: "interpret_request",
-  description: "Interpret the user's whole message using the current plan, goals and history. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
+  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
   parameters: { type: "OBJECT", properties: {
     mode: { type: "STRING", enum: ["action", "conversation", "clarification"] },
     actions: { type: "ARRAY", items: { type: "OBJECT", properties: {

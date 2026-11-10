@@ -30,7 +30,7 @@ function createActionStore(getFirestore) {
       const [profileDoc, goalsDoc, kitchen, ...logs] = await Promise.all([
         user.collection("profile").doc("food_preferences").get(),
         user.collection("profile").doc("nutrition_goals").get(),
-        user.collection("kitchen").limit(100).get(),
+        user.collection("kitchen").limit(201).get(),
         ...dates.map(day => user.collection("meal_logs").doc(day).get()),
       ]);
       const raw = profileDoc.data();
@@ -54,9 +54,13 @@ function createActionStore(getFirestore) {
           portion: String(food?.portion ?? "").slice(0, 120),
           ...Object.fromEntries(["calories", "protein", "carbs", "fat"].filter(k => Number.isFinite(food?.[k]) && food[k] >= 0 && food[k] <= 100000).map(k => [k, food[k]])) })) };
       });
+      if (kitchen.docs.length > 200) throw Error("Kitchen inventory exceeds planning limit");
       return { profile, goals, nutrition, mealHistory, inventory: kitchen.docs.map(d => {
         const item = d.data();
-        return { id: d.id, name: String(item.name ?? "").slice(0, 200), quantity: String(item.quantity ?? "").slice(0, 100) };
+        return { id: d.id, name: String(item.name ?? "").slice(0, 200),
+          quantity: String(item.quantity ?? "").slice(0, 100),
+          weightGrams: Number.isFinite(item.weightGrams) && item.weightGrams > 0 && item.weightGrams <= 1000000
+            ? item.weightGrams : null };
       }).filter(item => item.name), capabilities: { draftPlans: true, foodLogging: true, savedPlans: false } };
     },
     async commit(uid, id, fingerprint, logs, result) {
