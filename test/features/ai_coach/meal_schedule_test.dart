@@ -184,6 +184,34 @@ void main() {
     await tick();
     expect(h.coach.currentPlan!.meals.last.time, '20:00');
   });
+  for (final scenario in [
+    ["My lunch break isn't until 2", 'PM'],
+    ["My break isn't until 2 pm", 'lunch obviously'],
+    ["My break isn't until 2 pm", 'chicken breast'],
+  ]) {
+    test('lunch timing clarification retains original time: $scenario',
+        () async {
+      final h = AdjustmentHarness();
+      addTearDown(h.coach.dispose);
+      h.seed();
+      await tick();
+      final old = h.coach.currentPlan!;
+      h.coach.send(scenario[0]);
+      expect(h.coach.pendingAdjustment!.originalRequest, scenario[0]);
+      expect(h.coach.pendingAdjustment!.kind, MealPlanAdjustmentKind.schedule);
+      expect(h.payloads, isEmpty);
+      h.coach.send(scenario[1]);
+      await tick();
+      expect(h.payloads.single['kind'], 'schedule');
+      expect(h.payloads.single['message'], scenario[0]);
+      expect(h.payloads.single['clarification'], scenario[1]);
+      expect(h.client.prompts, isEmpty);
+      h.pending.single.complete(timePatch(old, {'lunch': '14:00'}));
+      await tick();
+      expect(h.coach.currentPlan!.meals[1].time, '14:00');
+      expect(h.coach.pendingAdjustment, isNull);
+    });
+  }
   test('workout context changes only nearby snack/dinner times and never foods',
       () async {
     final h = AdjustmentHarness();
@@ -257,7 +285,7 @@ void main() {
       expect(h.pending.length, outcome == 'retry' ? 2 : 1);
     });
   }
-  testWidgets('schedule cards show changed time and only current plan controls',
+  testWidgets('lunch-break statement changes only lunch card time to 2 PM',
       (tester) async {
     final h = AdjustmentHarness();
     addTearDown(h.coach.dispose);
@@ -266,17 +294,21 @@ void main() {
     final old = h.coach.currentPlan!;
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
-    await tester.enterText(find.byType(TextField), 'Move dinner to 8 PM');
+    await tester.enterText(
+        find.byType(TextField), 'My lunch break isn’t until 2 pm');
     await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
     await tester.pump();
     await tester.pump();
     await tester.pump();
+    expect(h.payloads.single['kind'], 'schedule');
+    expect(h.coach.pendingAdjustment, isNull);
+    expect(h.client.prompts, isEmpty);
     expect(find.text('Adjusting your meal times…'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pump();
     expect(find.text('Checking your schedule…'), findsOneWidget);
-    h.pending.single.complete(timePatch(old, {'dinner': '20:00'}));
+    h.pending.single.complete(timePatch(old, {'lunch': '14:00'}));
     await tester.pumpAndSettle();
     final reviews = tester
         .widgetList<MealPlanReview>(
@@ -285,9 +317,23 @@ void main() {
     expect(reviews.length, 1);
     expect(reviews.where((r) => r.showActions).single.plan,
         same(h.coach.currentPlan));
+    for (var i = 0; i < old.meals.length; i++) {
+      final updated = h.coach.currentPlan!.meals[i];
+      expect(updated.toJson(), {
+        ...old.meals[i].toJson(),
+        if (old.meals[i].slot == 'lunch') 'time': '14:00',
+      });
+      expect(updated.id, old.meals[i].id);
+      expect(updated.nutrition, same(old.meals[i].nutrition));
+      expect(updated.ingredients, same(old.meals[i].ingredients));
+      expect(updated.instructions, same(old.meals[i].instructions));
+      if (old.meals[i].slot != 'lunch') expect(updated, same(old.meals[i]));
+    }
+    expect(old.meals[1].time, '12:30');
     await tester.ensureVisible(find.text('Save Meal Plan'));
     await tester.pump();
-    expect(find.text('8:00 PM'), findsOneWidget);
+    expect(find.text('2:00 PM'), findsOneWidget);
+    expect(find.text('12:30 PM'), findsNothing);
     expect(find.byType(PlanningStatus), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

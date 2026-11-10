@@ -89,6 +89,11 @@ service cloud.firestore {
     // Admin SDK. A client that could write here could reset its own limit.
     match /ai_usage/{userId} {
       allow read, write: if false;
+      // Callable-only idempotency receipts. Neither owners nor other clients
+      // can forge, read or change action results through Firestore.
+      match /coach_turns/{requestId} {
+        allow read, write: if false;
+      }
     }
 
     match /{document=**} {

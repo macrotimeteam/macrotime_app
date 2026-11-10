@@ -3,6 +3,22 @@ import 'package:macro_time/features/ai_coach/models/meal_schedule_event.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/ai_coach/services/meal_adjustment_intent.dart';
 
+// Mirrored server-side. A stated meal/break time is enough intent; requiring
+// a command such as "move" loses both the request and its clarification context.
+bool _isMealTimeStatement(String input) {
+  final text = input.toLowerCase().trim().replaceAll('\u2019', "'");
+  const meal = r'(?:breakfast|lunch|dinner|snack)(?:\s+(?:break|time))?';
+  const clock = r'(?:\d{1,2}(?::\d{1,2})?\s*(?:am|pm)?|noon|midnight)\b';
+  const relation =
+      r"(?:(?:(?:is|will be|starts?)\s+)?at|(?:(?:isn't|is not|won't be|will not be)\s+)?until)";
+  return RegExp('^(?:(?:my|the)\\s+)?(?:$meal|break)\\s+$relation\\s+$clock')
+          .hasMatch(text) ||
+      RegExp("^i\\s+(?:can't|cannot)\\s+(?:eat|have|take)\\s+(?:my\\s+)?$meal\\s+until\\s+$clock")
+          .hasMatch(text) ||
+      RegExp('^i\\s+can only\\s+(?:eat|have|take)\\s+(?:my\\s+)?$meal\\s+at\\s+$clock')
+          .hasMatch(text);
+}
+
 bool isMealPlanScheduleAdjustment(String input, MealPlanPreview? plan) {
   if (plan == null) return false;
   final text = input.toLowerCase().trim();
@@ -11,6 +27,7 @@ bool isMealPlanScheduleAdjustment(String input, MealPlanPreview? plan) {
       .hasMatch(text)) {
     return false;
   }
+  if (_isMealTimeStatement(text)) return true;
   final slot = RegExp(r'\b(?:breakfast|lunch|dinner|snack)\b').hasMatch(text);
   final command =
       text.replaceFirst(RegExp(r'^(?:please )?(?:(?:can|could) you )?'), '');
@@ -283,9 +300,9 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
   if (RegExp(r'\bfrom\b', caseSensitive: false).hasMatch(message)) {
     return _resolveRange(message, plan, clarification);
   }
-  final event = RegExp(
-          r'\b(?:workout|work out|gym|class|meeting)\b|^i\b.*\b(?:shift|work)\b')
-      .hasMatch(text);
+  final event = !_isMealTimeStatement(message) &&
+      RegExp(r'\b(?:workout|work out|gym|class|meeting)\b|^i\b.*\b(?:shift|work)\b')
+          .hasMatch(text);
   final workout = RegExp(r'\b(?:workout|work out|gym)\b').hasMatch(text);
   final originalClock = parseMealTime(message);
   String? clock;

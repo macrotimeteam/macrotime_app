@@ -1,8 +1,21 @@
 "use strict";
 
+// Mirrored in Dart. Keep declarative meal times in the schedule/clarification
+// flow, without interpreting "isn't at" as a requested destination time.
+function isMealTimeStatement(input) {
+  const text = input.toLowerCase().trim().replace(/\u2019/g, "'");
+  const meal = "(?:breakfast|lunch|dinner|snack)(?:\\s+(?:break|time))?";
+  const clock = "(?:\\d{1,2}(?::\\d{1,2})?\\s*(?:am|pm)?|noon|midnight)\\b";
+  const relation = "(?:(?:(?:is|will be|starts?)\\s+)?at|(?:(?:isn't|is not|won't be|will not be)\\s+)?until)";
+  return new RegExp(`^(?:(?:my|the)\\s+)?(?:${meal}|break)\\s+${relation}\\s+${clock}`).test(text) ||
+    new RegExp(`^i\\s+(?:can't|cannot)\\s+(?:eat|have|take)\\s+(?:my\\s+)?${meal}\\s+until\\s+${clock}`).test(text) ||
+    new RegExp(`^i\\s+can only\\s+(?:eat|have|take)\\s+(?:my\\s+)?${meal}\\s+at\\s+${clock}`).test(text);
+}
+
 function isScheduleAdjustment(input) {
   const text = input.toLowerCase().trim();
   if (/^\b(?:what|how|why|is|are|does|do|should|would)\b|\bmeal plans?\b|\bplan (?:my )?meals\b/.test(text)) return false;
+  if (isMealTimeStatement(text)) return true;
   const slot = /\b(?:breakfast|lunch|dinner|snack)\b/.test(text);
   const command = text.replace(/^(?:please )?(?:(?:can|could) you )?/, "");
   if (/^(?:move|make|shift|reschedule)\b/.test(command) && /\b(?:earlier|later|before|after)\b/.test(text)) return true;
@@ -101,7 +114,7 @@ function resolveSchedule(message, meals, clarification, selectClarification) {
   if (!isScheduleAdjustment(message)) return { question: "Which meal time would you like to change?" };
   if (/\b(?:vegetarian|savory|higher protein|lower calorie|replace)\b/.test(text)) return { question: "Please request recipe changes and time changes separately." };
   if (/\bfrom\b/i.test(message)) return resolveRange(message, meals, clarification);
-  const event = /\b(?:workout|work out|gym|class|meeting)\b|^i\b.*\b(?:shift|work)\b/.test(text);
+  const event = !isMealTimeStatement(message) && /\b(?:workout|work out|gym|class|meeting)\b|^i\b.*\b(?:shift|work)\b/.test(text);
   const workout = /\b(?:workout|work out|gym)\b/.test(text), originalClock = parseMealTime(message);
   let clock = null;
   if (clarification != null && /^\s*(?:am|pm)\s*$/i.test(clarification)) {

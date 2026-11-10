@@ -14,15 +14,23 @@ class PreviewIngredient {
     unit = planText(map['unit'], 30);
     preparation =
         map['preparation'] == null ? null : planText(map['preparation'], 120);
+    final reference = map['fdcId'];
+    if (reference != null &&
+        (reference is! int || reference <= 0 || unit != 'g')) {
+      throw const FormatException('Invalid database food reference');
+    }
+    fdcId = reference as int?;
   }
   late final String name, unit;
   late final double amount;
   late final String? preparation;
+  late final int? fdcId;
   Map<String, Object?> toJson() => {
         'name': name,
         'amount': amount,
         'unit': unit,
         if (preparation != null) 'preparation': preparation,
+        if (fdcId != null) 'fdcId': fdcId,
       };
 }
 
@@ -98,6 +106,42 @@ class MealPlanPreview {
       for (var i = 0; i < items.length; i++)
         MealPreview.fromJson(items[i], id: '$id-$i'),
     ]);
+  }
+
+  /// Tool responses preserve stable meal IDs and reuse unaffected immutable
+  /// objects. Version changes are atomic after the entire result validates.
+  factory MealPlanPreview.fromToolResult(Object? raw,
+      {required String id,
+      required MealPlanningGoals goals,
+      required bool temporaryGoals,
+      MealPlanPreview? previous}) {
+    final root = planObject(raw);
+    MealPlanPreview.fromJson(raw,
+        id: id, goals: goals, temporaryGoals: temporaryGoals);
+    final ids = <String>{};
+    final meals = <MealPreview>[];
+    for (final entry in planList(root['meals'], 12)) {
+      final map = planObject(entry),
+          mealId = planText(planObject(entry)['id'], 200);
+      if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(mealId) || !ids.add(mealId)) {
+        throw const FormatException('Unknown or duplicate meal identity');
+      }
+      final meal = MealPreview.fromJson(map, id: mealId);
+      final old = previous?.meals.where((m) => m.id == mealId).firstOrNull;
+      if (old != null &&
+          jsonEncode(old.toJson()) == jsonEncode(meal.toJson())) {
+        meals.add(old);
+      } else if (old != null &&
+          meal.time != null &&
+          jsonEncode({...old.toJson(), 'time': meal.time}) ==
+              jsonEncode(meal.toJson())) {
+        meals.add(MealPreview._retimed(old, meal.time!));
+      } else {
+        meals.add(meal);
+      }
+    }
+    return MealPlanPreview._(id, meals,
+        goals: goals, temporaryGoals: temporaryGoals);
   }
   final String id;
   final MealPlanningGoals goals;

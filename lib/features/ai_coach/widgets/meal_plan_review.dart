@@ -5,10 +5,18 @@ import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
+import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
 
 class MealPlanReview extends StatefulWidget {
   const MealPlanReview(
-      {super.key, required this.plan, this.showActions = false, this.onSave});
+      {super.key,
+      required this.plan,
+      this.showActions = false,
+      this.onSave,
+      this.summary,
+      this.onMealSelected});
+  final String? summary;
+  final ValueChanged<String>? onMealSelected;
   final MealPlanPreview plan;
   final bool showActions;
   final VoidCallback? onSave;
@@ -87,6 +95,7 @@ class _MealPlanReviewState extends State<MealPlanReview>
                   child: MealPreviewCard(
                       meal: meal,
                       onTap: () {
+                        widget.onMealSelected?.call(meal.id);
                         FocusScope.of(context).unfocus();
                         Navigator.of(context).push(MaterialPageRoute<void>(
                             builder: (_) => MealDetailsScreen(meal: meal)));
@@ -118,8 +127,14 @@ class _MealPlanReviewState extends State<MealPlanReview>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.summary?.isNotEmpty ?? false) ...[
+              CoachResponseText(widget.summary!),
+              const SizedBox(height: 12),
+            ],
             const Text('Your meal preview', style: AppFonts.sectionHeading),
-            const Text('Estimated nutrition · Review only, nothing saved'),
+            Text(widget.summary == null
+                ? 'Estimated nutrition · Review only, nothing saved'
+                : 'Estimated nutrition · Review this draft before using it'),
             const SizedBox(height: 8),
             Text(
                 plan.temporaryGoals

@@ -35,6 +35,7 @@ function selectTargets(message, meals, clarification) {
 }
 // Generic words only, deliberately no food taxonomy. Mirrored in Dart.
 const clarificationWeakWords = new Set([
+  "obviously",
   "what", "how", "about", "mean", "did",
   "the", "meal", "meals", "dish", "dishes", "my", "this", "that", "one", "some",
   "please", "with", "and", "for", "from", "you", "can", "could", "adjust", "change",

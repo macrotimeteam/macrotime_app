@@ -44,6 +44,19 @@ test("explicit dinner time is deterministic with no provider/recipe generation",
   assert.deepEqual(api.calls,[]); assert.deepEqual(api.quotas,[["owner","ai"]]);
   assert.deepEqual(input,before);
 });
+for (const [message, clarification] of [
+  ["My lunch break isn’t until 2 pm"],
+  ["My lunch break isn't until 2", "PM"],
+  ["My break isn't until 2 pm", "lunch obviously"],
+  ["My break isn't until 2 pm", "chicken breast"],
+]) test(`lunch-break edit returns only lunch at 14:00: ${message}/${clarification}`, async () => {
+  const api = backend(), input = request(message, clarification), before = structuredClone(input);
+  assert.deepEqual(await api.handler(input), {
+    schemaVersion: 1, timeUpdates: [{ mealId: "meal-1", time: "14:00" }],
+  });
+  assert.deepEqual(api.calls, []);
+  assert.deepEqual(input, before);
+});
 test("workout provider sees only target IDs/slots/dates/times, never recipe data or private app data", async () => {
   const api = backend(); const input = request(), before = structuredClone(input);
   assert.deepEqual(await api.handler(input),patch()); assert.deepEqual(input,before);

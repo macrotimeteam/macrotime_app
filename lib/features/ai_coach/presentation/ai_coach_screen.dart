@@ -1,4 +1,3 @@
-import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
 import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
@@ -9,8 +8,8 @@ import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
-import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_adjustment_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 
 class AiCoachScreen extends StatefulWidget {
   const AiCoachScreen(
@@ -79,8 +78,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     super.initState();
     _coach = widget.controller ??
         CoachController(FirebaseCoachClient(),
-            mealPlanService: FirebaseMealPlanService(),
-            mealPlanAdjustmentService: FirebaseMealPlanAdjustmentService());
+            turnService: FirebaseCoachTurnService());
     _coach.addListener(_updated);
   }
 
@@ -224,6 +222,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                   key: _planKeys.putIfAbsent(
                                       message.plan!.id, () => GlobalKey()),
                                   plan: message.plan!,
+                                  summary: _coach.turnService != null
+                                      ? message.text
+                                      : null,
+                                  onMealSelected: _coach.focusMeal,
                                   showActions: message.plan!.id ==
                                       _coach.currentPlan?.id,
                                   onSave:
@@ -312,9 +314,11 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                     onSubmitted: (_) => _send(),
                     decoration: InputDecoration(
                         labelText: 'Message Coach',
-                        hintText: _coach.activePlanEditing
-                            ? "Tell Coach what you'd like to change"
-                            : 'Ask a nutrition question',
+                        hintText: _coach.turnService != null
+                            ? 'Ask a question or change your plan'
+                            : _coach.activePlanEditing
+                                ? "Tell Coach what you'd like to change"
+                                : 'Ask a nutrition question',
                         counterText: '',
                         filled: true,
                         fillColor: Colors.white,

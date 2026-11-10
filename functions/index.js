@@ -18,6 +18,9 @@ const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const coach = require("./coach");
 const { createMealPlanPreview } = require("./meal_plan_preview");
 const { createMealPlanAdjust } = require("./meal_plan_adjust");
+const { createCoachActions } = require("./coach_actions");
+const { createActionStore } = require("./coach_action_store");
+const { createFoodDatabase } = require("./coach_food_database");
 const { readGeminiStream } = require("./coach_stream");
 const foodProfileSetup = require("./food_profile_setup");
 const groceryPlanner = require("./grocery_planner_callable");
@@ -180,6 +183,14 @@ exports.coachMealPlanPreview = onCall(callOptions, createMealPlanPreview({
 
 exports.coachMealPlanAdjust = onCall(callOptions, createMealPlanAdjust({
   requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError,
+}));
+
+// New clients route every conversational/action turn through this model-driven
+// workflow. Older preview/adjust/chat callables retain their existing contracts.
+exports.coachActions = onCall({ ...callOptions, secrets: [geminiApiKey, usdaApiKey], timeoutSeconds: 120 }, createCoachActions({
+  requireAuth, enforceRateLimit, callGemini, HttpsError,
+  foodDatabase: createFoodDatabase({ key: () => usdaApiKey.value(), fetchImpl: fetch }),
+  store: createActionStore(getFirestore),
 }));
 
 exports.coachChat = onCall(callOptions, async (request, response) => {
@@ -385,13 +396,15 @@ async function enforceRateLimit(uid, bucket) {
   }
 }
 
-async function callGemini({ parts, contents, systemInstruction, jsonResponse,
+async function callGemini({ parts, contents, systemInstruction, jsonResponse, functionDeclarations,
   onStreamEvent, signal, timeoutMs = GEMINI_TIMEOUT_MS }) {
   const body = {
     contents: contents ?? [{ role: "user", parts }],
     ...(systemInstruction
       ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
       : {}),
+    ...(functionDeclarations ? { tools: [{ functionDeclarations }],
+      toolConfig: { functionCallingConfig: { mode: "ANY" } } } : {}),
     ...(jsonResponse || onStreamEvent ? { generationConfig: {
       ...(jsonResponse ? { responseMimeType: "application/json" } : {}),
       ...(onStreamEvent ? { thinkingConfig: { includeThoughts: true } } : {}),
@@ -445,6 +458,12 @@ async function callGemini({ parts, contents, systemInstruction, jsonResponse,
         { reason: "unreadable-response" });
     }
     const parts = decoded?.candidates?.[0]?.content?.parts;
+    if (functionDeclarations) {
+      if (!Array.isArray(parts) || !parts.some(part => part?.functionCall && !part.thought)) {
+        throw new HttpsError("internal", "Coach returned an unreadable action.", { reason: "unreadable-response" });
+      }
+      return { parts };
+    }
     const text = Array.isArray(parts) ? parts.filter((part) =>
       part && part.thought !== true && typeof part.text === "string")
       .map((part) => part.text).join("").trim() : "";

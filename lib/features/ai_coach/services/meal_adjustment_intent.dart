@@ -117,6 +117,7 @@ bool isMealAdjustmentQuestion(String input) {
 
 // Generic language/serving words, not a food taxonomy. Mirrored server-side.
 const _clarificationWeakWords = {
+  'obviously',
   'what',
   'how',
   'about',

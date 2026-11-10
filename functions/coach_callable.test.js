@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { HttpsError } = require("firebase-functions/v2/https");
 
-function backend(response, { timeout = false, limited = false } = {}) {
+function backend(response, { timeout = false, limited = false, toolStore } = {}) {
   const requests = [], urls = [], logs = [], writes = [];
   const dependencies = {
     "firebase-functions/v2/https": { onCall: (_, handler) => handler, HttpsError },
@@ -30,6 +30,10 @@ function backend(response, { timeout = false, limited = false } = {}) {
     "./grocery_planner_callable": require("./grocery_planner_callable"),
     "./meal_plan_preview": require("./meal_plan_preview"),
     "./meal_plan_adjust": require("./meal_plan_adjust"),
+    "./coach_actions": require("./coach_actions"),
+    "./coach_action_store": { ...require("./coach_action_store"),
+      createActionStore: toolStore ? () => toolStore : require("./coach_action_store").createActionStore },
+    "./coach_food_database": require("./coach_food_database"),
   };
   const sandbox = {
     exports: {},
@@ -48,7 +52,7 @@ function backend(response, { timeout = false, limited = false } = {}) {
     setTimeout: timeout ? (callback) => setTimeout(callback, 1) : setTimeout,
   };
   vm.runInNewContext(fs.readFileSync(require.resolve("./index"), "utf8"), sandbox);
-  return { adjust: sandbox.exports.coachMealPlanAdjust,
+  return { actions: sandbox.exports.coachActions, adjust: sandbox.exports.coachMealPlanAdjust,
     preview: sandbox.exports.coachMealPlanPreview,
     chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
     label: sandbox.exports.scanNutritionLabel, setup: sandbox.exports.foodProfileSetup, requests, urls, logs, writes };
@@ -58,6 +62,37 @@ const success = { status: 200, ok: true, json: async () => ({
     { thought: true, text: "Private reasoning" }, { text: "Hello! " }, { text: "How can I help?" },
   ] } }],
 }) };
+
+test("production action callable uses native Gemini function declarations, responses and verified completion", async () => {
+  let index = 0;
+  const committed = [];
+  const replies = [
+    { parts: [{ functionCall: { name: "interpret_request", args: { mode: "action", actions: [{ kind: "schedule", mealIds: ["meal-1"], time: "14:00" }] } } }] },
+    { parts: [{ thoughtSignature: "opaque-signature", functionCall: { id: "call-1", name: "set_meal_times",
+      args: { updates: [{ mealId: "meal-1", time: "14:00" }] } } }] },
+    { parts: [{ functionCall: { name: "finish", args: { kind: "complete", message: "Moved lunch to 2 PM." } } }] },
+  ];
+  const api = backend(() => ({ ok: true, json: async () => ({ candidates: [{ content: replies[index++] }] }) }), { toolStore: {
+    cached: async () => null,
+    context: async () => ({ goals: null, profile: null, inventory: [] }),
+    commit: async (...args) => { committed.push(args); return args[4]; },
+  } });
+  const fixture = structuredClone(require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json"));
+  fixture.meals.forEach((m, i) => { m.id = `meal-${i}`; });
+  const result = await api.actions({ auth: { uid: "action-owner" }, data: {
+    schemaVersion: 1, requestId: "turn-1", currentDate: "2026-11-10", message: "lnuch @ 2pm pls",
+    current: { versionId: "current", plan: fixture }, fallbackGoals: { calories: 2000, protein: 150, carbs: 200, fat: 67 },
+  } });
+  assert.equal(result.plan.meals[1].time, "14:00");
+  assert.equal(result.message, "Moved lunch to 2 PM.");
+  assert.equal(api.requests[0].toolConfig.functionCallingConfig.mode, "ANY");
+  assert.equal(api.requests[0].tools[0].functionDeclarations[0].name, "interpret_request");
+  assert.ok(api.requests[1].tools[0].functionDeclarations.some(t => t.name === "edit_meals"));
+  assert.equal(api.requests[2].contents.at(-2).parts[0].thoughtSignature, "opaque-signature");
+  assert.equal(api.requests[2].contents.at(-1).parts[0].functionResponse.id, "call-1");
+  assert.equal(committed[0][0], "action-owner");
+  assert.deepEqual(api.logs, []);
+});
 
 test("meal preview export uses existing auth/quota/Gemini helpers with no app data writes", async () => {
   const fixture = require("../test/features/ai_coach/fixtures/meal_plan_preview.json");

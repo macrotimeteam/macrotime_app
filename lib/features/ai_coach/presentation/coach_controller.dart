@@ -11,10 +11,15 @@ import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_planning_intent.dart';
 import 'package:macro_time/features/ai_coach/services/meal_adjustment_intent.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
+import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
+import 'dart:convert';
+import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 
 class CoachController extends ChangeNotifier {
   CoachController(this.client,
       {this.contextProvider,
+      this.turnService,
       this.mealPlanService,
       this.mealPlanAdjustmentService,
       this.planningContextProvider = const DefaultMealPlanningContextProvider(),
@@ -24,6 +29,22 @@ class CoachController extends ChangeNotifier {
       this.planTimeout = const Duration(seconds: 125),
       this.timeout = const Duration(seconds: 45)});
   final CoachClient client;
+
+  /// Production uses model-selected tools for every message. The older
+  /// injected chat/planning services remain compatible with existing clients.
+  final CoachTurnService? turnService;
+  Map<String, Object?>? _toolRequest;
+  MealPlanPreview? _toolBase;
+  final _recentPlans = <MealPlanPreview>[];
+  List<String> _focusMealIds = [];
+  bool _toolTurn = false;
+
+  void focusMeal(String id) {
+    if (!busy && (_currentPlan?.meals.any((m) => m.id == id) ?? false)) {
+      _focusMealIds = [id];
+    }
+  }
+
   final MealPlanService? mealPlanService;
   final MealPlanningContextProvider planningContextProvider;
   FutureOr<MealPlanningContext>? _planningContext;
@@ -81,6 +102,7 @@ class CoachController extends ChangeNotifier {
 
   bool send(String input) {
     final text = input.trim();
+    if (turnService != null) return _sendToolTurn(text);
     final discard = RegExp(r'^(?:discard|cancel)(?: this| the| my)? plan[.!]?$',
             caseSensitive: false)
         .hasMatch(text);
@@ -215,7 +237,133 @@ class CoachController extends ChangeNotifier {
   void retry() {
     if (_disposed || busy || error == null || _lastPrompt == null) return;
     _replace('', CoachMessageState.pending);
+    if (_toolTurn) {
+      _startToolTurn();
+      return;
+    }
     _start();
+  }
+
+  bool _sendToolTurn(String text) {
+    if (_disposed || busy || text.isEmpty || text.length > 4000) {
+      return false;
+    }
+    if (error != null) dismissFailure();
+    _toolTurn = true;
+    _planning = false;
+    _pendingAdjustment = null;
+    _toolBase = _currentPlan;
+    final requestId = 'turn-${DateTime.now().microsecondsSinceEpoch}-$_id';
+    final recent = <Map<String, Object?>>[];
+    for (final plan in _recentPlans.reversed.take(3)) {
+      final item = {
+        'versionId': plan.id,
+        'plan': plan.toJson(includeMealIds: true)
+      };
+      if (jsonEncode([...recent, item]).length > 250000) break;
+      recent.add(item);
+    }
+    _toolRequest = {
+      'schemaVersion': 1,
+      'requestId': requestId,
+      'message': text,
+      'currentDate': calendarDate(DateTime.now()),
+      'history': coachHistory(
+          _messages.where((m) => !_dismissedTurnIds.contains(m.id)).toList()),
+      'current': _currentPlan == null
+          ? null
+          : {
+              'versionId': _currentPlan!.id,
+              'plan': _currentPlan!.toJson(includeMealIds: true)
+            },
+      'recentPlans': recent,
+      'focusMealIds': List<String>.of(_focusMealIds),
+      'fallbackGoals': MealPlanningGoals.temporaryDefaults.toJson(),
+    };
+    _lastPrompt = text;
+    _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
+    _messages.add(CoachMessage(
+        id: _id++,
+        role: CoachRole.assistant,
+        text: '',
+        state: CoachMessageState.pending));
+    _startToolTurn();
+    return true;
+  }
+
+  void _startToolTurn() {
+    busy = true;
+    error = null;
+    errorReason = null;
+    status = 'Working on your request…';
+    final request = ++_request;
+    _timer = Timer(
+        const Duration(seconds: 125),
+        () => _fail(request,
+            'Coach took too long. Retry this request to check its result.',
+            reason: CoachFailureReason.timeout));
+    notifyListeners();
+    _runToolTurn(request);
+  }
+
+  Future<void> _runToolTurn(int request) async {
+    try {
+      final result = await turnService!.run(_toolRequest!, _toolBase);
+      if (!_active(request)) return;
+      if (result.planChanged) {
+        if (_currentPlan != null) {
+          _recentPlans.add(_currentPlan!);
+          if (_recentPlans.length > 3) _recentPlans.removeAt(0);
+        }
+        // Supersede the cards, retaining their completed action explanation as
+        // conversation context for subsequent references and follow-ups.
+        final previousIndex = _messages
+            .indexWhere((m) => m.id == _currentPlanMessageId && m.plan != null);
+        if (previousIndex >= 0) {
+          final previous = _messages[previousIndex];
+          _messages[previousIndex] = CoachMessage(
+              id: previous.id,
+              role: previous.role,
+              text: previous.text,
+              state: previous.state);
+        }
+        _currentPlan = result.plan;
+        _currentPlanMessageId = result.plan == null ? null : _messages.last.id;
+      }
+      _focusMealIds = List.of(result.focusMealIds);
+      _replace(result.message, CoachMessageState.complete,
+          plan: result.planChanged ? result.plan : null);
+      busy = false;
+      _timer?.cancel();
+      notifyListeners();
+    } catch (failure) {
+      if (!_active(request)) return;
+      if (failure is CoachSessionChanged) {
+        _timer?.cancel();
+        ++_request;
+        _messages.clear();
+        _currentPlan = null;
+        _currentPlanMessageId = null;
+        _recentPlans.clear();
+        _focusMealIds = [];
+        _toolRequest = null;
+        _toolBase = null;
+        _lastPrompt = null;
+        _dismissedTurnIds.clear();
+        error = null;
+        errorReason = null;
+        busy = false;
+        _messages.add(CoachMessage(
+            id: _id++, role: CoachRole.assistant, text: failure.message));
+        notifyListeners();
+        return;
+      }
+      _fail(
+          request,
+          failure is CoachFailure
+              ? failure.message
+              : 'Coach could not complete the request. Retry to check its result.');
+    }
   }
 
   void _replace(String text, CoachMessageState state, {MealPlanPreview? plan}) {
@@ -479,7 +627,11 @@ class CoachController extends ChangeNotifier {
       if (hadPending) notifyListeners();
       return;
     }
-    _fail(_request, 'Response stopped. You can retry.');
+    _fail(
+        _request,
+        _toolTurn
+            ? 'Stopped waiting. A food log may still finish; retry this request to check.'
+            : 'Response stopped. You can retry.');
     ++_request;
   }
 
