@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:macro_time/features/ai_coach/models/coach_progress_kind.dart';
 import 'package:macro_time/features/ai_coach/widgets/animated_coach_status.dart';
 
 /// Product status copy only; never model thoughts or a claim of server progress.
 class PlanningStatus extends StatefulWidget {
   const PlanningStatus(
       {super.key,
+      this.kind = CoachProgressKind.generation,
       this.recovery = 0,
       this.adjusting = false,
       this.scheduling = false});
   final int recovery;
+  final CoachProgressKind kind;
   final bool adjusting;
   final bool scheduling;
   static const scheduleMessages = [
@@ -33,12 +36,17 @@ class PlanningStatus extends StatefulWidget {
     'Checking nutrition estimates…',
     'Finishing your meal plan…',
   ];
+  static const conversationMessages = [
+    'Thinking…',
+    'Preparing your answer…',
+  ];
+  static const holdingMessage = 'Still working on your request…';
   @override
   State<PlanningStatus> createState() => _PlanningStatusState();
 }
 
 class _PlanningStatusState extends State<PlanningStatus> {
-  late final Timer _rotation;
+  Timer? _rotation;
   int _index = 0;
   bool _showRecovery = false;
 
@@ -48,17 +56,22 @@ class _PlanningStatusState extends State<PlanningStatus> {
     _showRecovery = widget.recovery > 0;
     _rotation = Timer.periodic(const Duration(seconds: 5), (_) {
       setState(() {
-        _index = (_index + 1).clamp(0, _messages.length - 1);
+        _index++;
         _showRecovery = false;
       });
+      if (_index >= _messages.length) {
+        _rotation?.cancel();
+      }
     });
   }
 
-  List<String> get _messages => widget.scheduling
-      ? PlanningStatus.scheduleMessages
-      : widget.adjusting
-          ? PlanningStatus.adjustmentMessages
-          : PlanningStatus.messages;
+  List<String> get _messages => widget.kind == CoachProgressKind.conversation
+      ? PlanningStatus.conversationMessages
+      : (widget.scheduling || widget.kind == CoachProgressKind.schedule)
+          ? PlanningStatus.scheduleMessages
+          : (widget.adjusting || widget.kind == CoachProgressKind.adjustment)
+              ? PlanningStatus.adjustmentMessages
+              : PlanningStatus.messages;
 
   @override
   void didUpdateWidget(covariant PlanningStatus oldWidget) {
@@ -66,11 +79,16 @@ class _PlanningStatusState extends State<PlanningStatus> {
     if (oldWidget.recovery != widget.recovery && widget.recovery > 0) {
       _showRecovery = true;
     }
+    if (oldWidget.kind != widget.kind ||
+        oldWidget.scheduling != widget.scheduling ||
+        oldWidget.adjusting != widget.adjusting) {
+      _index = 0;
+    }
   }
 
   @override
   void dispose() {
-    _rotation.cancel();
+    _rotation?.cancel();
     super.dispose();
   }
 
@@ -82,7 +100,9 @@ class _PlanningStatusState extends State<PlanningStatus> {
             : widget.adjusting
                 ? 'Refining your meal update…'
                 : 'Refining your meal plan…')
-        : _messages[_index];
-    return AnimatedCoachStatus(text);
+        : _index >= _messages.length
+            ? PlanningStatus.holdingMessage
+            : _messages[_index];
+    return AnimatedCoachStatus(text, singleMessage: true);
   }
 }

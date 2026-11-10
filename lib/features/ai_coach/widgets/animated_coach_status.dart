@@ -4,8 +4,9 @@ import 'package:macro_time/core/theme/app_fonts.dart';
 
 /// Shared waiting presentation. Copy comes from the controller or product UI.
 class AnimatedCoachStatus extends StatefulWidget {
-  const AnimatedCoachStatus(this.text, {super.key});
+  const AnimatedCoachStatus(this.text, {super.key, this.singleMessage = false});
   final String text;
+  final bool singleMessage;
   @override
   State<AnimatedCoachStatus> createState() => _AnimatedCoachStatusState();
 }
@@ -48,8 +49,11 @@ class _AnimatedCoachStatusState extends State<AnimatedCoachStatus>
                   ? Duration.zero
                   : const Duration(milliseconds: 220),
               layoutBuilder: (child, previous) => Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [...previous, if (child != null) child]),
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        if (!widget.singleMessage) ...previous,
+                        if (child != null) child
+                      ]),
               transitionBuilder: (child, animation) =>
                   FadeTransition(opacity: animation, child: child),
               child: Text(widget.text,

@@ -13,6 +13,8 @@ abstract interface class CoachTurnService {
       Map<String, Object?> request, MealPlanPreview? current);
 }
 
+enum CoachTurnKind { complete, conversation, clarification }
+
 class CoachSessionChanged extends CoachFailure {
   const CoachSessionChanged()
       : super('Your account changed. Start a new Coach request.',
@@ -22,10 +24,12 @@ class CoachSessionChanged extends CoachFailure {
 class CoachTurnResult {
   const CoachTurnResult(
       {required this.message,
+      required this.kind,
       required this.planChanged,
       this.plan,
       this.focusMealIds = const []});
   final String message;
+  final CoachTurnKind kind;
   final bool planChanged;
   final MealPlanPreview? plan;
   final List<String> focusMealIds;
@@ -93,6 +97,7 @@ class CoachTurnResult {
     }
     return CoachTurnResult(
         message: planText(root['message'], 8000),
+        kind: CoachTurnKind.values.byName(root['kind'] as String),
         planChanged: changed,
         plan: plan,
         focusMealIds: List<String>.unmodifiable(focus));

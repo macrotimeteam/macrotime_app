@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { HttpsError } = require("firebase-functions/v2/https");
-const { createCoachActions } = require("./coach_actions");
+const { createCoachActions, instruction } = require("./coach_actions");
 const fixture = require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json");
 const goals = { calories: 2000, protein: 150, carbs: 200, fat: 67 };
 const food = { fdcId: 123, name: "Chicken, cooked", per100g: { calories: 165, protein: 31, carbs: 0, fat: 3.6 } };
@@ -63,6 +63,15 @@ function backend(sequence, { context = {}, commitError = false, cached = null, d
   });
   return { handler, modelCalls, commits, quotas, reads, searches, details };
 }
+
+test("plan action prompt asks for a brief confirmation and leaves answers available", async () => {
+  const api = backend([finish("Fiber supports digestion.", "conversation")]);
+  const result = await api.handler(input("What is fiber?"));
+  assert.equal(result.kind, "conversation");
+  assert.equal(result.message, "Fiber supports digestion.");
+  assert.equal(api.modelCalls[0].systemInstruction, instruction);
+  assert.match(instruction, /never repeat meal names, ingredients, times or\s+macros as a text plan/);
+});
 
 for (const message of ["My lunch break isn’t until 2 pm", "lunch @ 2 pls", "lnuch at two in the afternoon",
   "hey can we push that midday meal to 2? pm btw", "2pm lunch thx"]) {

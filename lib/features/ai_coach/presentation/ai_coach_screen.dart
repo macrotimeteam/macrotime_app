@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
+import 'package:macro_time/features/ai_coach/models/coach_progress_kind.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
@@ -260,8 +261,14 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                                 Colors.white)),
                                             if (message.state ==
                                                 CoachMessageState.pending)
-                                              if (_coach.planning)
+                                              if (_coach.planning ||
+                                                  _coach.turnService != null)
                                                 PlanningStatus(
+                                                    kind: _coach.turnService !=
+                                                            null
+                                                        ? _coach.progressKind
+                                                        : CoachProgressKind
+                                                            .generation,
                                                     scheduling:
                                                         _coach.scheduling,
                                                     adjusting: _coach.adjusting,

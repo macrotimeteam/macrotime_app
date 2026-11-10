@@ -180,7 +180,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets(
-      'safe planning copy rotates every five seconds and holds its final message',
+      'safe planning copy rotates every five seconds then holds neutral activity',
       (tester) async {
     await tester.pumpWidget(host(const PlanningStatus()));
     expect(find.text(PlanningStatus.messages.first), findsOneWidget);
@@ -197,7 +197,7 @@ void main() {
       expect(find.text(PlanningStatus.messages[i]), findsOneWidget);
     }
     await tester.pump(const Duration(seconds: 30));
-    expect(find.text(PlanningStatus.messages.last), findsOneWidget);
+    expect(find.text(PlanningStatus.holdingMessage), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('reduced motion keeps readable status rotation without pulsing',

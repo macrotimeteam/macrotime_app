@@ -245,7 +245,7 @@ void main() {
     });
   }
   testWidgets(
-      'adjustment copy rotates every five seconds then holds final message',
+      'adjustment copy rotates every five seconds then holds neutral activity',
       (tester) async {
     await tester
         .pumpWidget(host(const PlanningStatus(adjusting: true), disable: true));
@@ -261,7 +261,7 @@ void main() {
       expect(find.text(PlanningStatus.adjustmentMessages[i]), findsOneWidget);
     }
     await tester.pump(const Duration(seconds: 30));
-    expect(find.text(PlanningStatus.adjustmentMessages.last), findsOneWidget);
+    expect(find.text(PlanningStatus.holdingMessage), findsOneWidget);
     expect(find.text('•••'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

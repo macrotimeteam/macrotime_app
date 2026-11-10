@@ -8,6 +8,7 @@ import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
+import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
 import '../../support/load_app_fonts.dart';
 import 'coach_test.dart' show FakeClient, tick;
 import 'meal_plan_adjustment_test.dart' show adjustmentFixture;
@@ -425,7 +426,7 @@ void main() {
     });
   }
   testWidgets(
-      'new tool workflow displays processing, current cards and verified summary at narrow width',
+      'new tool workflow displays changing status, current cards and brief confirmation at narrow width',
       (tester) async {
     final h = ToolHarness();
     addTearDown(h.coach.dispose);
@@ -445,7 +446,9 @@ void main() {
     await tester.pumpAndSettle();
     // Status pulses honor reduced motion, and old cards remain until success.
     expect(h.coach.busy, isTrue);
-    expect(find.text('Working on your request…'), findsOneWidget);
+    expect(
+        find.text(PlanningStatus.scheduleMessages.first, skipOffstage: false),
+        findsOneWidget);
     final updated = h.coach.currentPlan!.toJson(includeMealIds: true);
     (updated['meals'] as List)[1]['time'] = '14:00';
     h.pending.last.complete(response(h.payloads.last,
@@ -502,6 +505,132 @@ void main() {
         contains('155.3C'));
     expect(find.textContaining('Which meal'), findsNothing);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('validated cards replace verbose generation and adjustment prose',
+      (tester) async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
+    h.coach.send('Plan my meals tomorrow');
+    await tester.pump();
+    expect(find.text(PlanningStatus.messages.first), findsOneWidget);
+    const generationRecap =
+        'Breakfast: yogurt and berries. Lunch: chicken and quinoa. Dinner: salmon. Snack: fruit. Daily total: 2000 calories, 150 g protein.';
+    h.pending.single.complete(response(h.payloads.single,
+        plan: toolPlan(), message: generationRecap));
+    await tester.pumpAndSettle();
+    expect(find.byType(MealPlanReview, skipOffstage: false), findsOneWidget);
+    expect(find.text(generationRecap, skipOffstage: false), findsNothing);
+    expect(find.text('Your meal plan is ready.', skipOffstage: false),
+        findsOneWidget);
+    expect(find.text('Your meal preview', skipOffstage: false), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('plan-target-macros'), skipOffstage: false),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('plan-total-macros'), skipOffstage: false),
+        findsOneWidget);
+
+    final before = h.coach.currentPlan!;
+    h.coach.send('Move lunch to 1:30');
+    await tester.pump();
+    expect(h.coach.currentPlan, same(before));
+    final updated = before.toJson(includeMealIds: true);
+    (updated['meals'] as List)[1]['time'] = '13:30';
+    const updateRecap =
+        'Breakfast: yogurt and berries. Lunch: chicken and quinoa at 1:30. Dinner: salmon. Snack: fruit. Planned total: 2000 calories.';
+    h.pending.last.complete(response(h.payloads.last,
+        plan: updated, tool: 'set_meal_times', message: updateRecap));
+    await tester.pumpAndSettle();
+    expect(h.coach.currentPlan!.meals[1].time, '13:30');
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
+    expect(find.byType(MealPlanReview, skipOffstage: false), findsOneWidget);
+    expect(find.text(updateRecap, skipOffstage: false), findsNothing);
+    expect(find.text('Updated your meal plan.', skipOffstage: false),
+        findsOneWidget);
+    expect(find.text('Save Meal Plan', skipOffstage: false), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'tool activity rotates once, survives rebuilds and ends on results',
+      (tester) async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    Widget screen() => host(AiCoachScreen(controller: h.coach), disable: true);
+    await tester.pumpWidget(screen());
+    h.coach.send('Plan my meals tomorrow');
+    await tester.pump();
+    final statusState = tester.state(find.byType(PlanningStatus));
+    expect(find.text(PlanningStatus.messages.first), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text(PlanningStatus.messages[1]), findsOneWidget);
+    await tester.pumpWidget(screen());
+    expect(tester.state(find.byType(PlanningStatus)), same(statusState));
+    expect(find.text(PlanningStatus.messages[1]), findsOneWidget);
+    expect(find.byType(PlanningStatus), findsOneWidget);
+    await tester.pump(const Duration(seconds: 30));
+    expect(find.text(PlanningStatus.holdingMessage), findsOneWidget);
+    h.pending.single.complete(response(h.payloads.single, plan: toolPlan()));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlanningStatus), findsNothing);
+
+    h.coach.send('What is fiber?');
+    await tester.pumpAndSettle();
+    expect(
+        find.text(PlanningStatus.conversationMessages.first,
+            skipOffstage: false),
+        findsOneWidget);
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'conversation', message: 'Fiber supports digestion.'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fiber supports digestion.'), findsOneWidget);
+    expect(find.byType(PlanningStatus), findsNothing);
+
+    h.coach.send('Move lunch');
+    await tester.pumpAndSettle();
+    expect(
+        find.text(PlanningStatus.scheduleMessages.first, skipOffstage: false),
+        findsOneWidget);
+    h.pending.last.complete(response(h.payloads.last,
+        kind: 'clarification', message: 'What time should lunch be?'));
+    await tester.pumpAndSettle();
+    expect(find.text('What time should lunch be?'), findsOneWidget);
+    expect(find.byType(PlanningStatus), findsNothing);
+
+    h.coach.send('I want fewer carbs');
+    await tester.pumpAndSettle();
+    expect(
+        find.text(PlanningStatus.adjustmentMessages.first, skipOffstage: false),
+        findsOneWidget);
+    h.pending.last.completeError(const FormatException('invalid private data'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlanningStatus), findsNothing);
+    expect(find.textContaining('invalid private data'), findsNothing);
+    expect(find.textContaining('invalid action result'), findsOneWidget);
+    h.coach.cancel();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cancelled tool turn removes activity and ignores late plan',
+      (tester) async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
+    h.coach.send('Plan my meals tomorrow');
+    await tester.pump();
+    expect(find.byType(PlanningStatus), findsOneWidget);
+    h.coach.cancel();
+    await tester.pump();
+    expect(find.byType(PlanningStatus), findsNothing);
+    h.pending.single.complete(response(h.payloads.single, plan: toolPlan()));
+    await tester.pump(const Duration(seconds: 6));
+    expect(h.coach.currentPlan, isNull);
+    expect(find.byType(PlanningStatus), findsNothing);
+    expect(find.textContaining('Stopped waiting'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:macro_time/features/ai_coach/models/coach_context.dart';
+import 'package:macro_time/features/ai_coach/models/coach_progress_kind.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/models/pending_meal_plan_adjustment.dart';
@@ -38,6 +39,58 @@ class CoachController extends ChangeNotifier {
   final _recentPlans = <MealPlanPreview>[];
   List<String> _focusMealIds = [];
   bool _toolTurn = false;
+  CoachProgressKind progressKind = CoachProgressKind.conversation;
+
+  // This only chooses waiting copy. The model decides and executes every action.
+  CoachProgressKind _activityHint(String text) {
+    if (RegExp(r'^(?:what|why|how|when|where|is|are|does|do)\b',
+            caseSensitive: false)
+        .hasMatch(text)) {
+      return CoachProgressKind.conversation;
+    }
+    if (_currentPlan == null &&
+        RegExp(r'\b(?:plan|create|generate|build|make)\b.*\b(?:meals?|plans?)\b|^plan (?:today|tomorrow)\b',
+                caseSensitive: false)
+            .hasMatch(text)) {
+      return CoachProgressKind.generation;
+    }
+    if (_currentPlan != null) {
+      if (RegExp(
+              r'\b(?:move|reschedule|schedule|time|earlier|later|lunch break)\b',
+              caseSensitive: false)
+          .hasMatch(text)) {
+        return CoachProgressKind.schedule;
+      }
+      if (RegExp(
+              r'\b(?:change|adjust|replace|swap|less|fewer|more|vegetarian|portion|carbs|protein)\b',
+              caseSensitive: false)
+          .hasMatch(text)) {
+        return CoachProgressKind.adjustment;
+      }
+    }
+    return CoachProgressKind.conversation;
+  }
+
+  String _planConfirmation(CoachTurnResult result, bool hadPlan) {
+    final message = result.message.trim();
+    // A validated plan is represented by its cards. Reject prose, lists and
+    // macro/meal recaps even when an older callable or model returns them.
+    final recap = RegExp(
+        r'\b(?:breakfast|lunch|dinner|snack)\s*[:\-]|\b(?:calories|macros|daily total|planned total)\s*:',
+        caseSensitive: false);
+    final mealSlots =
+        RegExp(r'\b(?:breakfast|lunch|dinner|snack)\b', caseSensitive: false)
+            .allMatches(message)
+            .length;
+    if (message.length <= 140 &&
+        !message.contains('\n') &&
+        mealSlots < 2 &&
+        !recap.hasMatch(message) &&
+        !RegExp(r'^\s*(?:[-*]|\d+[.)])\s').hasMatch(message)) {
+      return message;
+    }
+    return hadPlan ? 'Updated your meal plan.' : 'Your meal plan is ready.';
+  }
 
   void focusMeal(String id) {
     if (!busy && (_currentPlan?.meals.any((m) => m.id == id) ?? false)) {
@@ -253,6 +306,7 @@ class CoachController extends ChangeNotifier {
     _planning = false;
     _pendingAdjustment = null;
     _toolBase = _currentPlan;
+    progressKind = _activityHint(text);
     final requestId = 'turn-${DateTime.now().microsecondsSinceEpoch}-$_id';
     final recent = <Map<String, Object?>>[];
     for (final plan in _recentPlans.reversed.take(3)) {
@@ -295,7 +349,7 @@ class CoachController extends ChangeNotifier {
     busy = true;
     error = null;
     errorReason = null;
-    status = 'Working on your request…';
+    status = 'Thinking…';
     final request = ++_request;
     _timer = Timer(
         const Duration(seconds: 125),
@@ -310,6 +364,7 @@ class CoachController extends ChangeNotifier {
     try {
       final result = await turnService!.run(_toolRequest!, _toolBase);
       if (!_active(request)) return;
+      final hadPlan = _currentPlan != null;
       if (result.planChanged) {
         if (_currentPlan != null) {
           _recentPlans.add(_currentPlan!);
@@ -331,7 +386,11 @@ class CoachController extends ChangeNotifier {
         _currentPlanMessageId = result.plan == null ? null : _messages.last.id;
       }
       _focusMealIds = List.of(result.focusMealIds);
-      _replace(result.message, CoachMessageState.complete,
+      _replace(
+          result.kind == CoachTurnKind.complete && result.plan != null
+              ? _planConfirmation(result, hadPlan)
+              : result.message,
+          CoachMessageState.complete,
           plan: result.planChanged ? result.plan : null);
       busy = false;
       _timer?.cancel();
