@@ -67,6 +67,14 @@ class FirebaseMealPlanService implements MealPlanService {
             'unauthenticated' => 'Sign in to MacroTime to preview a meal plan.',
             'resource-exhausted' => 'Coach is busy. Please try again later.',
             'deadline-exceeded' => 'Meal planning took too long. Please retry.',
+            'failed-precondition'
+                when error.details is Map &&
+                    error.details['reason'] == 'macro-targets-not-met' =>
+              'Coach could not make a full-day plan close enough to your goals. Try a new plan.',
+            'failed-precondition'
+                when error.details is Map &&
+                    error.details['reason'] == 'kitchen-empty' =>
+              'Your Kitchen is empty. Would you like to Plan Freely?',
             _ => 'Coach could not create a meal preview. Please retry.',
           },
           retryable: const [

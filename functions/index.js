@@ -386,7 +386,7 @@ async function enforceRateLimit(uid, bucket) {
 }
 
 async function callGemini({ parts, contents, systemInstruction, jsonResponse,
-  onStreamEvent, signal }) {
+  onStreamEvent, signal, timeoutMs = GEMINI_TIMEOUT_MS }) {
   const body = {
     contents: contents ?? [{ role: "user", parts }],
     ...(systemInstruction
@@ -399,7 +399,7 @@ async function callGemini({ parts, contents, systemInstruction, jsonResponse,
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), Math.max(1, Math.min(GEMINI_TIMEOUT_MS, timeoutMs)));
   const onDisconnect = () => controller.abort();
   signal?.addEventListener("abort", onDisconnect, { once: true });
 

@@ -64,13 +64,35 @@ test("meal preview export uses existing auth/quota/Gemini helpers with no app da
   const api = backend({ status: 200, ok: true, json: async () => ({
     candidates: [{ content: { parts: [{ text: JSON.stringify(fixture) }] } }],
   }) });
-  const data = { schemaVersion: 1, message: "plan my meals tomorrow", currentDate: "2026-11-09",
+  const data = { schemaVersion: 1, message: "Plan breakfast and lunch tomorrow", currentDate: "2026-11-09",
     goals:{calories:2000,protein:150,carbs:200,fat:67} };
   await assert.rejects(api.preview({ data }), (error) => error.code === "unauthenticated");
   assert.equal(api.requests.length, 0);
   const result = await api.preview({ auth: { uid: "preview-owner" }, data });
   assert.equal(result.meals.length, 2);
   assert.equal(api.requests[0].generationConfig.responseMimeType, "application/json");
+  assert.deepEqual(api.writes, ["ai_usage/preview-owner"]);
+  assert.deepEqual(api.logs, []);
+});
+test("full-day macro correction uses the real callable/provider binding with one owner quota write", async () => {
+  const fixture = require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json");
+  const replies = [.75, 1].map(factor => ({ schemaVersion: 1, meals: fixture.meals.map(meal => ({
+    ...meal, serving: `${factor} bowl`,
+    ingredients: meal.ingredients.map(item => ({ ...item, amount: item.amount * factor })),
+    nutrition: { calories: 500 * factor, protein: 37.5 * factor, carbs: 50 * factor, fat: 16.75 * factor },
+  })) }));
+  let calls = 0;
+  const api = backend(() => ({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(replies[calls++]) }] } }],
+  }) }));
+  const result = await api.preview({ auth: { uid: "preview-owner" }, data: {
+    schemaVersion: 1, message: "Plan my meals today", currentDate: "2026-11-10",
+    goals: { calories: 2000, protein: 150, carbs: 200, fat: 67 },
+  } });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), replies[1]);
+  assert.equal(api.requests.length, 2);
+  const correction = JSON.parse(api.requests[1].contents[0].parts[0].text).correction;
+  assert.equal(correction.dailyEvaluation[0].deficits.calories, 500);
   assert.deepEqual(api.writes, ["ai_usage/preview-owner"]);
   assert.deepEqual(api.logs, []);
 });

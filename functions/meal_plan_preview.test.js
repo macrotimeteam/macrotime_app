@@ -105,7 +105,7 @@ function api({ limited = false, result = JSON.stringify(fixture), failure } = {}
   return { handler, calls, quotas };
 }
 const request = () => ({ auth: { uid: "owner" }, data: {
-  schemaVersion: 1, message: "plan my meals tomorrow", currentDate: "2026-12-31",
+  schemaVersion: 1, message: "Plan breakfast and lunch tomorrow", currentDate: "2026-12-31",
   goals: {calories:2000,protein:150,carbs:200,fat:67},
 } });
 test("auth and typed request validation happen before quota or provider work", async () => {
@@ -137,8 +137,8 @@ test("structured provider gets JSON mode, exact date anchor and no cross-feature
   assert.equal(backend.calls[0].jsonResponse, true);
   assert.match(backend.calls[0].systemInstruction, /preview/i);
   assert.deepEqual(JSON.parse(backend.calls[0].parts[0].text), {
-    message: "plan my meals tomorrow", currentDate: "2026-12-31",
-    goals: req.data.goals,
+    message: "Plan breakfast and lunch tomorrow", currentDate: "2026-12-31",
+    goals: req.data.goals, completeDay: false,
   });
   assert.doesNotMatch(JSON.stringify(backend.calls), /secretInventory|9000/);
 });

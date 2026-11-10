@@ -41,6 +41,7 @@ class CoachController extends ChangeNotifier {
       adjusting && _adjustmentKind == MealPlanAdjustmentKind.schedule;
   bool get adjusting => planning && _adjustmentBase != null;
   String? _localReply;
+  String? _pendingFreePlanRequest;
   DateTime? _planDate;
   String? _planId;
   bool _planning = false;
@@ -90,11 +91,22 @@ class CoachController extends ChangeNotifier {
     _localReply = null;
     _planningContext = null;
     _adjustmentKind = MealPlanAdjustmentKind.recipe;
+    final kitchenOnly = isKitchenOnlyMealRequest(text);
+    final choosesFree = _pendingFreePlanRequest != null &&
+        RegExp(r'^(?:yes[, ]+)?plan freely[.!]?$', caseSensitive: false)
+            .hasMatch(text);
+    final planningText = choosesFree ? _pendingFreePlanRequest! : text;
     final scheduleEdit = isMealPlanScheduleAdjustment(text, _currentPlan);
     final editing = scheduleEdit || isMealPlanAdjustment(text, _currentPlan);
-    final newPlan = isMealPlanningRequest(text) && !editing;
+    final newPlan =
+        (choosesFree || isMealPlanningRequest(planningText)) && !editing;
     final pending = _pendingAdjustment;
-    if (pending != null && abandonsMealAdjustment(text)) {
+    if (kitchenOnly) {
+      _pendingAdjustment = null;
+      _pendingFreePlanRequest = freelyPlanRequest(text);
+      _localReply =
+          'Your Kitchen is empty. Would you like to Plan Freely? Reply "Plan Freely" to continue.';
+    } else if (pending != null && abandonsMealAdjustment(text)) {
       _pendingAdjustment = null;
       _localReply = 'Okay, your meal plan is unchanged.';
     } else if (newPlan || (!editing && isMealAdjustmentQuestion(text))) {
@@ -138,14 +150,16 @@ class CoachController extends ChangeNotifier {
         _pendingAdjustment = null;
       }
     }
-    _planning = _adjustmentBase != null ||
-        (mealPlanService != null && isMealPlanningRequest(text));
+    if (!kitchenOnly && (choosesFree || newPlan || editing)) {
+      _pendingFreePlanRequest = null;
+    }
+    _planning = _adjustmentBase != null || (mealPlanService != null && newPlan);
     _planDate = DateTime.now();
     _planId = 'preview-${DateTime.now().microsecondsSinceEpoch}-$_id';
     _history = _messages
         .where((message) => !_dismissedTurnIds.contains(message.id))
         .toList();
-    _lastPrompt = text;
+    _lastPrompt = planningText;
     _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
     _messages.add(CoachMessage(
         id: _id++,
@@ -389,6 +403,7 @@ class CoachController extends ChangeNotifier {
     if (_disposed) return;
     final hadPending = _pendingAdjustment != null;
     _pendingAdjustment = null;
+    _pendingFreePlanRequest = null;
     if (!busy) {
       if (hadPending) notifyListeners();
       return;
