@@ -37,6 +37,15 @@ void main() {
     test('shared time parser: ${entry[0]}',
         () => expect(parseMealTime(entry[0] as String), entry[1]));
   }
+  for (final entry in cases['events'] as List) {
+    test('shared event parser: ${entry['message']} / ${entry['meridiem']}', () {
+      expect(
+          parseMealScheduleEvent(entry['message'] as String,
+                  meridiem: entry['meridiem'] as String?)
+              ?.toJson(),
+          entry['event']);
+    });
+  }
   for (final entry in cases['requests'] as List) {
     test(
         'shared schedule request: ${entry['message']} / ${entry['clarification']}',
@@ -59,6 +68,13 @@ void main() {
                 .toSet());
         expect(resolved.time, entry['time']);
         expect(resolved.eventTime, entry['eventTime']);
+        if (entry['times'] != null) {
+          expect({
+            for (final meal in plan.meals)
+              if (resolved.times.containsKey(meal.id))
+                meal.slot: resolved.times[meal.id]
+          }, entry['times']);
+        }
       }
     });
   }

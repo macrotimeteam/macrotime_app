@@ -138,7 +138,13 @@ class CoachController extends ChangeNotifier {
       final targets = schedule?.targetIds ??
           mealAdjustmentTargets(_adjustmentMessage!, _adjustmentBase!,
               clarification: _adjustmentClarification);
-      if (targets.isEmpty || (schedule != null && !schedule.ready)) {
+      final semanticSelection = schedule == null &&
+          targets.isEmpty &&
+          canSelectMealTargetsSemantically(
+              _adjustmentMessage!, _adjustmentBase!,
+              clarification: _adjustmentClarification);
+      if ((targets.isEmpty && !semanticSelection) ||
+          (schedule != null && !schedule.ready)) {
         _pendingAdjustment = PendingMealPlanAdjustment(
             basePlan: _adjustmentBase!,
             originalRequest: _adjustmentMessage!,
@@ -239,6 +245,17 @@ class CoachController extends ChangeNotifier {
         return;
       } catch (failure) {
         if (!_active(request)) return;
+        if (failure is MealPlanClarification && _adjustmentBase != null) {
+          _pendingAdjustment = PendingMealPlanAdjustment(
+              basePlan: _adjustmentBase!,
+              originalRequest: _adjustmentMessage!,
+              kind: _adjustmentKind);
+          _replace(failure.question, CoachMessageState.complete);
+          busy = false;
+          _stopPlanningWork();
+          notifyListeners();
+          return;
+        }
         final retryable = failure is TimeoutException ||
             (failure is CoachFailure && failure.retryable);
         if (!retryable || attempt == 2) {

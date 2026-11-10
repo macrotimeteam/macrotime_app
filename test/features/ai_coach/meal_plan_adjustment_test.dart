@@ -202,7 +202,7 @@ void main() {
             newId: fixture.id, targetIds: {'original-3'}),
         throwsFormatException);
   });
-  for (final text in ['Make it healthier', "I don't like tofu"]) {
+  for (final text in ['Make it healthier', "I don't like that"]) {
     test('unclear target gets clarification without replacing anything: $text',
         () async {
       final h = AdjustmentHarness();

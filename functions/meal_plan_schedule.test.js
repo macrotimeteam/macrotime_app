@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { HttpsError } = require("firebase-functions/v2/https");
-const { isScheduleAdjustment, parseMealTime, resolveSchedule, validateTimeUpdates } = require("./meal_plan_schedule");
+const { isScheduleAdjustment, parseMealTime, parseMealScheduleEvent, resolveSchedule, validateTimeUpdates } = require("./meal_plan_schedule");
 const { createMealPlanAdjust, selectTargets, validateReplacements } = require("./meal_plan_adjust");
 const fixture = require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json");
 const cases = require("../test/features/ai_coach/fixtures/meal_schedule_cases.json");
@@ -24,6 +24,8 @@ function request(message = "I workout at 7pm", clarification) {
     ...(clarification == null ? {} : { clarification }) } };
 }
 for (const [input, expected] of cases.times) test(`shared clock parsing: ${input}`, () => assert.equal(parseMealTime(input), expected));
+for (const entry of cases.events) test(`shared event parsing: ${entry.message}/${entry.meridiem}`, () =>
+  assert.deepEqual(parseMealScheduleEvent(entry.message, entry.meridiem), entry.event));
 for (const entry of cases.requests) test(`shared schedule resolution: ${entry.message}/${entry.clarification}`, () => {
   assert.equal(isScheduleAdjustment(entry.message),true);
   const resolved = resolution(entry.message, entry.clarification);
@@ -32,6 +34,7 @@ for (const entry of cases.requests) test(`shared schedule resolution: ${entry.me
     assert.equal(resolved.question,undefined);
     assert.deepEqual(resolved.targets.map(m => m.slot),entry.slots);
     assert.equal(resolved.time,entry.time || null); assert.equal(resolved.eventTime,entry.eventTime || null);
+    if (entry.times) assert.deepEqual(Object.fromEntries(resolved.targets.map(meal => [meal.slot, resolved.times[meal.id]])), entry.times);
   }
 });
 for (const message of cases.chat) test(`not scheduling: ${message}`, () => assert.equal(isScheduleAdjustment(message),false));

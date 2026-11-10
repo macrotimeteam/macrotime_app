@@ -21,7 +21,8 @@ bool isMealPlanAdjustment(String input, MealPlanPreview? currentPlan) {
       .hasMatch(text);
 }
 
-/// Conservative targeting, mirrored on the server. No match asks clarification.
+/// Exact targeting, mirrored on the server. Unresolved clear food exclusions
+/// may use constrained backend selection; vague references still clarify.
 /// For replacement commands, text after with/for is the desired replacement,
 /// never another target. Explicit slots take precedence over ingredient names.
 Set<String> mealAdjustmentTargets(String input, MealPlanPreview plan,
@@ -56,6 +57,44 @@ Set<String> mealAdjustmentTargets(String input, MealPlanPreview plan,
           meal.ingredients.any((item) => containsTerm(item.name)))
       .map((meal) => meal.id)
       .toSet();
+}
+
+/// Generic language filtering only, never a food/category taxonomy. A selector
+/// can return no confident match; that resumes the existing clarification flow.
+bool canSelectMealTargetsSemantically(String input, MealPlanPreview plan,
+    {String? clarification}) {
+  if (clarification != null || !isMealPlanAdjustment(input, plan)) return false;
+  final match = RegExp(
+          r"^(?:(?:please|can you|could you) )?(?:(?:avoid|remove) (?:the )?|i (?:don't|do not|dont) (?:like|want) )(.+)$")
+      .firstMatch(_normalize(input));
+  if (match == null) return false;
+  const vague = {
+    'the',
+    'my',
+    'that',
+    'this',
+    'it',
+    'those',
+    'these',
+    'them',
+    'one',
+    'some',
+    'food',
+    'foods',
+    'meal',
+    'meals',
+    'dish',
+    'dishes',
+    'stuff',
+    'anything',
+    'something',
+    'everything',
+    'any',
+    'please',
+  };
+  return match[1]!
+      .split(' ')
+      .any((word) => word.length >= 2 && !vague.contains(word));
 }
 
 bool abandonsMealAdjustment(String input) => RegExp(

@@ -102,6 +102,26 @@ function greeting() {
   } };
 }
 
+test("semantic recipe selection uses the existing callable and writes only owner quota", async () => {
+  const current = structuredClone(require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json"));
+  current.meals.forEach((meal, i) => { meal.id = `current-${i}`; });
+  const meal = { ...current.meals[3], name: "Roasted chicken", ingredients: [{ name: "chicken", amount: 150, unit: "g" }] };
+  delete meal.id;
+  const replies = [{ schemaVersion: 1, targetMealIds: ["current-3"] },
+    { schemaVersion: 1, replacements: [{ mealId: "current-3", meal }] }];
+  let calls = 0;
+  const api = backend(() => ({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(replies[calls++]) }] } }],
+  }) }));
+  const result = await api.adjust({ auth: { uid: "semantic-owner" }, data: {
+    schemaVersion: 1, message: "I don't like fish", currentPlan: current,
+  } });
+  assert.deepEqual(Array.from(result.targetMealIds), ["current-3"]);
+  assert.equal(api.requests.length, 2);
+  assert.deepEqual(api.writes, ["ai_usage/semantic-owner"]);
+  assert.deepEqual(api.logs, []);
+});
+
 test("adjustment export binds server secret and only writes the owner's quota", async () => {
   const fixture = structuredClone(require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json"));
   fixture.meals.forEach((meal, i) => { meal.id = `plan-${i}`; });

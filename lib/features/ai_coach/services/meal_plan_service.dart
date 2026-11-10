@@ -45,6 +45,12 @@ abstract interface class MealPlanAdjustmentService {
       MealPlanCancellation? cancellation});
 }
 
+/// A validated no-match selection is conversation, not a failed/partial edit.
+class MealPlanClarification implements Exception {
+  const MealPlanClarification();
+  String get question => 'Which meal would you like me to adjust?';
+}
+
 /// Prevents further preparation/transport work after cancellation or timeout.
 /// An already-dispatched Firebase callable cannot be aborted by the SDK.
 class MealPlanCancellation {

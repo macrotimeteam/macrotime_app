@@ -39,7 +39,7 @@ void main() {
   for (final entry in matchingCases) {
     test('shared clarification matching: ${entry['input']}', () {
       final plan = MealPlanPreview.fromJson(codPlanFixture(), id: 'cod-plan');
-      final targets = mealAdjustmentTargets("I don't like fish", plan,
+      final targets = mealAdjustmentTargets("Replace the fish", plan,
           clarification: entry['input'] as String);
       expect(
           targets,
@@ -57,11 +57,11 @@ void main() {
     h.seed(fixture: codPlanFixture());
     await tick();
     final original = h.coach.currentPlan!;
-    h.coach.send("I don't like fish");
+    h.coach.send("Replace the fish");
     expect(
         h.coach.messages.last.text, 'Which meal would you like me to adjust?');
     expect(h.coach.messages.last.state, CoachMessageState.complete);
-    expect(h.coach.pendingAdjustment!.originalRequest, "I don't like fish");
+    expect(h.coach.pendingAdjustment!.originalRequest, "Replace the fish");
     expect(h.coach.pendingAdjustment!.basePlan, same(original));
     expect(h.coach.currentPlan, same(original));
     expect(h.coach.busy, isFalse);
@@ -87,7 +87,7 @@ void main() {
       await tick();
       final original = h.coach.currentPlan!;
       final before = jsonEncode(original.toJson(includeMealIds: true));
-      h.coach.send("I don't like fish");
+      h.coach.send("Replace the fish");
       h.coach.send(clarification);
       await tick();
       expect(h.coach.adjusting, isTrue);
@@ -95,7 +95,7 @@ void main() {
       expect(h.coach.currentPlan, same(original));
       expect(h.payloads.single, {
         'schemaVersion': 1,
-        'message': "I don't like fish",
+        'message': "Replace the fish",
         'clarification': clarification,
         'currentPlan': original.toJson(includeMealIds: true),
       });
@@ -124,12 +124,12 @@ void main() {
     h.seed(fixture: codPlanFixture());
     await tick();
     final original = h.coach.currentPlan!;
-    h.coach.send("I don't like fish");
+    h.coach.send("Replace the fish");
     for (final reply in ['my meal', 'tofu', 'cod or chicken']) {
       h.coach.send(reply);
       expect(h.coach.messages.last.text,
           'Which meal would you like me to adjust?');
-      expect(h.coach.pendingAdjustment!.originalRequest, "I don't like fish");
+      expect(h.coach.pendingAdjustment!.originalRequest, "Replace the fish");
       expect(h.coach.pendingAdjustment!.basePlan, same(original));
       expect(h.coach.currentPlan, same(original));
     }
@@ -137,7 +137,7 @@ void main() {
     expect(h.pending, isEmpty);
     h.coach.send('black cod');
     await tick();
-    expect(h.payloads.single['message'], "I don't like fish");
+    expect(h.payloads.single['message'], "Replace the fish");
     expect(h.payloads.single['clarification'], 'black cod');
     h.pending.single.complete(replacementsFor(original));
     await tick();
@@ -175,11 +175,17 @@ void main() {
     h.seed(fixture: codPlanFixture());
     await tick();
     h.coach.send("I don't want dairy");
+    await tick();
+    h.pending.single.complete({'schemaVersion': 1, 'needsClarification': true});
+    await tick();
     h.coach.send('the snack');
     await tick();
-    expect(h.payloads.single['message'], "I don't want dairy");
-    expect(h.payloads.single['clarification'], 'the snack');
+    expect(h.payloads.last['message'], "I don't want dairy");
+    expect(h.payloads.last['clarification'], 'the snack');
     expect(h.client.prompts, isEmpty);
+    final old = h.coach.currentPlan!;
+    h.pending.last.complete(replacementsFor(old, targets: {old.meals[2].id}));
+    await tick();
   });
   for (final text in [
     'never mind',
@@ -194,7 +200,7 @@ void main() {
       h.seed(fixture: codPlanFixture());
       await tick();
       final old = h.coach.currentPlan;
-      h.coach.send("I don't like fish");
+      h.coach.send("Replace the fish");
       h.coach.send(text);
       expect(h.coach.pendingAdjustment, isNull);
       expect(h.coach.currentPlan, same(old));
@@ -220,7 +226,7 @@ void main() {
       h.seed(fixture: codPlanFixture());
       await tick();
       final old = h.coach.currentPlan;
-      h.coach.send("I don't like fish");
+      h.coach.send("Replace the fish");
       h.coach.send(question);
       await tick();
       expect(h.coach.pendingAdjustment, isNull);
@@ -237,7 +243,7 @@ void main() {
     h.seed(fixture: codPlanFixture());
     await tick();
     final old = h.coach.currentPlan;
-    h.coach.send("I don't like fish");
+    h.coach.send("Replace the fish");
     h.coach.send('Plan my meals tomorrow');
     expect(h.coach.pendingAdjustment, isNull);
     expect(h.coach.adjusting, isFalse);
@@ -255,7 +261,7 @@ void main() {
     h.seed(fixture: codPlanFixture());
     await tick();
     final old = h.coach.currentPlan;
-    h.coach.send("I don't like fish");
+    h.coach.send("Replace the fish");
     h.coach.cancel();
     expect(h.coach.pendingAdjustment, isNull);
     expect(h.coach.currentPlan, same(old));
@@ -271,7 +277,7 @@ void main() {
       h.seed(fixture: codPlanFixture());
       await tester.pump();
       final old = h.coach.currentPlan!;
-      h.coach.send("I don't like fish");
+      h.coach.send("Replace the fish");
       h.coach.send('black cod');
       await tester.pump();
       if (cancel) {
@@ -297,7 +303,7 @@ void main() {
     h.seed(fixture: codPlanFixture());
     await tester.pump();
     final old = h.coach.currentPlan!;
-    h.coach.send("I don't like fish");
+    h.coach.send("Replace the fish");
     h.coach.send('black cod');
     await tester.pump();
     for (var i = 0; i < 3; i++) {
@@ -345,7 +351,7 @@ void main() {
     final old = h.coach.currentPlan!;
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
-    await tester.enterText(find.byType(TextField), "I don't like fish");
+    await tester.enterText(find.byType(TextField), "Replace the fish");
     await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
     await tester.pump();
@@ -390,7 +396,7 @@ void main() {
     final old = h.coach.currentPlan;
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
-    h.coach.send("I don't like fish");
+    h.coach.send("Replace the fish");
     await tester.pump();
     await tester.pumpWidget(
         host(AiCoachScreen(controller: h.coach, active: false), disable: true));

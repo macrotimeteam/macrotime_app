@@ -1,4 +1,5 @@
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/meal_schedule_event.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/ai_coach/services/meal_adjustment_intent.dart';
 
@@ -28,7 +29,7 @@ bool isMealPlanScheduleAdjustment(String input, MealPlanPreview? plan) {
       !RegExp(r"^i (?:don't|do not|never)\b").hasMatch(text) &&
       RegExp(r'\b(?:workout|work out|class|meeting|shift|work)\b')
           .hasMatch(text) &&
-      RegExp(r'\bat\b|\b(?:earlier|later|before|after)\b').hasMatch(text);
+      RegExp(r'\b(?:at|from|earlier|later|before|after)\b').hasMatch(text);
 }
 
 /// One common clock expression. Bare 1..12 and 1:00..12:59 require AM/PM;
@@ -60,15 +61,93 @@ String? parseMealTime(String input) {
 int mealTimeMinutes(String time) =>
     int.parse(time.substring(0, 2)) * 60 + int.parse(time.substring(3));
 
+String _clockFromMinutes(int value) =>
+    '${(value ~/ 60).toString().padLeft(2, '0')}:${(value % 60).toString().padLeft(2, '0')}';
+
+/// Infer an omitted meridiem only from another explicit time and same-day
+/// chronology. Bare "7 to 8" and overnight/inconsistent ranges still clarify.
+MealScheduleEvent? parseMealScheduleEvent(String input, {String? meridiem}) {
+  const token = r'(?:noon|midnight|\d{1,2}(?::\d{1,2})?\s*(?:am|pm)?)';
+  final range = RegExp(
+          '\\bfrom\\s+($token)\\s+(?:to|until|through|[-–])\\s+($token)\\b',
+          caseSensitive: false)
+      .allMatches(input)
+      .toList();
+  if (range.length != 1) return null;
+  final text = input.toLowerCase();
+  final type = RegExp(r'\b(?:workout|work out)\b').hasMatch(text)
+      ? 'workout'
+      : RegExp(r'\bclass\b').hasMatch(text)
+          ? 'class'
+          : RegExp(r'\bmeeting\b').hasMatch(text)
+              ? 'meeting'
+              : RegExp(r'\b(?:work|shift)\b').hasMatch(text)
+                  ? 'work'
+                  : null;
+  if (type == null) return null;
+  String? clock(String value) =>
+      parseMealTime(value) ??
+      (meridiem == null ? null : parseMealTime('$value $meridiem'));
+  List<int> candidates(String value) {
+    final parsed = clock(value);
+    if (parsed != null) return [mealTimeMinutes(parsed)];
+    if (!RegExp(r'^\d{1,2}(?::\d{1,2})?$').hasMatch(value.trim())) return [];
+    return ['am', 'pm']
+        .map((suffix) => parseMealTime('$value $suffix'))
+        .whereType<String>()
+        .map(mealTimeMinutes)
+        .toList();
+  }
+
+  final first = range.single[1]!.trim(), last = range.single[2]!.trim();
+  final explicitStart = clock(first), explicitEnd = clock(last);
+  if (explicitStart == null && explicitEnd == null) return null;
+  final starts = candidates(first), ends = candidates(last);
+  final ordered = <(int, int)>[
+    for (final start in starts)
+      for (final end in ends)
+        if (end > start) (start, end)
+  ]..sort((a, b) => (a.$2 - a.$1).compareTo(b.$2 - b.$1));
+  if (ordered.isEmpty) return null;
+  final (start, end) = ordered.first;
+  final home = RegExp(
+          '\\b(?:get|arrive|return|am|be)\\s+(?:back\\s+)?home\\s*(?:(?:at|around|by)\\s+)?($token)\\b',
+          caseSensitive: false)
+      .firstMatch(input);
+  // An extra event/alternative time must clarify, rather than being ignored.
+  if (RegExp('\\b$token\\b', caseSensitive: false).allMatches(input).length !=
+      (home == null ? 2 : 3)) {
+    return null;
+  }
+  var available = end;
+  if (home != null) {
+    final options = candidates(home[1]!.trim())
+        .where((value) => value >= end)
+        .toList()
+      ..sort();
+    if (options.isEmpty) return null;
+    available = options.first;
+  }
+  return MealScheduleEvent(
+      type: type,
+      startTime: _clockFromMinutes(start),
+      endTime: _clockFromMinutes(end),
+      availableAfterTime: _clockFromMinutes(available));
+}
+
 class MealScheduleResolution {
   const MealScheduleResolution(
       {this.targetIds = const {},
       this.time,
       this.eventTime,
+      this.event,
+      this.times = const {},
       this.workout = false,
       this.direction,
       this.question});
   final Set<String> targetIds;
+  final MealScheduleEvent? event;
+  final Map<String, String> times;
   final bool workout;
   final String? time, eventTime, direction, question;
   bool get ready => question == null && targetIds.isNotEmpty;
@@ -86,7 +165,8 @@ class MealScheduleResolution {
         throw const FormatException('Invalid schedule target');
       }
       final minutes = mealTimeMinutes(updated);
-      if ((time != null && updated != time) ||
+      if ((times.isNotEmpty && times[meal.id] != updated) ||
+          (time != null && updated != time) ||
           (direction == 'earlier' &&
               meal.time != null &&
               minutes >= mealTimeMinutes(meal.time!)) ||
@@ -111,6 +191,77 @@ class MealScheduleResolution {
   }
 }
 
+MealScheduleResolution _resolveRange(
+    String message, MealPlanPreview plan, String? clarification) {
+  final suffix = clarification != null &&
+          RegExp(r'^\s*(?:am|pm)\s*$', caseSensitive: false)
+              .hasMatch(clarification)
+      ? clarification.trim()
+      : null;
+  final event = parseMealScheduleEvent(message, meridiem: suffix);
+  if (event == null) {
+    return const MealScheduleResolution(
+        question:
+            'What are the event start, end and home times? Please include AM or PM and use the same day.');
+  }
+  final text = message.toLowerCase();
+  final slots = ['breakfast', 'lunch', 'dinner', 'snack']
+      .where((slot) => RegExp('\\b$slot\\b').hasMatch(text))
+      .toSet();
+  final direction =
+      RegExp(r'\b(earlier|later|before|after)\b').firstMatch(text)?.group(1);
+  final start = mealTimeMinutes(event.startTime),
+      available = mealTimeMinutes(event.availableAfterTime);
+  final workout = event.type == 'workout';
+  final times = <String, String>{};
+  for (final meal in plan.meals) {
+    if (meal.time == null && !slots.contains(meal.slot)) continue;
+    final old = meal.time == null ? null : mealTimeMinutes(meal.time!);
+    final snack = workout && meal.slot == 'snack';
+    final necessary = slots.isNotEmpty
+        ? slots.contains(meal.slot)
+        : snack
+            ? old != null &&
+                old >= start - 270 &&
+                old < available &&
+                !(old >= start - 120 && old <= start - 30)
+            : old != null && old >= start - 30 && old < available;
+    if (!necessary) continue;
+    final before = direction == 'before' ||
+        direction == 'earlier' ||
+        (direction == null && snack);
+    var changed = before ? start - 90 : available;
+    if (direction == 'later' && old != null && changed <= old) {
+      changed = old + 30;
+    }
+    if (direction == 'earlier' && old != null && changed >= old) {
+      changed = old - 30;
+    }
+    if (changed < 0 || changed >= 1440) {
+      return const MealScheduleResolution(
+          question: 'What same-day meal time works around that event?');
+    }
+    if (changed != old) times[meal.id] = _clockFromMinutes(changed);
+  }
+  if (times.isEmpty ||
+      plan.meals
+              .where((meal) => times.containsKey(meal.id))
+              .map((meal) => meal.date)
+              .toSet()
+              .length >
+          1) {
+    return const MealScheduleResolution(
+        question: 'Which meal would you like me to adjust?');
+  }
+  return MealScheduleResolution(
+      targetIds: times.keys.toSet(),
+      times: Map.unmodifiable(times),
+      event: event,
+      eventTime: event.startTime,
+      workout: workout,
+      direction: direction);
+}
+
 MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
     {String? clarification}) {
   final text = message.toLowerCase();
@@ -122,6 +273,9 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
       .hasMatch(text)) {
     return const MealScheduleResolution(
         question: 'Please request recipe changes and time changes separately.');
+  }
+  if (RegExp(r'\bfrom\b', caseSensitive: false).hasMatch(message)) {
+    return _resolveRange(message, plan, clarification);
   }
   final event =
       RegExp(r'\b(?:workout|work out|class|meeting)\b|^i\b.*\b(?:shift|work)\b')

@@ -67,7 +67,7 @@ test("every salmon-containing meal is targeted, including ingredient-only matche
   const raw = { schemaVersion: 1, replacements: targets.map(m => replacement(m).replacements[0]) };
   assert.equal(validateReplacements(raw, targets, meals).replacements.length, 2);
 });
-for (const message of ["Make it healthier", "I don't like tofu", "What is fiber?"]) {
+for (const message of ["Make it healthier", "I don't like that", "What is fiber?"]) {
   test(`ambiguous/non-edit rejected without quota/provider: ${message}`, async () => {
     const api = backend();
     await assert.rejects(api.handler(request(message)), e => e.code === "invalid-argument");

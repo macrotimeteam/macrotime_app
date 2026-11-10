@@ -2,12 +2,15 @@
 
 const { validatePlan } = require("./meal_plan_preview");
 const { isScheduleAdjustment, resolveSchedule, generateTimeUpdates } = require("./meal_plan_schedule");
+const semantic = require("./meal_plan_semantic_targets");
 
 // Ephemeral request: {schemaVersion:1,kind?:"recipe"|"schedule",message,
 // clarification?:string,currentPlan:{schemaVersion:1,meals:[{id,...previewMeal}]}}.
 // Missing kind retains recipe compatibility. Responses are mutually exclusive:
 // {schemaVersion:1,replacements:[{mealId,meal}]} OR
 // {schemaVersion:1,timeUpdates:[{mealId,time:"HH:mm"}]}.
+// Semantic recipe results add validated targetMealIds; no confident match is
+// {schemaVersion:1,needsClarification:true}, never an empty/partial plan edit.
 // IDs are caller-local review identities, never database paths. No app data
 // dependencies are accepted here; only the existing quota helper may write.
 function normalize(value) {
@@ -68,7 +71,7 @@ function validateCurrentPlan(raw) {
   });
 }
 function validateReplacements(raw, targets, currentMeals) {
-  if (!raw || Object.hasOwn(raw, "timeUpdates") || raw.schemaVersion !== 1 ||
+  if (!raw || Object.keys(raw).some(key => !["schemaVersion", "replacements"].includes(key)) || raw.schemaVersion !== 1 ||
       Buffer.byteLength(JSON.stringify(raw), "utf8") > 128000 ||
       !Array.isArray(raw.replacements) || raw.replacements.length !== targets.length ||
       !targets.length || raw.replacements.length > 12) throw Error("replacements");
@@ -95,6 +98,7 @@ JSON: {"schemaVersion":1,"replacements":[{"mealId":"existing target ID","meal":{
 "instructions":["Step one"],"nutrition":{"calories":400,"protein":30,"carbs":40,"fat":12}}}]}.
 Return exactly one replacement per target ID and NO other IDs. Preserve each target's slot/date/time exactly.
 Follow the adjustment (exclude disliked ingredients from every replacement); change only the target meals.
+For category dislikes, exclude the ENTIRE disliked category, not just the originally selected species/ingredient.
 Preserve each replaced meal's approximate macro contribution using replacementMacroBudgets:
 aim for similar calories/protein/carbs/fat (about 10% variation) unless the user explicitly requests a macro/calorie change.
 Use realistic portions and honor the requested food change first. Never alter fixedMeals to rebalance the day.
@@ -108,10 +112,10 @@ cholesterol/sodium/calcium/iron/potassium (mg), vitaminD (mcg). Omit unknown nut
 No other nutrient keys. Valid dates YYYY-MM-DD (2000-2100), time HH:mm or actual null when absent.
 Keep JSON under 128000 UTF-8 bytes. No app actions, saved claims, hidden reasoning or profile access.`;
 
-function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError }) {
+function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError, now = Date.now }) {
   return async (request) => {
     const uid = requireAuth(request);
-    let message, clarification, meals, targets, schedule;
+    let message, clarification, meals, targets, schedule, selectSemantically;
     try {
       const data = request.data;
       if (!data || data.schemaVersion !== 1 || typeof data.message !== "string" ||
@@ -129,30 +133,52 @@ function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parse
       } else {
         if (isScheduleAdjustment(message)) throw Error("schedule requires time-only contract");
         targets = selectTargets(message, meals, clarification);
-        if (!targets.length) throw Error("ambiguous");
+        selectSemantically = !targets.length && semantic.canSelectSemantically(message, clarification);
+        if (!targets.length && !selectSemantically) throw Error("ambiguous");
       }
     } catch (_) {
       throw new HttpsError("invalid-argument", "Choose a meal or ingredient in your current plan to adjust.");
     }
     await enforceRateLimit(uid, "ai");
+    // Target selection and replacement share one provider budget, fitting the
+    // existing 40s client attempt; direct matches keep their one-call fast path.
+    const deadline = now() + 35000;
+    const generate = options => {
+      const timeoutMs = deadline - now();
+      if (timeoutMs <= 0) throw new HttpsError("deadline-exceeded", "Meal adjustment took too long.");
+      return callGemini({ ...options, timeoutMs });
+    };
     if (schedule) {
       try {
-        return await generateTimeUpdates(schedule, message, clarification, callGemini, parseJsonObject);
+        return await generateTimeUpdates(schedule, message, clarification, generate, parseJsonObject);
       } catch (error) {
         // Provider/auth/quota errors retain their existing nonretryable codes.
         if (error instanceof HttpsError) throw error;
         throw new HttpsError("internal", "Coach returned an unreadable schedule update. Please retry.", { reason: "unreadable-response" });
       }
     }
+    if (selectSemantically) {
+      const selection = await generate({ systemInstruction: semantic.instruction, jsonResponse: true,
+        parts: [{ text: JSON.stringify({ message, meals: meals.map(meal => ({
+          id: meal.id, name: meal.name, ingredients: meal.ingredients.map(item => item.name) })) }) }] });
+      try {
+        if (typeof selection !== "string" || Buffer.byteLength(selection, "utf8") > 16000) throw Error("selection size");
+        targets = semantic.validateTargetSelection(parseJsonObject(selection), meals);
+      } catch (_) {
+        throw new HttpsError("internal", "Coach returned an unreadable target selection. Please retry.", { reason: "unreadable-response" });
+      }
+      if (!targets.length) return { schemaVersion: 1, needsClarification: true };
+    }
     const targetIds = new Set(targets.map((meal) => meal.id));
-    const result = await callGemini({ systemInstruction: instruction, jsonResponse: true,
+    const result = await generate({ systemInstruction: instruction, jsonResponse: true,
       parts: [{ text: JSON.stringify({ message, ...(clarification == null ? {} : { clarification }), targetMeals: targets,
         fixedMeals: meals.filter((meal) => !targetIds.has(meal.id)),
         replacementMacroBudgets: targets.map(meal => ({ mealId:meal.id,
           ...Object.fromEntries(["calories","protein","carbs","fat"].map(key => [key,meal.nutrition[key]])) })) }) }] });
     try {
       if (typeof result !== "string" || Buffer.byteLength(result, "utf8") > 128000) throw Error("response");
-      return validateReplacements(parseJsonObject(result), targets, meals);
+      const validated = validateReplacements(parseJsonObject(result), targets, meals);
+      return selectSemantically ? { ...validated, targetMealIds: [...targetIds] } : validated;
     } catch (_) {
       throw new HttpsError("internal", "Coach returned an unreadable meal update. Please retry.",
         { reason: "unreadable-response" });
