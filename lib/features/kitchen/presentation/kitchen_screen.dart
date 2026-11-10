@@ -1,15 +1,24 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
+import 'package:macro_time/features/grocery/models/grocery_item.dart';
+import 'package:macro_time/features/grocery/presentation/grocery_mode_view.dart';
+import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_snapshot.dart';
 import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 
+enum KitchenMode { inventory, grocery }
+
 class KitchenScreen extends StatefulWidget {
-  const KitchenScreen({super.key, this.repository});
+  const KitchenScreen({super.key, this.repository, this.groceryRepository});
   final KitchenRepository? repository;
+
+  /// Only read when Grocery Mode or "Add to grocery list" is used.
+  final GroceryRepository? groceryRepository;
 
   @override
   State<KitchenScreen> createState() => _KitchenScreenState();
@@ -23,6 +32,10 @@ class _KitchenScreenState extends State<KitchenScreen> {
   bool _failed = false;
   String _query = '';
   StorageArea? _area;
+  KitchenMode _mode = KitchenMode.inventory;
+
+  GroceryRepository get _grocery =>
+      widget.groceryRepository ?? GroceryRepository.shared;
 
   @override
   void initState() {
@@ -93,8 +106,90 @@ class _KitchenScreenState extends State<KitchenScreen> {
     }
   }
 
+  Future<void> _useSome(KitchenItem item) async {
+    final result = await showDialog<(double, KitchenUnit)>(
+      context: context,
+      builder: (_) => QuantityDialog(
+        title: 'Use ${item.name}',
+        message: 'You have ${item.quantityLabel}.',
+        initialQuantity: item.unit == KitchenUnit.count ? 1 : item.quantity,
+        initialUnit: item.unit,
+        allowedUnits: [
+          for (final unit in KitchenUnit.values)
+            if (unit.canConvertTo(item.unit)) unit
+        ],
+        maxQuantity: item.quantity,
+        confirmLabel: 'Use',
+      ),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await _repository.consume(item.id, result.$1, result.$2);
+      HapticFeedback.lightImpact();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not update ${item.name}. Try again.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _addToGrocery(KitchenItem item) => showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => GroceryItemEditor(
+          repository: _grocery,
+          initialName: item.name,
+          initialUnit: item.unit,
+          initialCategory: switch (item.area) {
+            StorageArea.freezer => GroceryCategory.frozen,
+            StorageArea.pantry => GroceryCategory.pantry,
+            _ => GroceryCategory.other,
+          },
+          foodRecordId: item.foodRecordId,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
+    final header = <Widget>[
+      const Text('Kitchen', style: AppFonts.sectionHeading),
+      const SizedBox(height: 4),
+      const Text('Know what you have. Make room for what’s next.',
+          style: AppFonts.body),
+      const SizedBox(height: 12),
+      SegmentedButton<KitchenMode>(
+        segments: const [
+          ButtonSegment(
+              value: KitchenMode.inventory,
+              icon: Icon(Icons.kitchen_outlined),
+              label: Text('Inventory')),
+          ButtonSegment(
+              value: KitchenMode.grocery,
+              icon: Icon(Icons.shopping_cart_outlined),
+              label: Text('Grocery')),
+        ],
+        selected: {_mode},
+        showSelectedIcon: false,
+        onSelectionChanged: (selection) {
+          HapticFeedback.selectionClick();
+          setState(() => _mode = selection.single);
+        },
+      ),
+      const SizedBox(height: 16),
+    ];
+    if (_mode == KitchenMode.grocery) {
+      return SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            ...header,
+            GroceryModeView(grocery: _grocery, kitchen: _repository),
+          ],
+        ),
+      );
+    }
     final items = (_snapshot?.items ?? <KitchenItem>[])
         .where((item) =>
             (_area == null || item.area == _area) &&
@@ -105,11 +200,7 @@ class _KitchenScreenState extends State<KitchenScreen> {
         child: ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const Text('Kitchen', style: AppFonts.sectionHeading),
-        const SizedBox(height: 4),
-        const Text('Know what you have. Make room for what’s next.',
-            style: AppFonts.body),
-        const SizedBox(height: 16),
+        ...header,
         FilledButton.icon(
             onPressed: _loading || _failed ? null : () => _edit(),
             icon: const Icon(Icons.add),
@@ -173,18 +264,28 @@ class _KitchenScreenState extends State<KitchenScreen> {
                           style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 4),
                       Text('${item.quantityLabel} · ${item.area.label}'),
+                      if (item.isLowStock) ...[
+                        const SizedBox(height: 4),
+                        Text('Running low',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(color: AppColors.coral)),
+                      ],
                     ])),
                 PopupMenuButton<String>(
                   tooltip: 'Actions for ${item.name}',
-                  onSelected: (action) {
-                    if (action == 'edit') {
-                      _edit(item);
-                    } else {
-                      _remove(item);
-                    }
+                  onSelected: (action) => switch (action) {
+                    'use' => _useSome(item),
+                    'edit' => _edit(item),
+                    'grocery' => _addToGrocery(item),
+                    _ => _remove(item),
                   },
                   itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'use', child: Text('Use some')),
                     PopupMenuItem(value: 'edit', child: Text('Edit / move')),
+                    PopupMenuItem(
+                        value: 'grocery', child: Text('Add to grocery list')),
                     PopupMenuItem(value: 'remove', child: Text('Remove')),
                   ],
                 ),

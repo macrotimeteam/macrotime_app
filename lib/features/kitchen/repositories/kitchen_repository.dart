@@ -13,14 +13,23 @@ abstract interface class KitchenStore {
 
 /// Device-local checkpoint storage, independent of the shared Firebase project.
 class PreferencesKitchenStore implements KitchenStore {
+  PreferencesKitchenStore([this._key = 'macro_time.kitchen.inventory.v1']);
+
   final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
-  static const _key = 'macro_time.kitchen.inventory.v1';
+  final String _key;
 
   @override
   Future<String?> read() => _preferences.getString(_key);
 
   @override
   Future<void> write(String value) => _preferences.setString(_key, value);
+}
+
+/// Creates an unguessable local ID.
+String newLocalId() {
+  final random = Random.secure();
+  return List.generate(
+      16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 }
 
 class KitchenRepository implements KitchenSnapshotProvider {
@@ -84,12 +93,8 @@ class KitchenRepository implements KitchenSnapshotProvider {
     required StorageArea area,
     String? foodRecordId,
   }) {
-    final random = Random.secure();
-    final id = List.generate(
-            16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
-        .join();
     final item = KitchenItem(
-        id: id,
+        id: newLocalId(),
         name: name,
         quantity: quantity,
         unit: unit,
@@ -106,6 +111,57 @@ class KitchenRepository implements KitchenSnapshotProvider {
 
   Future<void> remove(String id) =>
       _mutate((items) => items.removeWhere((item) => item.id == id));
+
+  /// Adds [newItems] in one write, skipping any whose ID already exists.
+  ///
+  /// Grocery transfers use deterministic IDs, so retrying a transfer after a
+  /// partial failure can never duplicate purchased food. Returns how many
+  /// items were actually added.
+  Future<int> addAllIfAbsent(Iterable<KitchenItem> newItems) async {
+    var added = 0;
+    final pending = newItems.toList();
+    await _mutate((items) {
+      final ids = items.map((item) => item.id).toSet();
+      for (final item in pending) {
+        if (ids.add(item.id)) {
+          items.add(item);
+          added++;
+        }
+      }
+    });
+    return added;
+  }
+
+  /// Uses part of an item (cooking, eating, a planned meal).
+  ///
+  /// [amount] may be in any unit of the same dimension as the item; it is
+  /// converted into the item's own unit, which never changes. Using everything
+  /// removes the item. Using more than is on hand, a different kind of unit,
+  /// or a fractional count is rejected rather than guessed.
+  Future<void> consume(String id, double amount, KitchenUnit unit) {
+    if (!amount.isFinite || amount <= 0) {
+      return Future.error(ArgumentError('Amount used must be positive.'));
+    }
+    return _mutate((items) {
+      final index = items.indexWhere((item) => item.id == id);
+      if (index < 0) throw StateError('This item no longer exists.');
+      final item = items[index];
+      final used = unit.convert(amount, item.unit);
+      if (used == null) {
+        throw ArgumentError(
+            '${item.name} is tracked in ${item.unit.label}; use a matching unit.');
+      }
+      final left = roundQuantity(item.quantity - used);
+      if (left < 0) {
+        throw ArgumentError('Only ${item.quantityLabel} of ${item.name} left.');
+      }
+      if (left == 0) {
+        items.removeAt(index);
+      } else {
+        items[index] = item.copyWith(quantity: left);
+      }
+    });
+  }
 
   Future<void> dispose() => _changes.close();
 }

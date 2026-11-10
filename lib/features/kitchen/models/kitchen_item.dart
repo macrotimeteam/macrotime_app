@@ -8,18 +8,42 @@ enum StorageArea {
   final String label;
 }
 
-enum KitchenUnit {
-  count('count'),
-  grams('g'),
-  kilograms('kg'),
-  ounces('oz'),
-  pounds('lb'),
-  milliliters('mL'),
-  liters('L');
+/// What a unit measures. Units only convert within the same dimension; a count
+/// is never turned into a weight or volume.
+enum UnitDimension { count, mass, volume }
 
-  const KitchenUnit(this.label);
+enum KitchenUnit {
+  count('count', UnitDimension.count, 1),
+  grams('g', UnitDimension.mass, 1),
+  kilograms('kg', UnitDimension.mass, 1000),
+  ounces('oz', UnitDimension.mass, 28.349523125),
+  pounds('lb', UnitDimension.mass, 453.59237),
+  milliliters('mL', UnitDimension.volume, 1),
+  liters('L', UnitDimension.volume, 1000);
+
+  const KitchenUnit(this.label, this.dimension, this._baseFactor);
   final String label;
+  final UnitDimension dimension;
+
+  /// Size of one unit in its dimension's base unit (count, g, or mL).
+  final double _baseFactor;
+
+  bool canConvertTo(KitchenUnit other) => dimension == other.dimension;
+
+  /// Converts [amount] of this unit into [target]. Returns null when the units
+  /// measure different things, so callers cannot silently mix them.
+  double? convert(double amount, KitchenUnit target) {
+    if (!canConvertTo(target)) return null;
+    if (target == this) return amount;
+    return roundQuantity(amount * _baseFactor / target._baseFactor);
+  }
 }
+
+/// Removes floating-point noise (e.g. 0.30000000000000004) from quantities.
+double roundQuantity(double value) => (value * 1000).roundToDouble() / 1000;
+
+String formatQuantity(double quantity, KitchenUnit unit) =>
+    '${quantity == quantity.roundToDouble() ? quantity.toInt() : quantity} ${unit.label}';
 
 /// User-entered quantity in its original unit. No inferred weight/conversions.
 class KitchenItem {
@@ -51,8 +75,34 @@ class KitchenItem {
   /// Canonical identity supplied by Food Database when available.
   final String? foodRecordId;
 
-  String get quantityLabel =>
-      '${quantity == quantity.roundToDouble() ? quantity.toInt() : quantity} ${unit.label}';
+  String get quantityLabel => formatQuantity(quantity, unit);
+
+  /// Conservative "running low" hint for Kitchen and Dashboard summaries.
+  bool get isLowStock => switch (unit) {
+        KitchenUnit.count => quantity <= 1,
+        _ => (unit.convert(
+                    quantity,
+                    unit.dimension == UnitDimension.mass
+                        ? KitchenUnit.grams
+                        : KitchenUnit.milliliters) ??
+                double.infinity) <=
+            100,
+      };
+
+  KitchenItem copyWith({
+    String? name,
+    double? quantity,
+    KitchenUnit? unit,
+    StorageArea? area,
+  }) =>
+      KitchenItem(
+        id: id,
+        name: name ?? this.name,
+        quantity: quantity ?? this.quantity,
+        unit: unit ?? this.unit,
+        area: area ?? this.area,
+        foodRecordId: foodRecordId,
+      );
 
   Map<String, Object?> toJson() => {
         'id': id,
