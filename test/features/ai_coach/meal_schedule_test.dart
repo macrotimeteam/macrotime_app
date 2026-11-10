@@ -69,7 +69,7 @@ void main() {
             isMealPlanScheduleAdjustment(message as String, plan), isFalse));
   }
   test(
-      'time patch changes only time; all content/identities and old history stay intact',
+      'time patch changes only time; content, identities and original proposal stay intact',
       () {
     final before = jsonEncode(plan.toJson(includeMealIds: true));
     final updated = plan.applyTimeUpdates(timePatch(plan, {'dinner': '20:00'}),
@@ -148,7 +148,7 @@ void main() {
     await tick();
     expect(h.coach.currentPlan!.meals.last.time, '20:00');
     expect(h.coach.messages.where((m) => m.plan != null).map((m) => m.plan),
-        [old, h.coach.currentPlan]);
+        [h.coach.currentPlan]);
   });
   test('ambiguous clock retains schedule intent; PM reply continues time patch',
       () async {
@@ -235,7 +235,7 @@ void main() {
         h.pending[1].complete(timePatch(old, {'dinner': '20:00'}));
         await tester.pump();
         expect(h.coach.currentPlan!.meals.last.time, '20:00');
-        expect(h.coach.messages.where((m) => m.plan != null).length, 2);
+        expect(h.coach.messages.where((m) => m.plan != null).length, 1);
       }
       await tester.pump(const Duration(minutes: 3));
       expect(h.pending.length, outcome == 'retry' ? 2 : 1);
@@ -268,7 +268,7 @@ void main() {
         .widgetList<MealPlanReview>(
             find.byType(MealPlanReview, skipOffstage: false))
         .toList();
-    expect(reviews.length, 2);
+    expect(reviews.length, 1);
     expect(reviews.where((r) => r.showActions).single.plan,
         same(h.coach.currentPlan));
     await tester.ensureVisible(find.text('Save Meal Plan'));

@@ -108,7 +108,7 @@ void main() {
     });
   }
   test(
-      'new current version keeps breakfast/lunch/snack object identity and old history',
+      'new current version keeps breakfast/lunch/snack identity and supersedes old cards',
       () async {
     final h = AdjustmentHarness();
     addTearDown(h.coach.dispose);
@@ -137,7 +137,7 @@ void main() {
     expect(current.meals.last.id, isNot(original.meals.last.id));
     expect(jsonEncode(original.toJson(includeMealIds: true)), before);
     expect(h.coach.messages.where((m) => m.plan != null).map((m) => m.plan),
-        [original, current]);
+        [current]);
     expect(h.client.prompts, isEmpty);
     expect(h.coach.error, isNull);
     expect(() => current.meals.clear(), throwsUnsupportedError);
@@ -239,8 +239,8 @@ void main() {
     expect(h.payloads[1], h.payloads[0]);
     h.pending[1].complete(replacementsFor(old));
     await tester.pump();
-    expect(h.coach.messages.length, 4);
-    expect(h.coach.messages.where((m) => m.plan != null).length, 2);
+    expect(h.coach.messages.length, 3);
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
     expect(h.coach.error, isNull);
     await tester.pump(const Duration(minutes: 3));
     expect(h.pending.length, 2);
@@ -274,7 +274,7 @@ void main() {
     h.pending[3].complete(replacementsFor(old));
     await tester.pump();
     expect(h.coach.currentPlan, isNot(same(old)));
-    expect(h.coach.messages.length, 4);
+    expect(h.coach.messages.length, 3);
   });
   for (final code in [
     'unauthenticated',
@@ -346,7 +346,7 @@ void main() {
     h.pending[1].complete(replacementsFor(old));
     await tester.pump();
     expect(h.coach.currentPlan!.meals.last.name, 'Roasted chicken with quinoa');
-    expect(h.coach.messages.where((m) => m.plan != null).length, 2);
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
   });
   test('explicit new plan after review remains new generation', () async {
     final h = AdjustmentHarness();

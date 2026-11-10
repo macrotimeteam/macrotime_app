@@ -112,8 +112,8 @@ void main() {
       expect(current.meals.last.id, isNot(original.meals.last.id));
       expect(jsonEncode(original.toJson(includeMealIds: true)), before);
       expect(h.coach.messages.where((m) => m.plan != null).map((m) => m.plan),
-          [original, current]);
-      expect(h.coach.messages.length, 6);
+          [current]);
+      expect(h.coach.messages.length, 5);
       expect(h.coach.pendingAdjustment, isNull);
     });
   }
@@ -315,8 +315,8 @@ void main() {
     }
     h.pending[3].complete(replacementsFor(old));
     await tester.pump();
-    expect(h.coach.messages.length, 6);
-    expect(h.coach.messages.where((m) => m.plan != null).length, 2);
+    expect(h.coach.messages.length, 5);
+    expect(h.coach.messages.where((m) => m.plan != null).length, 1);
     expect(h.coach.pendingAdjustment, isNull);
   });
   test(
@@ -365,9 +365,8 @@ void main() {
         .widgetList<MealPlanReview>(
             find.byType(MealPlanReview, skipOffstage: false))
         .toList();
-    expect(reviews.length, 2);
-    expect(
-        reviews.singleWhere((r) => r.plan.id == old.id).showActions, isFalse);
+    expect(reviews.length, 1);
+    expect(reviews.where((r) => r.plan.id == old.id), isEmpty);
     expect(
         reviews
             .singleWhere((r) => r.plan.id == h.coach.currentPlan!.id)

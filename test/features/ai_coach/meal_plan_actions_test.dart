@@ -122,13 +122,11 @@ void main() {
         .widgetList<MealPlanReview>(
             find.byType(MealPlanReview, skipOffstage: false))
         .toList();
-    expect(reviews.length, 2);
-    expect(
-        reviews.singleWhere((r) => r.plan.id == old.id).showActions, isFalse);
+    expect(reviews.length, 1);
+    expect(reviews.where((r) => r.plan.id == old.id), isEmpty);
     expect(reviews.singleWhere((r) => r.plan.id == current.id).showActions,
         isTrue);
-    expect(tester.state(find.byWidget(reviews.first, skipOffstage: false)),
-        same(oldState));
+    expect(oldState.mounted, isFalse);
     expect(find.text('Adjust Plan'), findsOneWidget);
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tapAction(tester, 'Save Meal Plan');
@@ -277,6 +275,9 @@ void main() {
       await tester
           .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
       h.coach.send('Make dinner vegetarian');
+      await tester.pump();
+      await tester.pump();
+      // The current plan summary may require another lazy-list measurement.
       await tester.pump();
       await tester.pump();
       expect(find.text('Updating your meal plan…'), findsOneWidget);

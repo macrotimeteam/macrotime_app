@@ -16,6 +16,7 @@ class CoachController extends ChangeNotifier {
       {this.contextProvider,
       this.mealPlanService,
       this.mealPlanAdjustmentService,
+      this.planningContextProvider = const DefaultMealPlanningContextProvider(),
       // Covers the backend's 35s provider deadline, then up to two recoveries.
       // 3 * 40s + 0.9s + 1.8s backoff fits inside the 125s logical deadline.
       this.planAttemptTimeout = const Duration(seconds: 40),
@@ -23,6 +24,10 @@ class CoachController extends ChangeNotifier {
       this.timeout = const Duration(seconds: 45)});
   final CoachClient client;
   final MealPlanService? mealPlanService;
+  final MealPlanningContextProvider planningContextProvider;
+  FutureOr<MealPlanningContext>? _planningContext;
+  int? _currentPlanMessageId;
+  int? get currentPlanMessageId => _currentPlanMessageId;
   final MealPlanAdjustmentService? mealPlanAdjustmentService;
   MealPlanPreview? _currentPlan;
   MealPlanPreview? get currentPlan => _currentPlan;
@@ -83,6 +88,7 @@ class CoachController extends ChangeNotifier {
     _adjustmentMessage = null;
     _adjustmentClarification = null;
     _localReply = null;
+    _planningContext = null;
     _adjustmentKind = MealPlanAdjustmentKind.recipe;
     final scheduleEdit = isMealPlanScheduleAdjustment(text, _currentPlan);
     final editing = scheduleEdit || isMealPlanAdjustment(text, _currentPlan);
@@ -204,6 +210,11 @@ class CoachController extends ChangeNotifier {
         if (!_active(request)) return;
         _currentPlan = plan;
         _pendingAdjustment = null;
+        // The plan is a working document: supersede only the old card message.
+        // User requests, clarifications and ordinary assistant chat stay intact.
+        _messages.removeWhere((message) =>
+            message.id == _currentPlanMessageId && message.plan != null);
+        _currentPlanMessageId = _messages.last.id;
         _replace(
             'Meal preview: ${plan.meals.map((meal) => meal.name).join(', ')}',
             CoachMessageState.complete,
@@ -266,10 +277,24 @@ class CoachController extends ChangeNotifier {
             kind: _adjustmentKind,
             cancellation: cancellation);
       }
-      return mealPlanService!.generate(_lastPrompt!,
-          localId: _planId!,
-          currentDate: _planDate!,
-          cancellation: cancellation);
+      // Defaults are synchronous; a future Profile adapter may load asynchronously.
+      // Freeze context once per logical generation, including all retries.
+      final context = _planningContext ??=
+          planningContextProvider.loadMealPlanningContext();
+      Future<MealPlanPreview> generate(MealPlanningContext value) {
+        if (cancellation.cancelled) {
+          throw const CoachFailure('Response stopped. You can retry.');
+        }
+        return mealPlanService!.generate(_lastPrompt!,
+            localId: _planId!,
+            currentDate: _planDate!,
+            context: value,
+            cancellation: cancellation);
+      }
+
+      return context is MealPlanningContext
+          ? generate(context)
+          : context.then(generate);
     }).then((plan) {
       if (!result.isCompleted) result.complete(plan);
     }, onError: (Object error, StackTrace stack) {

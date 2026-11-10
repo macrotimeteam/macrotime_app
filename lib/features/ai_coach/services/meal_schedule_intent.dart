@@ -26,7 +26,8 @@ bool isMealPlanScheduleAdjustment(String input, MealPlanPreview? plan) {
   }
   return RegExp(r'^i\b').hasMatch(text) &&
       !RegExp(r"^i (?:don't|do not|never)\b").hasMatch(text) &&
-      RegExp(r'\b(?:workout|work out|class|meeting|shift)\b').hasMatch(text) &&
+      RegExp(r'\b(?:workout|work out|class|meeting|shift|work)\b')
+          .hasMatch(text) &&
       RegExp(r'\bat\b|\b(?:earlier|later|before|after)\b').hasMatch(text);
 }
 
@@ -123,8 +124,10 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
         question: 'Please request recipe changes and time changes separately.');
   }
   final event =
-      RegExp(r'\b(?:workout|work out|class|meeting)\b|^i\b.*\bshift\b')
+      RegExp(r'\b(?:workout|work out|class|meeting)\b|^i\b.*\b(?:shift|work)\b')
           .hasMatch(text);
+  final workout = RegExp(r'\b(?:workout|work out)\b').hasMatch(text);
+  final originalClock = parseMealTime(message);
   String? clock;
   if (clarification != null &&
       RegExp(r'^\s*(?:am|pm)\s*$', caseSensitive: false)
@@ -138,7 +141,8 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
     clock = (clarification == null ? null : parseMealTime(clarification)) ??
         parseMealTime(message);
   }
-  final direction =
+  if (event && originalClock != null) clock = originalClock;
+  var direction =
       RegExp(r'\b(earlier|later|before|after)\b').firstMatch(text)?.group(1);
   if (event && clock == null) {
     return const MealScheduleResolution(
@@ -168,6 +172,14 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
         })
         .map((m) => m.id)
         .toSet();
+  } else if (slots.isEmpty && event) {
+    // A stated class/meeting/work event targets only actual collisions (±30m).
+    final at = mealTimeMinutes(clock!);
+    targets = plan.meals
+        .where((meal) =>
+            meal.time != null && (mealTimeMinutes(meal.time!) - at).abs() <= 30)
+        .map((meal) => meal.id)
+        .toSet();
   }
   if (targets.isEmpty ||
       plan.meals
@@ -185,10 +197,35 @@ MealScheduleResolution resolveMealSchedule(String message, MealPlanPreview plan,
     return const MealScheduleResolution(
         question: 'What time should that meal be? Please include AM or PM.');
   }
+  String? scheduledTime = event
+      ? (originalClock != null && clarification != null
+          ? parseMealTime(clarification)
+          : null)
+      : clock;
+  if (event && !workout && scheduledTime == null) {
+    final before = direction == 'before' || direction == 'earlier';
+    var at = mealTimeMinutes(clock!) + (before ? -90 : 90);
+    for (final meal in plan.meals
+        .where((meal) => targets.contains(meal.id) && meal.time != null)) {
+      if (direction == 'later' && at <= mealTimeMinutes(meal.time!)) {
+        at = mealTimeMinutes(meal.time!) + 30;
+      }
+      if (direction == 'earlier' && at >= mealTimeMinutes(meal.time!)) {
+        at = mealTimeMinutes(meal.time!) - 30;
+      }
+    }
+    if (at < 0 || at >= 1440) {
+      return const MealScheduleResolution(
+          question: 'What same-day meal time works around that event?');
+    }
+    scheduledTime =
+        '${(at ~/ 60).toString().padLeft(2, '0')}:${(at % 60).toString().padLeft(2, '0')}';
+    direction ??= 'after';
+  }
   return MealScheduleResolution(
       targetIds: targets,
-      time: event ? null : clock,
+      time: scheduledTime,
       eventTime: event ? clock : null,
-      workout: event && RegExp(r'\b(?:workout|work out)\b').hasMatch(text),
+      workout: event && workout,
       direction: direction);
 }

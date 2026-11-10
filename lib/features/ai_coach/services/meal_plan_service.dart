@@ -1,27 +1,36 @@
+import 'dart:async';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/models/meal_plan_adjustment_kind.dart';
 
 /// Future Profile adapter boundary. No Profile repository is read here.
 class MealPlanningContext {
   const MealPlanningContext(
-      {this.calories,
-      this.protein,
-      this.carbs,
-      this.fat,
+      {this.goals = MealPlanningGoals.temporaryDefaults,
+      this.temporaryGoals = true,
       this.preferences = const [],
       this.allergies = const []});
-  final double? calories, protein, carbs, fat;
+  final MealPlanningGoals goals;
+  final bool temporaryGoals;
   final List<String> preferences, allergies;
 }
 
 abstract interface class MealPlanningContextProvider {
-  Future<MealPlanningContext> loadMealPlanningContext();
+  FutureOr<MealPlanningContext> loadMealPlanningContext();
+}
+
+class DefaultMealPlanningContextProvider
+    implements MealPlanningContextProvider {
+  const DefaultMealPlanningContextProvider();
+  @override
+  MealPlanningContext loadMealPlanningContext() => const MealPlanningContext();
 }
 
 abstract interface class MealPlanService {
   Future<MealPlanPreview> generate(String message,
       {required String localId,
       required DateTime currentDate,
+      MealPlanningContext? context,
       MealPlanCancellation? cancellation});
 }
 

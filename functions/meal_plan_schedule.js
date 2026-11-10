@@ -9,7 +9,7 @@ function isScheduleAdjustment(input) {
   if (slot && /^(?:make|eat|i need|i want|can i eat|can (?:breakfast|lunch|dinner|snack) be)\b/.test(command) &&
       /\b(?:at|to|before|after|earlier|later|noon)\b|\b(?:breakfast|lunch|dinner|snack)\s+\d/.test(text)) return true;
   return /^i\b/.test(text) && !/^i (?:don't|do not|never)\b/.test(text) &&
-    /\b(?:workout|work out|class|meeting|shift)\b/.test(text) && /\bat\b|\b(?:earlier|later|before|after)\b/.test(text);
+    /\b(?:workout|work out|class|meeting|shift|work)\b/.test(text) && /\bat\b|\b(?:earlier|later|before|after)\b/.test(text);
 }
 function parseMealTime(input) {
   const matches = [...input.trim().matchAll(/\b(?:noon|midnight|\d{1,2}(?::\d{1,2})?\s*(?:am|pm)?)\b/gi)];
@@ -34,13 +34,15 @@ function resolveSchedule(message, meals, clarification, selectClarification) {
   const text = message.toLowerCase();
   if (!isScheduleAdjustment(message)) return { question: "Which meal time would you like to change?" };
   if (/\b(?:vegetarian|savory|higher protein|lower calorie|replace)\b/.test(text)) return { question: "Please request recipe changes and time changes separately." };
-  const event = /\b(?:workout|work out|class|meeting)\b|^i\b.*\bshift\b/.test(text);
+  const event = /\b(?:workout|work out|class|meeting)\b|^i\b.*\b(?:shift|work)\b/.test(text);
+  const workout = /\b(?:workout|work out)\b/.test(text), originalClock = parseMealTime(message);
   let clock = null;
   if (clarification != null && /^\s*(?:am|pm)\s*$/i.test(clarification)) {
     const originalTimes = [...message.matchAll(/\b\d{1,2}(?::\d{1,2})?\b/g)];
     if (originalTimes.length === 1) clock = parseMealTime(`${originalTimes[0][0]} ${clarification}`);
   } else clock = (clarification == null ? null : parseMealTime(clarification)) || parseMealTime(message);
-  const direction = /\b(earlier|later|before|after)\b/.exec(text)?.[1] || null;
+  if (event && originalClock) clock = originalClock;
+  let direction = /\b(earlier|later|before|after)\b/.exec(text)?.[1] || null;
   if (event && !clock) return { question: "What time is that event? Please include AM or PM." };
   const slots = ["breakfast", "lunch", "dinner", "snack"].filter(slot => new RegExp(`\\b${slot}\\b`).test(text));
   let targets = meals.filter(meal => slots.includes(meal.slot));
@@ -53,11 +55,25 @@ function resolveSchedule(message, meals, clarification, selectClarification) {
       const delta = minutes(meal.time) - at;
       return meal.slot === "snack" ? delta >= -270 && delta <= 0 : delta >= -180 && delta <= 180;
     });
+  } else if (!slots.length && event) {
+    // Match only actual class/meeting/work collisions, within 30 minutes.
+    targets = meals.filter(meal => meal.time != null && Math.abs(minutes(meal.time) - minutes(clock)) <= 30);
   }
   if (!targets.length || new Set(targets.map(meal => meal.date)).size > 1) return { question: "Which meal would you like me to adjust?" };
   if (!event && !clock && (direction == null || /\d|noon|midnight/.test(text))) return { question: "What time should that meal be? Please include AM or PM." };
-  return { targets, time: event ? null : clock, eventTime: event ? clock : null, direction,
-    workout: event && /\b(?:workout|work out)\b/.test(text) };
+  let time = event ? (originalClock && clarification != null ? parseMealTime(clarification) : null) : clock;
+  if (event && !workout && !time) {
+    const before = direction === "before" || direction === "earlier";
+    let at = minutes(clock) + (before ? -90 : 90);
+    for (const meal of targets.filter(meal => meal.time != null)) {
+      if (direction === "later" && at <= minutes(meal.time)) at = minutes(meal.time) + 30;
+      if (direction === "earlier" && at >= minutes(meal.time)) at = minutes(meal.time) - 30;
+    }
+    if (at < 0 || at >= 1440) return { question:"What same-day meal time works around that event?" };
+    time = `${String(Math.floor(at / 60)).padStart(2,"0")}:${String(at % 60).padStart(2,"0")}`;
+    direction ||= "after";
+  }
+  return { targets, time, eventTime: event ? clock : null, direction, workout: event && workout };
 }
 
 function validateTimeUpdates(raw, resolution) {

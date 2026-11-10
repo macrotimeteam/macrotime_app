@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 
 class PreviewIngredient {
   PreviewIngredient.fromJson(Object? raw) {
@@ -78,9 +79,13 @@ class MealPreview {
 
 /// Ephemeral reviewed proposal; never a saved meal or a database record.
 class MealPlanPreview {
-  MealPlanPreview._(this.id, List<MealPreview> items)
+  MealPlanPreview._(this.id, List<MealPreview> items,
+      {required this.goals, required this.temporaryGoals})
       : meals = List.unmodifiable(items);
-  MealPlanPreview.fromJson(Object? raw, {required this.id}) {
+  MealPlanPreview.fromJson(Object? raw,
+      {required this.id,
+      this.goals = MealPlanningGoals.temporaryDefaults,
+      this.temporaryGoals = true}) {
     if (utf8.encode(jsonEncode(raw)).length > 128000) {
       throw const FormatException('Response too large');
     }
@@ -95,6 +100,15 @@ class MealPlanPreview {
     ]);
   }
   final String id;
+  final MealPlanningGoals goals;
+  final bool temporaryGoals;
+
+  /// Always derived from validated meals. Provider-supplied totals are ignored.
+  Map<String, double> get totals => Map.unmodifiable({
+        for (final key in MealNutrition.macros)
+          key: meals.fold<double>(
+              0, (sum, meal) => sum + meal.nutrition.values[key]!),
+      });
   late final List<MealPreview> meals;
   Map<String, Object?> toJson({bool includeMealIds = false}) => {
         'schemaVersion': 1,
@@ -151,7 +165,8 @@ class MealPlanPreview {
       throw const FormatException('Incomplete adjustment');
     }
     final updated = MealPlanPreview._(
-        newId, meals.map((meal) => replacements[meal.id] ?? meal).toList());
+        newId, meals.map((meal) => replacements[meal.id] ?? meal).toList(),
+        goals: goals, temporaryGoals: temporaryGoals);
     // The combined result must still satisfy the original plan size/schema limits.
     MealPlanPreview.fromJson(updated.toJson(), id: newId);
     return updated;
@@ -196,7 +211,9 @@ class MealPlanPreview {
             .map((meal) => times.containsKey(meal.id)
                 ? MealPreview._retimed(meal, times[meal.id]!)
                 : meal)
-            .toList());
+            .toList(),
+        goals: goals,
+        temporaryGoals: temporaryGoals);
     MealPlanPreview.fromJson(updated.toJson(), id: newId);
     return updated;
   }

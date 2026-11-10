@@ -4,6 +4,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
@@ -15,20 +16,26 @@ class FakeMealPlans implements MealPlanService {
   final requests = <({String message, String localId, DateTime date})>[];
   final pending = <Completer<MealPlanPreview>>[];
   final cancellations = <MealPlanCancellation?>[];
+  final contexts = <MealPlanningContext?>[];
   @override
   Future<MealPlanPreview> generate(String message,
       {required String localId,
       required DateTime currentDate,
+      MealPlanningContext? context,
       MealPlanCancellation? cancellation}) {
     cancellations.add(cancellation);
+    contexts.add(context);
     requests.add((message: message, localId: localId, date: currentDate));
     final result = Completer<MealPlanPreview>();
     pending.add(result);
     return result.future;
   }
 
-  void complete(int index) => pending[index].complete(
-      MealPlanPreview.fromJson(planFixture(), id: requests[index].localId));
+  void complete(int index) =>
+      pending[index].complete(MealPlanPreview.fromJson(planFixture(),
+          id: requests[index].localId,
+          goals: contexts[index]?.goals ?? MealPlanningGoals.temporaryDefaults,
+          temporaryGoals: contexts[index]?.temporaryGoals ?? true));
 }
 
 void main() {
@@ -190,7 +197,8 @@ void main() {
     expect(payload, {
       'schemaVersion': 1,
       'message': 'plan my meals today',
-      'currentDate': '2026-12-31'
+      'currentDate': '2026-12-31',
+      'goals': MealPlanningGoals.temporaryDefaults.toJson()
     });
     expect(plan.meals.first.id, 'stable-0');
   });
@@ -243,11 +251,11 @@ void main() {
       'future boundaries exist without production repository imports or destination writes',
       () {
     const context = MealPlanningContext(
-        calories: 2200,
-        protein: 150,
+        goals: MealPlanningGoals(
+            calories: 2200, protein: 150, carbs: 220, fat: 70),
         preferences: ['rice'],
         allergies: ['peanut']);
-    expect(context.calories, 2200);
+    expect(context.goals.calories, 2200);
     for (final file in Directory('lib/features/ai_coach')
         .listSync(recursive: true)
         .whereType<File>()

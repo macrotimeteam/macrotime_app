@@ -64,7 +64,8 @@ test("meal preview export uses existing auth/quota/Gemini helpers with no app da
   const api = backend({ status: 200, ok: true, json: async () => ({
     candidates: [{ content: { parts: [{ text: JSON.stringify(fixture) }] } }],
   }) });
-  const data = { schemaVersion: 1, message: "plan my meals tomorrow", currentDate: "2026-11-09" };
+  const data = { schemaVersion: 1, message: "plan my meals tomorrow", currentDate: "2026-11-09",
+    goals:{calories:2000,protein:150,carbs:200,fat:67} };
   await assert.rejects(api.preview({ data }), (error) => error.code === "unauthenticated");
   assert.equal(api.requests.length, 0);
   const result = await api.preview({ auth: { uid: "preview-owner" }, data });

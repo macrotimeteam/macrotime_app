@@ -13,10 +13,10 @@ class AnimatedCoachStatus extends StatefulWidget {
 class _AnimatedCoachStatusState extends State<AnimatedCoachStatus>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 700),
-      lowerBound: .65,
-      upperBound: 1);
+      vsync: this, duration: const Duration(milliseconds: 700));
+  late final Animation<double> _opacity = _pulse.drive(
+      Tween<double>(begin: .65, end: 1)
+          .chain(CurveTween(curve: Curves.easeInOut)));
   bool _reduceMotion = false;
   @override
   void didChangeDependencies() {
@@ -42,7 +42,7 @@ class _AnimatedCoachStatusState extends State<AnimatedCoachStatus>
       liveRegion: true,
       child: FadeTransition(
           key: const ValueKey('planning-text-pulse'),
-          opacity: _pulse,
+          opacity: _opacity,
           child: AnimatedSwitcher(
               duration: _reduceMotion
                   ? Duration.zero

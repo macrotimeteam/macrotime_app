@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
@@ -27,6 +28,7 @@ class FirebaseMealPlanService implements MealPlanService {
   Future<MealPlanPreview> generate(String message,
       {required String localId,
       required DateTime currentDate,
+      MealPlanningContext? context,
       MealPlanCancellation? cancellation}) async {
     void checkCancellation() {
       if (cancellation?.cancelled ?? false) {
@@ -36,15 +38,25 @@ class FirebaseMealPlanService implements MealPlanService {
 
     try {
       checkCancellation();
+      final planning = context ??
+          const DefaultMealPlanningContextProvider().loadMealPlanningContext();
+      final MealPlanningGoals goals;
+      try {
+        goals = MealPlanningGoals.fromJson(planning.goals.toJson());
+      } on FormatException {
+        throw const CoachFailure('Meal planning goals are invalid.');
+      }
       await _prepare();
       checkCancellation();
       final raw = await _transport({
         'schemaVersion': 1,
         'message': message,
-        'currentDate': calendarDate(currentDate)
+        'currentDate': calendarDate(currentDate),
+        'goals': goals.toJson(),
       });
       checkCancellation();
-      return MealPlanPreview.fromJson(raw, id: localId);
+      return MealPlanPreview.fromJson(raw,
+          id: localId, goals: goals, temporaryGoals: planning.temporaryGoals);
     } on CoachFailure {
       rethrow;
     } on FirebaseFunctionsException catch (error) {

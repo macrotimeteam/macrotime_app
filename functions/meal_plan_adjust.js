@@ -95,6 +95,9 @@ JSON: {"schemaVersion":1,"replacements":[{"mealId":"existing target ID","meal":{
 "instructions":["Step one"],"nutrition":{"calories":400,"protein":30,"carbs":40,"fat":12}}}]}.
 Return exactly one replacement per target ID and NO other IDs. Preserve each target's slot/date/time exactly.
 Follow the adjustment (exclude disliked ingredients from every replacement); change only the target meals.
+Preserve each replaced meal's approximate macro contribution using replacementMacroBudgets:
+aim for similar calories/protein/carbs/fat (about 10% variation) unless the user explicitly requests a macro/calorie change.
+Use realistic portions and honor the requested food change first. Never alter fixedMeals to rebalance the day.
 When clarification is supplied, it identifies the target of the ORIGINAL message; preserve all original constraints.
 For example message "I don't like fish" + clarification "black cod" means replace the cod meal with a NON-FISH meal.
 All recipe and nutrition amounts describe ONE serving; required calories in kcal, protein/carbs/fat in g.
@@ -144,7 +147,9 @@ function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parse
     const targetIds = new Set(targets.map((meal) => meal.id));
     const result = await callGemini({ systemInstruction: instruction, jsonResponse: true,
       parts: [{ text: JSON.stringify({ message, ...(clarification == null ? {} : { clarification }), targetMeals: targets,
-        fixedMeals: meals.filter((meal) => !targetIds.has(meal.id)) }) }] });
+        fixedMeals: meals.filter((meal) => !targetIds.has(meal.id)),
+        replacementMacroBudgets: targets.map(meal => ({ mealId:meal.id,
+          ...Object.fromEntries(["calories","protein","carbs","fat"].map(key => [key,meal.nutrition[key]])) })) }) }] });
     try {
       if (typeof result !== "string" || Buffer.byteLength(result, "utf8") > 128000) throw Error("response");
       return validateReplacements(parseJsonObject(result), targets, meals);

@@ -32,6 +32,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   final _inputFocus = FocusNode();
   final _planKeys = <String, GlobalKey>{};
   String? _latestPlan;
+  int _scrollEpoch = 0;
   String? _adjustmentPlanId;
   bool _saving = false;
   bool _dismissedDuringDrag = false;
@@ -134,30 +135,33 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     if (!mounted) return;
     final plan = _coach.messages.isEmpty ? null : _coach.messages.last.plan;
     final newPlan = plan != null && plan.id != _latestPlan;
-    if (newPlan) _latestPlan = plan.id;
+    if (newPlan) {
+      _latestPlan = plan.id;
+      _planKeys.removeWhere((id, _) => id != plan.id);
+    }
     setState(() {});
+    final epoch = ++_scrollEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      if (newPlan) {
-        // Start the reveal at its heading rather than jumping past early meals.
-        final anchor = _planKeys[plan.id]?.currentContext;
-        if (anchor != null) {
-          Scrollable.ensureVisible(anchor);
-        } else {
-          // A long earlier plan can put this lazy list child outside the cache.
-          // Build the new end first, then align its heading on the next layout.
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted || !_scroll.hasClients) return;
-            final builtAnchor = _planKeys[plan.id]?.currentContext;
-            if (builtAnchor != null) Scrollable.ensureVisible(builtAnchor);
-          });
-          WidgetsBinding.instance.scheduleFrame();
-        }
-      } else {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
+      _positionConversation(epoch, planId: newPlan ? plan.id : null);
     });
+  }
+
+  void _positionConversation(int epoch, {String? planId, int layouts = 3}) {
+    if (!mounted || !_scroll.hasClients || epoch != _scrollEpoch) return;
+    final anchor = planId == null ? null : _planKeys[planId]?.currentContext;
+    if (anchor != null) {
+      Scrollable.ensureVisible(anchor);
+      return;
+    }
+    // Lazy list extents can change while a tall plan and the next bubble are
+    // measured. Follow the end for a bounded number of layouts, then align a
+    // new plan at its heading. A newer response invalidates these callbacks.
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    if (layouts > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) =>
+          _positionConversation(epoch, planId: planId, layouts: layouts - 1));
+      WidgetsBinding.instance.scheduleFrame();
+    }
   }
 
   void _send() {
