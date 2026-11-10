@@ -4,6 +4,8 @@ import 'package:macro_time/features/ai_coach/models/coach_context.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/models/pending_meal_plan_adjustment.dart';
+import 'package:macro_time/features/ai_coach/models/meal_plan_adjustment_kind.dart';
+import 'package:macro_time/features/ai_coach/services/meal_schedule_intent.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/meal_planning_intent.dart';
@@ -29,6 +31,9 @@ class CoachController extends ChangeNotifier {
   PendingMealPlanAdjustment? _pendingAdjustment;
   PendingMealPlanAdjustment? get pendingAdjustment => _pendingAdjustment;
   String? _adjustmentMessage, _adjustmentClarification;
+  MealPlanAdjustmentKind _adjustmentKind = MealPlanAdjustmentKind.recipe;
+  bool get scheduling =>
+      adjusting && _adjustmentKind == MealPlanAdjustmentKind.schedule;
   bool get adjusting => planning && _adjustmentBase != null;
   String? _localReply;
   DateTime? _planDate;
@@ -78,7 +83,9 @@ class CoachController extends ChangeNotifier {
     _adjustmentMessage = null;
     _adjustmentClarification = null;
     _localReply = null;
-    final editing = isMealPlanAdjustment(text, _currentPlan);
+    _adjustmentKind = MealPlanAdjustmentKind.recipe;
+    final scheduleEdit = isMealPlanScheduleAdjustment(text, _currentPlan);
+    final editing = scheduleEdit || isMealPlanAdjustment(text, _currentPlan);
     final newPlan = isMealPlanningRequest(text) && !editing;
     final pending = _pendingAdjustment;
     if (pending != null && abandonsMealAdjustment(text)) {
@@ -86,23 +93,40 @@ class CoachController extends ChangeNotifier {
       _localReply = 'Okay, your meal plan is unchanged.';
     } else if (newPlan || (!editing && isMealAdjustmentQuestion(text))) {
       _pendingAdjustment = null;
-    } else if (pending != null && identical(pending.basePlan, _currentPlan)) {
+    } else if (pending != null &&
+        identical(pending.basePlan, _currentPlan) &&
+        (!editing ||
+            pending.kind ==
+                (scheduleEdit
+                    ? MealPlanAdjustmentKind.schedule
+                    : MealPlanAdjustmentKind.recipe))) {
       _adjustmentBase = pending.basePlan;
       _adjustmentMessage = pending.originalRequest;
       _adjustmentClarification = text;
+      _adjustmentKind = pending.kind;
     } else if (editing) {
       _pendingAdjustment = null;
       _adjustmentBase = _currentPlan;
       _adjustmentMessage = text;
+      _adjustmentKind = scheduleEdit
+          ? MealPlanAdjustmentKind.schedule
+          : MealPlanAdjustmentKind.recipe;
     }
     if (_adjustmentBase != null) {
-      final targets = mealAdjustmentTargets(
-          _adjustmentMessage!, _adjustmentBase!,
-          clarification: _adjustmentClarification);
-      if (targets.isEmpty) {
+      final schedule = _adjustmentKind == MealPlanAdjustmentKind.schedule
+          ? resolveMealSchedule(_adjustmentMessage!, _adjustmentBase!,
+              clarification: _adjustmentClarification)
+          : null;
+      final targets = schedule?.targetIds ??
+          mealAdjustmentTargets(_adjustmentMessage!, _adjustmentBase!,
+              clarification: _adjustmentClarification);
+      if (targets.isEmpty || (schedule != null && !schedule.ready)) {
         _pendingAdjustment = PendingMealPlanAdjustment(
-            basePlan: _adjustmentBase!, originalRequest: _adjustmentMessage!);
-        _localReply = 'Which meal would you like me to adjust?';
+            basePlan: _adjustmentBase!,
+            originalRequest: _adjustmentMessage!,
+            kind: _adjustmentKind);
+        _localReply =
+            schedule?.question ?? 'Which meal would you like me to adjust?';
       } else {
         // The accepted request is frozen in the active snapshot for retries.
         _pendingAdjustment = null;
@@ -159,8 +183,11 @@ class CoachController extends ChangeNotifier {
         () => _fail(request,
             _planning ? _planFailure : 'Coach took too long. Please retry.'));
     if (_planning) {
-      status =
-          adjusting ? 'Updating your meal plan…' : 'Planning your meals...';
+      status = scheduling
+          ? 'Adjusting your meal times…'
+          : adjusting
+              ? 'Updating your meal plan…'
+              : 'Planning your meals...';
     }
     notifyListeners();
     if (_planning) {
@@ -236,6 +263,7 @@ class CoachController extends ChangeNotifier {
         return service.adjust(_adjustmentBase!, _adjustmentMessage!,
             localId: _planId!,
             clarification: _adjustmentClarification,
+            kind: _adjustmentKind,
             cancellation: cancellation);
       }
       return mealPlanService!.generate(_lastPrompt!,

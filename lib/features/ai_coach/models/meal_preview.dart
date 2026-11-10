@@ -26,6 +26,17 @@ class PreviewIngredient {
 }
 
 class MealPreview {
+  MealPreview._retimed(MealPreview previous, String updatedTime)
+      : id = previous.id {
+    name = previous.name;
+    slot = previous.slot;
+    date = previous.date;
+    time = updatedTime;
+    serving = previous.serving;
+    ingredients = previous.ingredients;
+    instructions = previous.instructions;
+    nutrition = previous.nutrition;
+  }
   MealPreview.fromJson(Object? raw, {required this.id}) {
     final map = planObject(raw);
     name = planText(map['name'], 160);
@@ -112,7 +123,8 @@ class MealPlanPreview {
       throw const FormatException('Invalid adjustment version or size');
     }
     final root = planObject(raw);
-    if (root['schemaVersion'] != 1 ||
+    if (root.containsKey('timeUpdates') ||
+        root['schemaVersion'] != 1 ||
         targetIds.isEmpty ||
         !targetIds.every((id) => meals.any((meal) => meal.id == id))) {
       throw const FormatException('Invalid adjustment targets');
@@ -141,6 +153,50 @@ class MealPlanPreview {
     final updated = MealPlanPreview._(
         newId, meals.map((meal) => replacements[meal.id] ?? meal).toList());
     // The combined result must still satisfy the original plan size/schema limits.
+    MealPlanPreview.fromJson(updated.toJson(), id: newId);
+    return updated;
+  }
+
+  /// A schedule patch cannot supply any recipe fields. Retimed meals reuse
+  /// ingredient/instruction/nutrition objects and identity; history is immutable.
+  MealPlanPreview applyTimeUpdates(Object? raw,
+      {required String newId, required Set<String> targetIds}) {
+    final root = planObject(raw);
+    if (newId == id ||
+        root['schemaVersion'] != 1 ||
+        root.keys
+            .any((key) => !['schemaVersion', 'timeUpdates'].contains(key)) ||
+        utf8.encode(jsonEncode(raw)).length > 128000 ||
+        targetIds.isEmpty ||
+        !targetIds.every((id) => meals.any((meal) => meal.id == id))) {
+      throw const FormatException('Invalid time patch');
+    }
+    final times = <String, String>{};
+    for (final rawEntry in planList(root['timeUpdates'], meals.length)) {
+      final entry = planObject(rawEntry);
+      if (entry.keys.length != 2 ||
+          entry.keys.any((key) => !['mealId', 'time'].contains(key))) {
+        throw const FormatException('Time patches cannot change recipes');
+      }
+      final id = planText(entry['mealId'], 200),
+          time = planText(entry['time'], 5);
+      if (!targetIds.contains(id) ||
+          times.containsKey(id) ||
+          !RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$').hasMatch(time)) {
+        throw const FormatException('Invalid time update');
+      }
+      times[id] = time;
+    }
+    if (times.length != targetIds.length) {
+      throw const FormatException('Incomplete time update');
+    }
+    final updated = MealPlanPreview._(
+        newId,
+        meals
+            .map((meal) => times.containsKey(meal.id)
+                ? MealPreview._retimed(meal, times[meal.id]!)
+                : meal)
+            .toList());
     MealPlanPreview.fromJson(updated.toJson(), id: newId);
     return updated;
   }

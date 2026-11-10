@@ -1,9 +1,13 @@
 "use strict";
 
 const { validatePlan } = require("./meal_plan_preview");
+const { isScheduleAdjustment, resolveSchedule, generateTimeUpdates } = require("./meal_plan_schedule");
 
-// Ephemeral contract: {schemaVersion:1,message,clarification?:string,currentPlan:{schemaVersion:1,
-// meals:[{id,...previewMeal}]}} -> {schemaVersion:1,replacements:[{mealId,meal}]}.
+// Ephemeral request: {schemaVersion:1,kind?:"recipe"|"schedule",message,
+// clarification?:string,currentPlan:{schemaVersion:1,meals:[{id,...previewMeal}]}}.
+// Missing kind retains recipe compatibility. Responses are mutually exclusive:
+// {schemaVersion:1,replacements:[{mealId,meal}]} OR
+// {schemaVersion:1,timeUpdates:[{mealId,time:"HH:mm"}]}.
 // IDs are caller-local review identities, never database paths. No app data
 // dependencies are accepted here; only the existing quota helper may write.
 function normalize(value) {
@@ -64,7 +68,7 @@ function validateCurrentPlan(raw) {
   });
 }
 function validateReplacements(raw, targets, currentMeals) {
-  if (!raw || raw.schemaVersion !== 1 ||
+  if (!raw || Object.hasOwn(raw, "timeUpdates") || raw.schemaVersion !== 1 ||
       Buffer.byteLength(JSON.stringify(raw), "utf8") > 128000 ||
       !Array.isArray(raw.replacements) || raw.replacements.length !== targets.length ||
       !targets.length || raw.replacements.length > 12) throw Error("replacements");
@@ -104,23 +108,39 @@ Keep JSON under 128000 UTF-8 bytes. No app actions, saved claims, hidden reasoni
 function createMealPlanAdjust({ requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError }) {
   return async (request) => {
     const uid = requireAuth(request);
-    let message, clarification, meals, targets;
+    let message, clarification, meals, targets, schedule;
     try {
       const data = request.data;
       if (!data || data.schemaVersion !== 1 || typeof data.message !== "string" ||
           !data.message.trim() || data.message.length > 4000) throw Error("request");
       message = data.message.trim();
+      if (data.kind != null && !["recipe", "schedule"].includes(data.kind)) throw Error("kind");
       if (data.clarification != null) {
         if (typeof data.clarification !== "string" || !data.clarification.trim() || data.clarification.length > 4000) throw Error("clarification");
         clarification = data.clarification.trim();
       }
       meals = validateCurrentPlan(data.currentPlan);
-      targets = selectTargets(message, meals, clarification);
-      if (!targets.length) throw Error("ambiguous");
+      if (data.kind === "schedule") {
+        schedule = resolveSchedule(message, meals, clarification, clarificationTargets);
+        if (schedule.question) throw Error("ambiguous schedule");
+      } else {
+        if (isScheduleAdjustment(message)) throw Error("schedule requires time-only contract");
+        targets = selectTargets(message, meals, clarification);
+        if (!targets.length) throw Error("ambiguous");
+      }
     } catch (_) {
       throw new HttpsError("invalid-argument", "Choose a meal or ingredient in your current plan to adjust.");
     }
     await enforceRateLimit(uid, "ai");
+    if (schedule) {
+      try {
+        return await generateTimeUpdates(schedule, message, clarification, callGemini, parseJsonObject);
+      } catch (error) {
+        // Provider/auth/quota errors retain their existing nonretryable codes.
+        if (error instanceof HttpsError) throw error;
+        throw new HttpsError("internal", "Coach returned an unreadable schedule update. Please retry.", { reason: "unreadable-response" });
+      }
+    }
     const targetIds = new Set(targets.map((meal) => meal.id));
     const result = await callGemini({ systemInstruction: instruction, jsonResponse: true,
       parts: [{ text: JSON.stringify({ message, ...(clarification == null ? {} : { clarification }), targetMeals: targets,

@@ -2,6 +2,7 @@ import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
 import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
+import 'package:macro_time/features/ai_coach/widgets/animated_coach_status.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
@@ -274,16 +275,16 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                 CoachMessageState.pending)
                                               if (_coach.planning)
                                                 PlanningStatus(
+                                                    scheduling:
+                                                        _coach.scheduling,
                                                     adjusting: _coach.adjusting,
                                                     recovery:
                                                         _coach.planningRecovery)
                                               else
-                                                Semantics(
-                                                    liveRegion: true,
-                                                    child: Text(message
-                                                            .text.isEmpty
+                                                AnimatedCoachStatus(
+                                                    message.text.isEmpty
                                                         ? _coach.status
-                                                        : 'Receiving answer…')),
+                                                        : 'Receiving answer…'),
                                             if (message.role ==
                                                     CoachRole.assistant &&
                                                 message.state ==

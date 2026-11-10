@@ -1,0 +1,43 @@
+{
+  "times": [
+    ["7 pm", "19:00"], ["7pm", "19:00"], ["7:00 pm", "19:00"],
+    ["19:00", "19:00"], ["8:15 PM", "20:15"], ["1 PM", "13:00"],
+    ["noon", "12:00"], ["midnight", "00:00"], ["08:30", "08:30"],
+    ["12 AM", "00:00"], ["12 PM", "12:00"], ["00:30", "00:30"],
+    ["12:30", null], ["6:30", null], ["8", null], ["25:00", null],
+    ["8:60 pm", null], ["0 pm", null], ["13 pm", null], ["7pm and 8pm", null]
+  ],
+  "requests": [
+    {"message":"Move dinner to 8 PM","slots":["dinner"],"time":"20:00"},
+    {"message":"Move my snack to 4 pm","slots":["snack"],"time":"16:00"},
+    {"message":"Eat lunch at 1 PM","slots":["lunch"],"time":"13:00"},
+    {"message":"I need lunch at 1 PM","slots":["lunch"],"time":"13:00"},
+    {"message":"Make breakfast 08:30","slots":["breakfast"],"time":"08:30"},
+    {"message":"Move dinner to 8","question":true},
+    {"message":"Move dinner to 8","clarification":"PM","slots":["dinner"],"time":"20:00"},
+    {"message":"Can I eat lunch at 1?","clarification":"pm","slots":["lunch"],"time":"13:00"},
+    {"message":"Make my snack 5:30","clarification":"5:30 PM","slots":["snack"],"time":"17:30"},
+    {"message":"I workout at 7 pm","slots":["snack","dinner"],"eventTime":"19:00"},
+    {"message":"I work out at 7pm","slots":["snack","dinner"],"eventTime":"19:00"},
+    {"message":"I have a workout at 6:30","question":true},
+    {"message":"I have a workout at 6:30","clarification":"pm","slots":["snack","dinner"],"eventTime":"18:30"},
+    {"message":"I have class at 6 so move dinner later","clarification":"6 pm","slots":["dinner"],"eventTime":"18:00"},
+    {"message":"Can dinner be after my workout?","question":true},
+    {"message":"Can dinner be after my workout?","clarification":"7pm","slots":["dinner"],"eventTime":"19:00"},
+    {"message":"Shift breakfast earlier","slots":["breakfast"]},
+    {"message":"Move the snack earlier","slots":["snack"]},
+    {"message":"Move dinner to noon","slots":["dinner"],"time":"12:00"},
+    {"message":"Move dinner to 25:00","question":true},
+    {"message":"Make dinner vegetarian at 8pm","question":true}
+  ],
+  "chat": [
+    "What should I eat before a workout?",
+    "How long should I wait after eating to exercise?",
+    "Is 7 PM too late to eat?",
+    "How much protein should I eat after working out?",
+    "How much protein should I eat after a workout?",
+    "Make dinner vegetarian",
+    "Make lunch higher protein with 30g protein",
+    "I don't like salmon"
+  ]
+}

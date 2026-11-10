@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/meal_plan_adjustment_kind.dart';
+import 'package:macro_time/features/ai_coach/services/meal_schedule_intent.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_meal_plan_service.dart';
@@ -26,6 +28,7 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
   Future<MealPlanPreview> adjust(MealPlanPreview currentPlan, String message,
       {required String localId,
       String? clarification,
+      MealPlanAdjustmentKind kind = MealPlanAdjustmentKind.recipe,
       MealPlanCancellation? cancellation}) async {
     void checkCancellation() {
       if (cancellation?.cancelled ?? false) {
@@ -42,10 +45,16 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
         throw const CoachFailure(
             'Send a short meal adjustment and clarification.');
       }
-      final targets = mealAdjustmentTargets(message, currentPlan,
-          clarification: clarification);
-      if (targets.isEmpty) {
-        throw const CoachFailure('Which meal would you like me to adjust?');
+      final schedule = kind == MealPlanAdjustmentKind.schedule
+          ? resolveMealSchedule(message, currentPlan,
+              clarification: clarification)
+          : null;
+      final targets = schedule?.targetIds ??
+          mealAdjustmentTargets(message, currentPlan,
+              clarification: clarification);
+      if (targets.isEmpty || (schedule != null && !schedule.ready)) {
+        throw CoachFailure(
+            schedule?.question ?? 'Which meal would you like me to adjust?');
       }
       await _prepare();
       checkCancellation();
@@ -53,9 +62,15 @@ class FirebaseMealPlanAdjustmentService implements MealPlanAdjustmentService {
         'schemaVersion': 1,
         'message': message,
         if (clarification != null) 'clarification': clarification,
+        if (kind == MealPlanAdjustmentKind.schedule) 'kind': 'schedule',
         'currentPlan': currentPlan.toJson(includeMealIds: true),
       });
       checkCancellation();
+      if (schedule != null) {
+        schedule.validateTimes(raw, currentPlan);
+        return currentPlan.applyTimeUpdates(raw,
+            newId: localId, targetIds: targets);
+      }
       return currentPlan.applyReplacements(raw,
           newId: localId, targetIds: targets);
     } on CoachFailure {

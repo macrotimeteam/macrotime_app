@@ -1,13 +1,23 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:macro_time/core/theme/app_colors.dart';
-import 'package:macro_time/core/theme/app_fonts.dart';
+import 'package:macro_time/features/ai_coach/widgets/animated_coach_status.dart';
 
 /// Product status copy only; never model thoughts or a claim of server progress.
 class PlanningStatus extends StatefulWidget {
-  const PlanningStatus({super.key, this.recovery = 0, this.adjusting = false});
+  const PlanningStatus(
+      {super.key,
+      this.recovery = 0,
+      this.adjusting = false,
+      this.scheduling = false});
   final int recovery;
   final bool adjusting;
+  final bool scheduling;
+  static const scheduleMessages = [
+    'Adjusting your meal times…',
+    'Checking your schedule…',
+    'Timing meals around your day…',
+    'Finishing your schedule update…',
+  ];
   static const adjustmentMessages = [
     'Updating your meal plan…',
     'Finding a replacement…',
@@ -27,18 +37,10 @@ class PlanningStatus extends StatefulWidget {
   State<PlanningStatus> createState() => _PlanningStatusState();
 }
 
-class _PlanningStatusState extends State<PlanningStatus>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-      vsync: this,
-      // 700ms in each direction: one complete pulse takes 1.4 seconds.
-      duration: const Duration(milliseconds: 700),
-      lowerBound: .65,
-      upperBound: 1);
+class _PlanningStatusState extends State<PlanningStatus> {
   late final Timer _rotation;
   int _index = 0;
   bool _showRecovery = false;
-  bool _reduceMotion = false;
 
   @override
   void initState() {
@@ -52,22 +54,11 @@ class _PlanningStatusState extends State<PlanningStatus>
     });
   }
 
-  List<String> get _messages => widget.adjusting
-      ? PlanningStatus.adjustmentMessages
-      : PlanningStatus.messages;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _reduceMotion = MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context);
-    if (_reduceMotion) {
-      _pulse.stop();
-      _pulse.value = 1;
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat(reverse: true);
-    }
-  }
+  List<String> get _messages => widget.scheduling
+      ? PlanningStatus.scheduleMessages
+      : widget.adjusting
+          ? PlanningStatus.adjustmentMessages
+          : PlanningStatus.messages;
 
   @override
   void didUpdateWidget(covariant PlanningStatus oldWidget) {
@@ -80,33 +71,18 @@ class _PlanningStatusState extends State<PlanningStatus>
   @override
   void dispose() {
     _rotation.cancel();
-    _pulse.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final text = _showRecovery
-        ? (widget.adjusting
-            ? 'Refining your meal update…'
-            : 'Refining your meal plan…')
+        ? (widget.scheduling
+            ? 'Refining your meal times…'
+            : widget.adjusting
+                ? 'Refining your meal update…'
+                : 'Refining your meal plan…')
         : _messages[_index];
-    return Semantics(
-        liveRegion: true,
-        child: FadeTransition(
-            key: const ValueKey('planning-text-pulse'),
-            opacity: _pulse,
-            child: AnimatedSwitcher(
-                duration: _reduceMotion
-                    ? Duration.zero
-                    : const Duration(milliseconds: 220),
-                layoutBuilder: (child, previous) => Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [...previous, if (child != null) child]),
-                transitionBuilder: (child, animation) =>
-                    FadeTransition(opacity: animation, child: child),
-                child: Text(text,
-                    key: ValueKey(text),
-                    style: AppFonts.body.copyWith(color: AppColors.pine)))));
+    return AnimatedCoachStatus(text);
   }
 }

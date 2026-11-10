@@ -1,4 +1,5 @@
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/meal_plan_adjustment_kind.dart';
 
 /// Future Profile adapter boundary. No Profile repository is read here.
 class MealPlanningContext {
@@ -25,11 +26,13 @@ abstract interface class MealPlanService {
 }
 
 abstract interface class MealPlanAdjustmentService {
-  /// [message] is the original edit; [clarification] only identifies its target.
-  /// Both stay separate so an exclusion such as fish is never lost on retry.
+  /// [message] is the original edit; [clarification] resolves its target/time.
+  /// [kind] selects recipe replacements or strict time patches; neither saves.
+  /// Context stays separate so constraints are never lost on retry.
   Future<MealPlanPreview> adjust(MealPlanPreview currentPlan, String message,
       {required String localId,
       String? clarification,
+      MealPlanAdjustmentKind kind = MealPlanAdjustmentKind.recipe,
       MealPlanCancellation? cancellation});
 }
 
