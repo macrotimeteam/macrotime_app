@@ -10,6 +10,7 @@ import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/main.dart' as app;
 
+import 'support/empty_preferences.dart';
 import 'support/load_app_fonts.dart';
 import 'support/meal_log_directory.dart';
 
@@ -31,7 +32,7 @@ const _messages = [
   'Your nutrition, at a glance.',
   'How can I help?',
   'No meals logged for this date.',
-  'Kitchen & Grocery coming soon',
+  'Your kitchen is ready',
   'Food Preferences',
 ];
 
@@ -51,6 +52,7 @@ Finder _destination(int index) => find.byWidgetPredicate(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  setUp(useEmptyPreferences);
 
   testWidgets('startup opens the five-tab shell directly in portrait', (
     tester,
@@ -204,6 +206,17 @@ void main() {
                       of: find.byType(MealLogScreen),
                       matching: find.byType(Scrollable))
                   .first);
+        } else if (index == 3) {
+          await tester.scrollUntilVisible(
+            message,
+            120,
+            scrollable: find
+                .descendant(
+                  of: find.byType(KitchenScreen),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
         } else {
           await tester.ensureVisible(message);
         }

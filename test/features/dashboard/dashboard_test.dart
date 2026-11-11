@@ -8,6 +8,7 @@ import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
+import '../../support/empty_preferences.dart';
 import '../../support/meal_log_directory.dart';
 
 Future<void> _pumpApp(WidgetTester tester) async {
@@ -19,6 +20,7 @@ Future<void> _pumpApp(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(useEmptyPreferences);
   test('unknown nutrition stays unknown and over-goal progress is bounded', () {
     const unknown = NutrientSummary('Calories', null, 2200, 'kcal');
     expect(unknown.progress, isNull);
