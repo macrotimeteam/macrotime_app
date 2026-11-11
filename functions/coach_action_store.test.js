@@ -1,0 +1,83 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { createActionStore, digest } = require("./coach_action_store");
+function database(initial = {}) {
+  const values = new Map(Object.entries(initial)), reads = [], writes = [];
+  const snap = path => ({ data: () => structuredClone(values.get(path)) });
+  const collection = path => ({
+    doc: id => ({ path: `${path}/${id}`, collection: name => collection(`${path}/${id}/${name}`),
+      get: async () => { reads.push(`${path}/${id}`); return snap(`${path}/${id}`); } }),
+    limit: limit => ({ get: async () => {
+      reads.push(path);
+      return { docs: [...values].filter(([key]) => key.startsWith(`${path}/`) && key.split('/').length === path.split('/').length + 1)
+        .slice(0, limit).map(([key, value]) => ({ id: key.split('/').at(-1), data: () => structuredClone(value) })) };
+    } }),
+  });
+  const db = { collection,
+    runTransaction: async callback => {
+      const pending = [];
+      const result = await callback({ get: async ref => { reads.push(ref.path); return snap(ref.path); },
+        set: (ref, value) => pending.push([ref.path, structuredClone(value)]) });
+      pending.forEach(([path, value]) => { values.set(path, { ...values.get(path), ...value }); writes.push(path); });
+      return result;
+    } };
+  return { db, values, reads, writes, store: createActionStore(() => db) };
+}
+const food = { fdcId: 1, name: "Chicken" }, nutrition = { calories: 165, protein: 31, carbs: 0, fat: 3.6 };
+const log = () => ({ index: 0, food, nutrition, grams: 100, date: "2026-11-10", slot: "lunch" });
+test("owner context reads exactly that user's profile/goals/inventory/log, never demo or other owners", async () => {
+  const api = database({
+    'users/owner/profile/food_preferences': { allergies: ['peanut'], dietaryPreferences: [], likes: ['rice'], dislikes: [], allergiesEstablished: true },
+    'users/owner/profile/nutrition_goals': { calories: 2000, protein: 150, carbs: 200, fat: 67 },
+    'users/owner/kitchen/one': { name: 'rice', quantity: '2 bags', weightGrams: 450 },
+    'users/victim/profile/food_preferences': { allergies: ['PRIVATE'] },
+    'users/victim/meal_logs/2026-11-10': { entries: { lunch: [{ name: 'PRIVATE' }] } },
+    'users/owner/meal_logs/2026-11-10': { entries: { lunch: [{ name: 'Chicken', portion: '100 g', ...nutrition }] } },
+  });
+  const context = await api.store.context('owner', '2026-11-10');
+  assert.deepEqual(context.profile.allergies, ['peanut']);
+  assert.equal(context.goals.calories, 2000); assert.equal(context.nutrition.consumed.protein, 31);
+  assert.equal(context.inventory[0].name, 'rice');
+  assert.equal(context.inventory[0].weightGrams, 450);
+  assert.ok(api.reads.every(path => path.startsWith('users/owner/')));
+  assert.doesNotMatch(JSON.stringify(context), /PRIVATE/);
+});
+test("malformed safety profile fails closed instead of dropping an allergy", async () => {
+  const api = database({ 'users/owner/profile/food_preferences': { allergies: 'peanut' } });
+  await assert.rejects(api.store.context('owner', '2026-11-10'));
+});
+test("logging and receipt commit atomically, preserve existing entries, and retries do not duplicate", async () => {
+  const api = database({ 'users/owner/meal_logs/2026-11-10': { entries: { breakfast: [{ name: 'Oats' }], lunch: [{ name: 'Salad' }] } } });
+  const result = { message: 'Logged chicken', planChanged: false };
+  assert.deepEqual(await api.store.commit('owner', 'turn-1', 'fingerprint', [log()], result), result);
+  const saved = api.values.get('users/owner/meal_logs/2026-11-10');
+  assert.deepEqual(saved.entries.breakfast, [{ name: 'Oats' }]);
+  assert.equal(saved.entries.lunch.length, 2);
+  assert.deepEqual(saved.entries.lunch[1], { id: 'coach-turn-1-0', name: 'Chicken', portion: '100 g', period: 'lunch', ...nutrition,
+    source: 'USDA FoodData Central', fdcId: 1, grams: 100 });
+  await api.store.commit('owner', 'turn-1', 'fingerprint', [log()], result);
+  assert.equal(api.values.get('users/owner/meal_logs/2026-11-10').entries.lunch.length, 2);
+  assert.deepEqual(await api.store.cached('owner', 'turn-1', 'fingerprint'), result);
+  assert.ok(api.writes.every(path => path.startsWith('users/owner/') || path.startsWith('ai_usage/owner/')));
+  assert.equal(await api.store.cached('victim', 'turn-1', 'fingerprint'), null);
+  await assert.rejects(api.store.cached('owner', 'turn-1', 'changed-request'));
+});
+test("failed multi-date transaction leaves every log and receipt unchanged", async () => {
+  const api = database({ 'users/owner/meal_logs/2026-11-11': { entries: { lunch: {} } } });
+  const before = structuredClone([...api.values]);
+  await assert.rejects(api.store.commit('owner', 'turn-1', 'fingerprint', [log(), { ...log(), index: 1, date: '2026-11-11' }], {}));
+  assert.deepEqual([...api.values], before); assert.deepEqual(api.writes, []);
+});
+test("draft/chat turns write neither logs nor idempotency documents", async () => {
+  const api = database(); await api.store.commit('owner', 'turn', 'digest', [], { message: 'hello' });
+  assert.deepEqual(api.writes, []);
+});
+test("action request receipts explicitly deny all direct client access", () => {
+  const rules = fs.readFileSync(require.resolve('../firestore.rules'), 'utf8');
+  assert.match(rules, /match \/coach_turns\/\{requestId\}\s*\{\s*allow read, write: if false;/);
+  assert.match(rules, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
+});
+test("request fingerprint binds all arguments, not just the id", () => {
+  assert.notEqual(digest({ message: 'log', grams: 100 }), digest({ message: 'log', grams: 200 }));
+});

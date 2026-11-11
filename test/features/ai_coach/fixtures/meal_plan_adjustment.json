@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "meals": [
+    {
+      "name": "Berry Almond Oatmeal",
+      "slot": "breakfast",
+      "date": "2026-11-10",
+      "time": "08:00",
+      "serving": "1 bowl",
+      "ingredients": [
+        {
+          "name": "oats",
+          "amount": 200,
+          "unit": "g",
+          "preparation": "plain"
+        },
+        {
+          "name": "Blueberries",
+          "amount": 80,
+          "unit": "g"
+        }
+      ],
+      "instructions": [
+        "Spoon the yogurt into a bowl.",
+        "Top with blueberries and serve."
+      ],
+      "nutrition": {
+        "calories": 430,
+        "protein": 35,
+        "carbs": 46,
+        "fat": 12,
+        "fiber": 7,
+        "sodium": 115
+      }
+    },
+    {
+      "name": "Grilled Chicken Garden Salad",
+      "slot": "lunch",
+      "date": "2026-11-10",
+      "time": "12:30",
+      "serving": "1 bowl",
+      "ingredients": [
+        {
+          "name": "chicken",
+          "amount": 150,
+          "unit": "g",
+          "preparation": "fully cooked, sliced"
+        },
+        {
+          "name": "Quinoa",
+          "amount": 150,
+          "unit": "g",
+          "preparation": "cooked"
+        }
+      ],
+      "instructions": [
+        "Warm the cooked chicken and quinoa.",
+        "Arrange in a bowl and serve."
+      ],
+      "nutrition": {
+        "calories": 520,
+        "protein": 48,
+        "carbs": 42,
+        "fat": 18
+      }
+    },
+    {
+      "name": "Greek Yogurt with Honey and Walnuts",
+      "slot": "snack",
+      "date": "2026-11-10",
+      "time": "15:00",
+      "serving": "1 bowl",
+      "ingredients": [
+        {
+          "name": "Greek yogurt",
+          "amount": 200,
+          "unit": "g",
+          "preparation": "plain"
+        },
+        {
+          "name": "Blueberries",
+          "amount": 80,
+          "unit": "g"
+        }
+      ],
+      "instructions": [
+        "Spoon the yogurt into a bowl.",
+        "Top with blueberries and serve."
+      ],
+      "nutrition": {
+        "calories": 430,
+        "protein": 35,
+        "carbs": 46,
+        "fat": 12,
+        "fiber": 7,
+        "sodium": 115
+      }
+    },
+    {
+      "name": "Lemon Herb Baked Salmon with Quinoa and Asparagus",
+      "slot": "dinner",
+      "date": "2026-11-10",
+      "time": "18:30",
+      "serving": "1 bowl",
+      "ingredients": [
+        {
+          "name": "salmon",
+          "amount": 150,
+          "unit": "g",
+          "preparation": "fully cooked, sliced"
+        },
+        {
+          "name": "Quinoa",
+          "amount": 150,
+          "unit": "g",
+          "preparation": "cooked"
+        }
+      ],
+      "instructions": [
+        "Warm the cooked chicken and quinoa.",
+        "Arrange in a bowl and serve."
+      ],
+      "nutrition": {
+        "calories": 520,
+        "protein": 48,
+        "carbs": 42,
+        "fat": 18
+      }
+    }
+  ]
+}

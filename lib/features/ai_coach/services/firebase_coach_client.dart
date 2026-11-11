@@ -14,13 +14,13 @@ typedef CoachTransport = Stream<StreamResponse> Function(
 class FirebaseCoachClient implements CoachClient {
   FirebaseCoachClient(
       {Future<void> Function()? prepare, CoachTransport? transport})
-      : _prepare = prepare ?? _prepareFirebase,
+      : _prepare = prepare ?? prepareFirebase,
         _transport = transport ?? _call;
   final Future<void> Function() _prepare;
   final CoachTransport _transport;
   static Future<FirebaseApp>? _initialization;
 
-  static Future<void> _prepareFirebase() async {
+  static Future<void> prepareFirebase() async {
     try {
       _initialization ??= initializeFirebase(
           options: DefaultFirebaseOptions.currentPlatform,
@@ -31,7 +31,8 @@ class FirebaseCoachClient implements CoachClient {
     } catch (_) {
       _initialization = null;
       throw const CoachFailure(
-          'Coach could not connect. Check your connection and retry.');
+          'Coach could not connect. Check your connection and retry.',
+          retryable: true);
     }
     final user = await FirebaseAuth.instance.authStateChanges().first;
     if (user == null) {

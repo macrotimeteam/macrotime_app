@@ -11,13 +11,26 @@ import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/main.dart' as app;
 
 import 'support/load_app_fonts.dart';
+import 'support/meal_log_directory.dart';
+
+Future<void> _mountApp(WidgetTester tester, {bool runMain = false}) async {
+  final cleanup = (await tester.runAsync(useTestMealLogDirectory))!;
+  addTearDown(cleanup);
+  if (runMain) {
+    await app.main();
+  } else {
+    await tester.pumpWidget(const MacroTimeApp());
+  }
+  await settleNativeMeals(tester,
+      within: find.byType(MealLogScreen, skipOffstage: false));
+}
 
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
 
 const _messages = [
   'Your nutrition, at a glance.',
   'How can I help?',
-  'Meal Log coming soon',
+  'No meals logged for this date.',
   'Kitchen & Grocery coming soon',
   'Food Preferences',
 ];
@@ -53,7 +66,7 @@ void main() {
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
 
-    await app.main();
+    await _mountApp(tester, runMain: true);
     await tester.pumpAndSettle();
 
     expect(find.byType(MacroTimeApp), findsOneWidget);
@@ -80,7 +93,7 @@ void main() {
   testWidgets('tabs show their content and retain their screens', (
     tester,
   ) async {
-    await tester.pumpWidget(const MacroTimeApp());
+    await _mountApp(tester);
     final originalElements = [
       for (final screenType in _screenTypes)
         tester.element(find.byType(screenType, skipOffstage: false)),
@@ -120,7 +133,7 @@ void main() {
 
   testWidgets('Dashboard shortcuts navigate and preserve Coach active state',
       (tester) async {
-    await tester.pumpWidget(const MacroTimeApp());
+    await _mountApp(tester);
     await tester.pumpAndSettle();
     for (final index in [2, 1, 3]) {
       final shortcut = find.descendant(
@@ -165,7 +178,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
-      await tester.pumpWidget(const MacroTimeApp());
+      await _mountApp(tester);
       if (scale == 1.0) {
         final dashboardLabel = find.descendant(
           of: find.byType(NavigationBar),
@@ -184,7 +197,16 @@ void main() {
           expect(find.byType(SingleChildScrollView), findsWidgets);
         }
 
-        await tester.ensureVisible(message);
+        if (index == 2) {
+          await tester.scrollUntilVisible(message, 120,
+              scrollable: find
+                  .descendant(
+                      of: find.byType(MealLogScreen),
+                      matching: find.byType(Scrollable))
+                  .first);
+        } else {
+          await tester.ensureVisible(message);
+        }
         await tester.pumpAndSettle();
 
         expect(message.hitTestable(), findsOneWidget);

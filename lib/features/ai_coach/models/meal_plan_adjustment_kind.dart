@@ -1,0 +1,1 @@
+enum MealPlanAdjustmentKind { recipe, schedule }

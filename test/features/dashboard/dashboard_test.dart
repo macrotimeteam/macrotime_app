@@ -7,6 +7,16 @@ import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
+import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
+import '../../support/meal_log_directory.dart';
+
+Future<void> _pumpApp(WidgetTester tester) async {
+  final cleanup = (await tester.runAsync(useTestMealLogDirectory))!;
+  addTearDown(cleanup);
+  await tester.pumpWidget(const MacroTimeApp());
+  await settleNativeMeals(tester,
+      within: find.byType(MealLogScreen, skipOffstage: false));
+}
 
 void main() {
   test('unknown nutrition stays unknown and over-goal progress is bounded', () {
@@ -33,7 +43,7 @@ void main() {
   });
 
   testWidgets('sample states recover and shortcuts navigate', (tester) async {
-    await tester.pumpWidget(const MacroTimeApp());
+    await _pumpApp(tester);
     await tester.pumpAndSettle();
     expect(find.text('ON-DEVICE PREVIEW · SAMPLE DATA'), findsOneWidget);
     await tester.tap(find.byTooltip('Preview states'));
@@ -53,7 +63,7 @@ void main() {
     await tester.ensureVisible(find.text('Explore Meal Log'));
     await tester.tap(find.text('Explore Meal Log'));
     await tester.pumpAndSettle();
-    expect(find.text('Meal Log coming soon'), findsOneWidget);
+    expect(find.text('No meals logged for this date.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -118,7 +128,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await tester.pumpWidget(const MacroTimeApp());
+      await _pumpApp(tester);
       await tester.pumpAndSettle();
       for (final label in [
         'Your macros',

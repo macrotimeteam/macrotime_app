@@ -31,20 +31,22 @@ Future<void Function()> useTestMealLogDirectory() async {
 }
 
 /// Real file I/O must complete outside the widget test's fake clock.
-Future<void> settleNativeMeals(WidgetTester tester) async {
+Future<void> settleNativeMeals(WidgetTester tester, {Finder? within}) async {
+  final spinner = within == null
+      ? find.byType(CircularProgressIndicator, skipOffstage: false)
+      : find.descendant(
+          of: within,
+          matching:
+              find.byType(CircularProgressIndicator, skipOffstage: false));
   await tester.runAsync(() async {
     for (var attempt = 0; attempt < 200; attempt++) {
       await tester.pump();
-      if (find
-          .byType(CircularProgressIndicator, skipOffstage: false)
-          .evaluate()
-          .isEmpty) {
+      if (spinner.evaluate().isEmpty) {
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
   });
-  expect(find.byType(CircularProgressIndicator, skipOffstage: false),
-      findsNothing);
+  expect(spinner, findsNothing);
   await tester.pumpAndSettle();
 }

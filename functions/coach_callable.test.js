@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { HttpsError } = require("firebase-functions/v2/https");
 
-function backend(response, { timeout = false, limited = false } = {}) {
+function backend(response, { timeout = false, limited = false, toolStore } = {}) {
   const requests = [], urls = [], logs = [], writes = [];
   const dependencies = {
     "firebase-functions/v2/https": { onCall: (_, handler) => handler, HttpsError },
@@ -28,6 +28,12 @@ function backend(response, { timeout = false, limited = false } = {}) {
     "./coach_stream": require("./coach_stream"),
     "./food_profile_setup": require("./food_profile_setup"),
     "./grocery_planner_callable": require("./grocery_planner_callable"),
+    "./meal_plan_preview": require("./meal_plan_preview"),
+    "./meal_plan_adjust": require("./meal_plan_adjust"),
+    "./coach_actions": require("./coach_actions"),
+    "./coach_action_store": { ...require("./coach_action_store"),
+      createActionStore: toolStore ? () => toolStore : require("./coach_action_store").createActionStore },
+    "./coach_food_database": require("./coach_food_database"),
   };
   const sandbox = {
     exports: {},
@@ -46,7 +52,9 @@ function backend(response, { timeout = false, limited = false } = {}) {
     setTimeout: timeout ? (callback) => setTimeout(callback, 1) : setTimeout,
   };
   vm.runInNewContext(fs.readFileSync(require.resolve("./index"), "utf8"), sandbox);
-  return { chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
+  return { actions: sandbox.exports.coachActions, adjust: sandbox.exports.coachMealPlanAdjust,
+    preview: sandbox.exports.coachMealPlanPreview,
+    chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
     label: sandbox.exports.scanNutritionLabel, setup: sandbox.exports.foodProfileSetup, requests, urls, logs, writes };
 }
 const success = { status: 200, ok: true, json: async () => ({
@@ -54,11 +62,123 @@ const success = { status: 200, ok: true, json: async () => ({
     { thought: true, text: "Private reasoning" }, { text: "Hello! " }, { text: "How can I help?" },
   ] } }],
 }) };
+
+test("production action callable uses native Gemini function declarations, responses and verified completion", async () => {
+  let index = 0;
+  const committed = [];
+  const replies = [
+    { parts: [{ functionCall: { name: "interpret_request", args: { mode: "action", actions: [{ kind: "schedule", mealIds: ["meal-1"], time: "14:00" }] } } }] },
+    { parts: [{ thoughtSignature: "opaque-signature", functionCall: { id: "call-1", name: "set_meal_times",
+      args: { updates: [{ mealId: "meal-1", time: "14:00" }] } } }] },
+    { parts: [{ functionCall: { name: "finish", args: { kind: "complete", message: "Moved lunch to 2 PM." } } }] },
+  ];
+  const api = backend(() => ({ ok: true, json: async () => ({ candidates: [{ content: replies[index++] }] }) }), { toolStore: {
+    cached: async () => null,
+    context: async () => ({ goals: null, profile: null, inventory: [] }),
+    commit: async (...args) => { committed.push(args); return args[4]; },
+  } });
+  const fixture = structuredClone(require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json"));
+  fixture.meals.forEach((m, i) => { m.id = `meal-${i}`; });
+  const result = await api.actions({ auth: { uid: "action-owner" }, data: {
+    schemaVersion: 1, requestId: "turn-1", currentDate: "2026-11-10", message: "lnuch @ 2pm pls",
+    current: { versionId: "current", plan: fixture }, fallbackGoals: { calories: 2000, protein: 150, carbs: 200, fat: 67 },
+  } });
+  assert.equal(result.plan.meals[1].time, "14:00");
+  assert.equal(result.message, "Moved lunch to 2 PM.");
+  assert.equal(api.requests[0].toolConfig.functionCallingConfig.mode, "ANY");
+  assert.equal(api.requests[0].tools[0].functionDeclarations[0].name, "interpret_request");
+  assert.ok(api.requests[1].tools[0].functionDeclarations.some(t => t.name === "edit_meals"));
+  assert.equal(api.requests[2].contents.at(-2).parts[0].thoughtSignature, "opaque-signature");
+  assert.equal(api.requests[2].contents.at(-1).parts[0].functionResponse.id, "call-1");
+  assert.equal(committed[0][0], "action-owner");
+  assert.deepEqual(api.logs, []);
+});
+
+test("meal preview export uses existing auth/quota/Gemini helpers with no app data writes", async () => {
+  const fixture = require("../test/features/ai_coach/fixtures/meal_plan_preview.json");
+  const api = backend({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(fixture) }] } }],
+  }) });
+  const data = { schemaVersion: 1, message: "Plan breakfast and lunch tomorrow", currentDate: "2026-11-09",
+    goals:{calories:2000,protein:150,carbs:200,fat:67} };
+  await assert.rejects(api.preview({ data }), (error) => error.code === "unauthenticated");
+  assert.equal(api.requests.length, 0);
+  const result = await api.preview({ auth: { uid: "preview-owner" }, data });
+  assert.equal(result.meals.length, 2);
+  assert.equal(api.requests[0].generationConfig.responseMimeType, "application/json");
+  assert.deepEqual(api.writes, ["ai_usage/preview-owner"]);
+  assert.deepEqual(api.logs, []);
+});
+test("full-day macro correction uses the real callable/provider binding with one owner quota write", async () => {
+  const fixture = require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json");
+  const replies = [.75, 1].map(factor => ({ schemaVersion: 1, meals: fixture.meals.map(meal => ({
+    ...meal, serving: `${factor} bowl`,
+    ingredients: meal.ingredients.map(item => ({ ...item, amount: item.amount * factor })),
+    nutrition: { calories: 500 * factor, protein: 37.5 * factor, carbs: 50 * factor, fat: 16.75 * factor },
+  })) }));
+  let calls = 0;
+  const api = backend(() => ({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(replies[calls++]) }] } }],
+  }) }));
+  const result = await api.preview({ auth: { uid: "preview-owner" }, data: {
+    schemaVersion: 1, message: "Plan my meals today", currentDate: "2026-11-10",
+    goals: { calories: 2000, protein: 150, carbs: 200, fat: 67 },
+  } });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), replies[1]);
+  assert.equal(api.requests.length, 2);
+  const correction = JSON.parse(api.requests[1].contents[0].parts[0].text).correction;
+  assert.equal(correction.dailyEvaluation[0].deficits.calories, 500);
+  assert.deepEqual(api.writes, ["ai_usage/preview-owner"]);
+  assert.deepEqual(api.logs, []);
+});
 function greeting() {
   return { auth: { uid: "test-user" }, data: {
     message: "hello", selectedDate: "2026-09-14", currentDate: "2026-09-15",
   } };
 }
+
+test("semantic recipe selection uses the existing callable and writes only owner quota", async () => {
+  const current = structuredClone(require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json"));
+  current.meals.forEach((meal, i) => { meal.id = `current-${i}`; });
+  const meal = { ...current.meals[3], name: "Roasted chicken", ingredients: [{ name: "chicken", amount: 150, unit: "g" }] };
+  delete meal.id;
+  const replies = [{ schemaVersion: 1, targetMealIds: ["current-3"] },
+    { schemaVersion: 1, replacements: [{ mealId: "current-3", meal }] },
+    { schemaVersion: 1, targetMealIds: [] }];
+  let calls = 0;
+  const api = backend(() => ({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(replies[calls++]) }] } }],
+  }) }));
+  const result = await api.adjust({ auth: { uid: "semantic-owner" }, data: {
+    schemaVersion: 1, message: "I don't like fish", currentPlan: current,
+  } });
+  assert.deepEqual(Array.from(result.targetMealIds), ["current-3"]);
+  assert.equal(api.requests.length, 3);
+  assert.deepEqual(api.writes, ["ai_usage/semantic-owner"]);
+  assert.deepEqual(api.logs, []);
+});
+
+test("adjustment export binds server secret and only writes the owner's quota", async () => {
+  const fixture = structuredClone(require("../test/features/ai_coach/fixtures/meal_plan_adjustment.json"));
+  fixture.meals.forEach((meal, i) => { meal.id = `plan-${i}`; });
+  const meal = { ...fixture.meals[3], name: "Roast chicken" };
+  delete meal.id;
+  const raw = { schemaVersion: 1, replacements: [{ mealId: "plan-3", meal }] };
+  const api = backend({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(raw) }] } }],
+  }) });
+  const data = { schemaVersion: 1, message: "Replace the salmon", currentPlan: fixture };
+  await assert.rejects(api.adjust({ data }), e => e.code === "unauthenticated");
+  assert.equal(api.requests.length, 0);
+  const result = await api.adjust({ auth: { uid: "adjust-owner" }, data });
+  assert.equal(result.replacements[0].mealId, "plan-3");
+  assert.deepEqual(api.writes, ["ai_usage/adjust-owner"]);
+  assert.deepEqual(api.logs, []);
+  assert.equal(api.requests[0].generationConfig.responseMimeType, "application/json");
+  const source = fs.readFileSync(require.resolve("./index"), "utf8");
+  assert.match(source, /secrets: \[geminiApiKey\]/);
+  assert.match(source, /exports.coachMealPlanAdjust = onCall\(callOptions/);
+});
 
 test("hello returns plain text, no JSON generation mode, only quota bookkeeping writes", async () => {
   const api = backend(success);

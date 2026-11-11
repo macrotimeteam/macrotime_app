@@ -1,13 +1,25 @@
+import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
+import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
+import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
+import 'package:macro_time/features/ai_coach/widgets/animated_coach_status.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
+import 'package:macro_time/features/ai_coach/models/coach_progress_kind.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 
 class AiCoachScreen extends StatefulWidget {
-  const AiCoachScreen({super.key, this.controller, this.active = true});
+  const AiCoachScreen(
+      {super.key,
+      this.controller,
+      this.active = true,
+      this.reviewedPlanDestination});
   final CoachController? controller;
+  final ReviewedMealPlanDestination? reviewedPlanDestination;
   final bool active;
   @override
   State<AiCoachScreen> createState() => _AiCoachScreenState();
@@ -18,6 +30,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _inputFocus = FocusNode();
+  final _planKeys = <String, GlobalKey>{};
+  String? _latestPlan;
+  int _scrollEpoch = 0;
+  bool _saving = false;
   bool _dismissedDuringDrag = false;
   int? _dragPointer;
   Offset? _dragOrigin;
@@ -61,8 +77,34 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   @override
   void initState() {
     super.initState();
-    _coach = widget.controller ?? CoachController(FirebaseCoachClient());
+    _coach = widget.controller ??
+        CoachController(FirebaseCoachClient(),
+            turnService: FirebaseCoachTurnService());
     _coach.addListener(_updated);
+  }
+
+  Future<void> _savePlan() async {
+    final plan = _coach.currentPlan;
+    if (plan == null || _saving) return;
+    final destination = widget.reviewedPlanDestination;
+    if (destination == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Meal plan saving will be available when Meal Log is connected.')));
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      await destination.saveReviewedPlan(plan);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('The meal plan could not be saved. Please try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -76,15 +118,41 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
 
   void _updated() {
     if (!mounted) return;
+    final plan = _coach.messages.isEmpty ? null : _coach.messages.last.plan;
+    final newPlan = plan != null && plan.id != _latestPlan;
+    if (newPlan) {
+      _latestPlan = plan.id;
+      _planKeys.removeWhere((id, _) => id != plan.id);
+    }
     setState(() {});
+    final epoch = ++_scrollEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      _positionConversation(epoch, planId: newPlan ? plan.id : null);
     });
   }
 
+  void _positionConversation(int epoch, {String? planId, int layouts = 3}) {
+    if (!mounted || !_scroll.hasClients || epoch != _scrollEpoch) return;
+    final anchor = planId == null ? null : _planKeys[planId]?.currentContext;
+    if (anchor != null) {
+      Scrollable.ensureVisible(anchor);
+      return;
+    }
+    // Lazy list extents can change while a tall plan and the next bubble are
+    // measured. Follow the end for a bounded number of layouts, then align a
+    // new plan at its heading. A newer response invalidates these callbacks.
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    if (layouts > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) =>
+          _positionConversation(epoch, planId: planId, layouts: layouts - 1));
+      WidgetsBinding.instance.scheduleFrame();
+    }
+  }
+
   void _send() {
-    if (_coach.send(_input.text)) _input.clear();
+    if (_coach.send(_input.text)) {
+      _input.clear();
+    }
   }
 
   @override
@@ -150,41 +218,109 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                       Padding(
                           key: ValueKey(message.id),
                           padding: const EdgeInsets.only(bottom: 16),
-                          child: Align(
-                              alignment: message.role == CoachRole.user
-                                  ? Alignment.centerRight
-                                  : Alignment.centerLeft,
-                              child: Container(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 560),
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                      color: message.role == CoachRole.user
-                                          ? AppColors.pine
-                                          : Colors.white,
-                                      borderRadius: BorderRadius.circular(18)),
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (message.text.isNotEmpty)
-                                          SelectableText(message.text,
-                                              style: AppFonts.body.copyWith(
-                                                  color: message.role ==
-                                                          CoachRole.user
-                                                      ? Colors.white
-                                                      : AppColors.charcoal)),
-                                        if (message.state ==
-                                            CoachMessageState.pending)
-                                          Semantics(
-                                              liveRegion: true,
-                                              child: Text(message.text.isEmpty
-                                                  ? _coach.status
-                                                  : 'Receiving answer…')),
-                                        if (message.state ==
-                                            CoachMessageState.failed)
-                                          const Text('Response incomplete'),
-                                      ])))),
+                          child: message.plan != null
+                              ? MealPlanReview(
+                                  key: _planKeys.putIfAbsent(
+                                      message.plan!.id, () => GlobalKey()),
+                                  plan: message.plan!,
+                                  summary: _coach.turnService != null
+                                      ? message.text
+                                      : null,
+                                  onMealSelected: _coach.focusMeal,
+                                  showActions: message.plan!.id ==
+                                      _coach.currentPlan?.id,
+                                  onSave:
+                                      _coach.busy || _saving ? null : _savePlan)
+                              : Align(
+                                  alignment: message.role == CoachRole.user
+                                      ? Alignment.centerRight
+                                      : Alignment.centerLeft,
+                                  child: Container(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 560),
+                                      padding: const EdgeInsets.all(16),
+                                      decoration: BoxDecoration(
+                                          color: message.role == CoachRole.user
+                                              ? AppColors.pine
+                                              : Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(18)),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (message.text.isNotEmpty)
+                                              if (message.role ==
+                                                  CoachRole.assistant)
+                                                CoachResponseText(message.text)
+                                              else
+                                                SelectableText(message.text,
+                                                    style: AppFonts.body
+                                                        .copyWith(
+                                                            color:
+                                                                Colors.white)),
+                                            if (_coach.planningChoice
+                                                    ?.messageId ==
+                                                message.id) ...[
+                                              const SizedBox(height: 12),
+                                              Wrap(
+                                                  spacing: 8,
+                                                  runSpacing: 8,
+                                                  children: [
+                                                    if (_coach.planningChoice!
+                                                            .kind ==
+                                                        PlanningChoiceKind.mode)
+                                                      OutlinedButton(
+                                                          onPressed: () => _coach
+                                                              .selectPlanningMode(
+                                                                  PlanningMode
+                                                                      .kitchen),
+                                                          child: const Text(
+                                                              'Use Kitchen Only')),
+                                                    FilledButton(
+                                                        onPressed: () => _coach
+                                                            .selectPlanningMode(
+                                                                PlanningMode
+                                                                    .free),
+                                                        child: const Text(
+                                                            'Plan Freely')),
+                                                    if (_coach.planningChoice!
+                                                            .kind ==
+                                                        PlanningChoiceKind
+                                                            .emptyKitchen)
+                                                      TextButton(
+                                                          onPressed: _coach
+                                                              .cancelPlanningChoice,
+                                                          child: const Text(
+                                                              'Cancel')),
+                                                  ]),
+                                            ],
+                                            if (message.state ==
+                                                CoachMessageState.pending)
+                                              if (_coach.planning ||
+                                                  _coach.turnService != null)
+                                                PlanningStatus(
+                                                    kind: _coach.turnService !=
+                                                            null
+                                                        ? _coach.progressKind
+                                                        : CoachProgressKind
+                                                            .generation,
+                                                    scheduling:
+                                                        _coach.scheduling,
+                                                    adjusting: _coach.adjusting,
+                                                    recovery:
+                                                        _coach.planningRecovery)
+                                              else
+                                                AnimatedCoachStatus(
+                                                    message.text.isEmpty
+                                                        ? _coach.status
+                                                        : 'Receiving answer…'),
+                                            if (message.role ==
+                                                    CoachRole.assistant &&
+                                                message.state ==
+                                                    CoachMessageState.failed)
+                                              const Text('Response incomplete'),
+                                          ])))),
                     if (_coach.error != null)
                       Semantics(
                           liveRegion: true,
@@ -219,13 +355,17 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                     maxLength: 4000,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                         labelText: 'Message Coach',
-                        hintText: 'Ask a nutrition question',
+                        hintText: _coach.turnService != null
+                            ? 'Ask a question or change your plan'
+                            : _coach.activePlanEditing
+                                ? "Tell Coach what you'd like to change"
+                                : 'Ask a nutrition question',
                         counterText: '',
                         filled: true,
                         fillColor: Colors.white,
-                        border: OutlineInputBorder(
+                        border: const OutlineInputBorder(
                             borderRadius:
                                 BorderRadius.all(Radius.circular(18)))))),
             const SizedBox(width: 8),

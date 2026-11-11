@@ -1,0 +1,263 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:macro_time/core/theme/app_theme.dart';
+import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
+import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
+import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
+import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
+import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
+import 'package:macro_time/features/ai_coach/widgets/nutrition_facts_panel.dart';
+import '../../support/load_app_fonts.dart';
+import 'coach_test.dart' show FakeClient;
+import 'meal_plan_controller_test.dart' show FakeMealPlans;
+import 'meal_preview_test.dart' show planFixture, previewFixture;
+
+Widget host(Widget child) =>
+    MaterialApp(theme: AppTheme.light, home: Scaffold(body: child));
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(loadAppFonts);
+  testWidgets(
+      'compact card shows meal, slot, local time and macro summary as a button',
+      (tester) async {
+    final meal = previewFixture().meals.first;
+    var tapped = false;
+    await tester.pumpWidget(
+        host(MealPreviewCard(meal: meal, onTap: () => tapped = true)));
+    expect(find.text('Greek Yogurt Protein Bowl'), findsOneWidget);
+    expect(find.text('BREAKFAST'), findsOneWidget);
+    expect(find.text('8:00 AM'), findsOneWidget);
+    expect(find.text('430 cal · 35P · 46C · 12F'), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    expect(
+        find.bySemanticsLabel(
+            RegExp('Review breakfast, Greek Yogurt Protein Bowl')),
+        findsOneWidget);
+    await tester.tap(find.byType(MealPreviewCard));
+    expect(tapped, isTrue);
+    semantics.dispose();
+  });
+  testWidgets(
+      'plan groups dates in calendar order and preserves meal order within each date',
+      (tester) async {
+    final root = planFixture();
+    root['meals'][0]['date'] = '2026-11-11';
+    final plan = MealPlanPreview.fromJson(root, id: 'grouped');
+    await tester.pumpWidget(
+        host(SingleChildScrollView(child: MealPlanReview(plan: plan))));
+    expect(find.byType(MealPreviewCard), findsNWidgets(2));
+    final localizations =
+        MaterialLocalizations.of(tester.element(find.byType(MealPlanReview)));
+    expect(
+        tester
+            .getTopLeft(
+                find.text(localizations.formatFullDate(DateTime(2026, 11, 10))))
+            .dy,
+        lessThan(tester
+            .getTopLeft(
+                find.text(localizations.formatFullDate(DateTime(2026, 11, 11))))
+            .dy));
+    expect(tester.getTopLeft(find.text('Grilled Chicken Quinoa Bowl')).dy,
+        lessThan(tester.getTopLeft(find.text('Greek Yogurt Protein Bowl')).dy));
+    expect(find.text('Estimated nutrition · Review only, nothing saved'),
+        findsOneWidget);
+  });
+  testWidgets(
+      'undated ideas and missing times remain reviewable without invented metadata',
+      (tester) async {
+    final root = planFixture();
+    for (final meal in root['meals']) {
+      meal.remove('date');
+      meal.remove('time');
+    }
+    await tester.pumpWidget(host(SingleChildScrollView(
+        child: MealPlanReview(
+            plan: MealPlanPreview.fromJson(root, id: 'ideas')))));
+    expect(find.text('Meal ideas'), findsOneWidget);
+    expect(find.text('8:00 AM'), findsNothing);
+    expect(find.byType(MealPreviewCard), findsNWidgets(2));
+  });
+  testWidgets('nutrition panel shows known zero, unknown rows and no sugar DV',
+      (tester) async {
+    final n = MealNutrition.fromJson({
+      'calories': 430,
+      'protein': 35,
+      'carbs': 46,
+      'fat': 12,
+      'sodium': 0,
+      'fiber': 7,
+      'totalSugars': 5
+    });
+    await tester.pumpWidget(host(SingleChildScrollView(
+        child: NutritionFactsPanel(nutrition: n, serving: '1 bowl'))));
+    expect(find.text('Nutrition Facts'), findsOneWidget);
+    expect(find.text('Serving size 1 bowl'), findsOneWidget);
+    expect(find.text('Calories'), findsOneWidget);
+    expect(find.text('430'), findsOneWidget);
+    expect(find.text('Sodium 0 mg'), findsOneWidget);
+    expect(find.text('0%'), findsOneWidget);
+    expect(find.text('Dietary Fiber 7 g'), findsOneWidget);
+    expect(find.text('25%'), findsOneWidget);
+    expect(find.text('Saturated Fat —'), findsOneWidget);
+    expect(find.text('Vitamin D —'), findsOneWidget);
+    expect(find.text('Includes Added Sugars —'), findsOneWidget);
+    expect(find.textContaining('unavailable, not zero'), findsOneWidget);
+    final sugarRow = find
+        .ancestor(of: find.text('Total Sugars 5 g'), matching: find.byType(Row))
+        .first;
+    expect(find.descendant(of: sugarRow, matching: find.textContaining('%')),
+        findsNothing);
+  });
+  testWidgets(
+      'all known nutrients have their correct units and reference percentages',
+      (tester) async {
+    final n = MealNutrition.fromJson({
+      'calories': 100,
+      'protein': 50,
+      'carbs': 275,
+      'fat': 78,
+      'saturatedFat': 20,
+      'transFat': 0,
+      'cholesterol': 300,
+      'sodium': 2300,
+      'fiber': 28,
+      'totalSugars': 20,
+      'addedSugars': 50,
+      'vitaminD': 20,
+      'calcium': 1300,
+      'iron': 18,
+      'potassium': 4700
+    });
+    await tester.pumpWidget(host(SingleChildScrollView(
+        child: NutritionFactsPanel(nutrition: n, serving: '1 serving'))));
+    expect(find.text('Vitamin D 20 mcg'), findsOneWidget);
+    expect(find.text('Calcium 1300 mg'), findsOneWidget);
+    expect(find.text('Iron 18 mg'), findsOneWidget);
+    expect(find.text('Potassium 4700 mg'), findsOneWidget);
+    expect(find.text('Trans Fat 0 g'), findsOneWidget);
+    expect(find.text('Includes Added Sugars 50 g'), findsOneWidget);
+    final addedRow = find
+        .ancestor(
+            of: find.text('Includes Added Sugars 50 g'),
+            matching: find.byType(Padding))
+        .first;
+    expect(tester.widget<Padding>(addedRow).padding,
+        const EdgeInsets.fromLTRB(22, 2, 0, 3));
+    for (final label in [
+      'Total Fat 78 g',
+      'Saturated Fat 20 g',
+      'Cholesterol 300 mg',
+      'Sodium 2300 mg',
+      'Total Carbohydrate 275 g',
+      'Dietary Fiber 28 g',
+      'Total Sugars 20 g',
+      'Protein 50 g'
+    ]) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('100%'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('card and full details work at 320px and ${scale}x text',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(host(SingleChildScrollView(
+          child: MealPlanReview(plan: previewFixture()))));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Greek Yogurt Protein Bowl'));
+      await tester.tap(find.text('Greek Yogurt Protein Bowl'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MealDetailsScreen), findsOneWidget);
+      expect(find.text('BREAKFAST · 8:00 AM'), findsOneWidget);
+      expect(find.text('Serving: 1 bowl'), findsOneWidget);
+      for (final content in [
+        find.textContaining('Nothing has been saved.'),
+        find.text('Nutrition summary'),
+        find.text('Ingredients'),
+        find.textContaining('Greek yogurt, plain'),
+        find.text('200 g'),
+        find.text('Instructions'),
+        find.text('Spoon the yogurt into a bowl.'),
+        find.text('Top with blueberries and serve.'),
+      ]) {
+        await tester.scrollUntilVisible(content, 120);
+        await tester.pumpAndSettle();
+        expect(content.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      await tester.scrollUntilVisible(find.text('Nutrition Facts'), 180);
+      await tester.pumpAndSettle();
+      expect(find.text('Nutrition Facts').hitTestable(), findsOneWidget);
+      expect(find.text('1.', skipOffstage: false), findsOneWidget);
+      expect(find.text('2.', skipOffstage: false), findsOneWidget);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(MealPlanReview), findsOneWidget);
+      expect(find.byType(MealPreviewCard), findsNWidgets(2));
+    });
+  }
+
+  testWidgets(
+      'injected meal service renders cards in chat, opens details and preserves conversation on return',
+      (tester) async {
+    final client = FakeClient();
+    final plans = FakeMealPlans();
+    final controller = CoachController(client, mealPlanService: plans);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(host(AiCoachScreen(controller: controller)));
+    await tester.enterText(
+        find.byType(TextField), 'make me a meal plan for tomorrow');
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pump();
+    expect(find.text('Planning your meals…'), findsOneWidget);
+    plans.complete(0);
+    await tester.pumpAndSettle();
+    expect(client.prompts, isEmpty);
+    expect(find.byType(MealPlanReview), findsOneWidget);
+    expect(find.byType(MealPreviewCard), findsNWidgets(2));
+    expect(find.widgetWithText(SelectableText, controller.messages.last.text),
+        findsNothing);
+    await tester.ensureVisible(find.text('Grilled Chicken Quinoa Bowl'));
+    await tester.tap(find.text('Grilled Chicken Quinoa Bowl'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MealDetailsScreen), findsOneWidget);
+    expect(find.textContaining('Chicken breast'), findsOneWidget);
+    expect(find.text('150 g'), findsNWidgets(2));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(controller.messages.length, 2);
+    expect(find.byType(MealPlanReview), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('leaving Coach cancels a plan and suppresses late cards',
+      (tester) async {
+    final plans = FakeMealPlans();
+    final controller = CoachController(FakeClient(), mealPlanService: plans);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(host(AiCoachScreen(controller: controller)));
+    controller.send('plan my meals today');
+    await tester.pump();
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: controller, active: false)));
+    plans.complete(0);
+    await tester.pumpAndSettle();
+    expect(controller.busy, isFalse);
+    expect(controller.messages.last.plan, isNull);
+    expect(find.byType(MealPlanReview), findsNothing);
+    expect(find.text('Response incomplete'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}
