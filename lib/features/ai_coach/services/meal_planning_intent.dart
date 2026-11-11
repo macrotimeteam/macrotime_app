@@ -49,3 +49,34 @@ bool isMealPlanningRequest(String input) {
               .hasMatch(text) ||
           slots >= 2);
 }
+
+/// Immediate choice for an unambiguous new draft. Other requests still go
+/// through Coach's semantic interpretation, including edits to active meals.
+bool isClearNewPlanRequest(String input, {required bool hasCurrentPlan}) {
+  if (isMealPlanningRequest(input)) return true;
+  final text =
+      input.toLowerCase().replaceAll(RegExp(r"[^a-z0-9\s]"), ' ').trim();
+  if (RegExp(r'\b(?:do not|don t|dont|never|stop)\s+(?:plan|make|create|generate)\b')
+          .hasMatch(text) ||
+      RegExp(r'^(?:what|how|why|is|are|does|should|would)\b').hasMatch(text)) {
+    return false;
+  }
+  if (RegExp(r'\b(?:plan|make|create|build|give|suggest|generate)\b')
+          .hasMatch(text) &&
+      RegExp(r'\b(?:meals|meal plans?)\b').hasMatch(text)) {
+    return true;
+  }
+  if (RegExp(
+          r'\b(?:make|create|build|generate|start)\b.{0,40}\b(?:a\s+)?(?:new|another)\s+(?:meal\s+)?plan\b')
+      .hasMatch(text)) {
+    return true;
+  }
+  if (RegExp(
+          r'\b(?:need|want)\b.{0,40}\bmeals?\b.{0,40}\b(?:for|on|today|tomorrow)\b')
+      .hasMatch(text)) {
+    return true;
+  }
+  return !hasCurrentPlan &&
+      RegExp(r'^(?:please\s+)?plan\s+(?:my\s+)?(?:breakfast|lunch|dinner|snack|today|tomorrow)\b')
+          .hasMatch(text);
+}

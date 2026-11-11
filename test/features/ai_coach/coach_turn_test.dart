@@ -7,6 +7,8 @@ import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
+import 'package:macro_time/features/ai_coach/services/coach_client.dart';
+import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
 import '../../support/load_app_fonts.dart';
@@ -67,6 +69,7 @@ class ToolHarness {
   late final CoachController coach;
   Future<void> seed() async {
     coach.send('Plan my meals tomorrow');
+    expect(coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tick();
     pending.single.complete(response(payloads.single, plan: toolPlan()));
     await tick();
@@ -76,6 +79,50 @@ class ToolHarness {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  test('generic invalid argument never becomes a meal-target failure', () {
+    final failure = mealPlanFirebaseFailure(FirebaseFunctionsException(
+        code: 'invalid-argument', message: 'private backend validation'));
+    expect(failure.reason, CoachFailureReason.unknown);
+    expect(failure.message, isNot(contains('which meal')));
+    expect(failure.message, isNot(contains('private')));
+    final targeted = mealPlanFirebaseFailure(FirebaseFunctionsException(
+        code: 'invalid-argument',
+        message: 'private',
+        details: const {'reason': 'semantic-target-invalid'}));
+    expect(targeted.reason, CoachFailureReason.semanticTarget);
+  });
+  test('old backend rejects a selected mode with a clear service error',
+      () async {
+    final service = FirebaseCoachTurnService(
+        prepare: () async {},
+        ownerId: () => 'owner',
+        transport: (_) async => throw FirebaseFunctionsException(
+            code: 'invalid-argument', message: 'private old backend response'));
+    await expectLater(
+        service.run(const {'planningMode': 'free'}, null),
+        throwsA(isA<CoachFailure>()
+            .having((failure) => failure.reason, 'reason',
+                CoachFailureReason.unavailable)
+            .having((failure) => failure.message, 'message',
+                contains('service could not accept this planning choice'))
+            .having((failure) => failure.message, 'safe',
+                isNot(contains('private')))));
+  });
+  testWidgets('first message plan my meals today shows buttons before backend',
+      (tester) async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
+    expect(h.coach.send('plan my meals today'), isTrue);
+    await tester.pump();
+    expect(h.coach.currentPlan, isNull);
+    expect(h.payloads, isEmpty);
+    expect(find.text('Use Kitchen Only'), findsOneWidget);
+    expect(find.text('Plan Freely'), findsOneWidget);
+    expect(find.textContaining('which meal'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   for (final message in [
     'My lunch break starts at 1:30 pm.',
     'I will actually eat lunch at 1:30 pm.',
@@ -431,6 +478,7 @@ void main() {
     final h = ToolHarness();
     addTearDown(h.coach.dispose);
     h.coach.send('plan tomorrow');
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tester.pump();
     h.pending.single.complete(response(h.payloads.single, plan: toolPlan()));
     await tester.pump();
@@ -470,6 +518,7 @@ void main() {
     final h = ToolHarness();
     addTearDown(h.coach.dispose);
     h.coach.send('plan tomorrow');
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tester.pump();
     h.pending.single.complete(response(h.payloads.single, plan: toolPlan()));
     await tester.pump();
@@ -515,6 +564,7 @@ void main() {
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
     h.coach.send('Plan my meals tomorrow');
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tester.pump();
     expect(find.text(PlanningStatus.messages.first), findsOneWidget);
     const generationRecap =
@@ -562,6 +612,7 @@ void main() {
     Widget screen() => host(AiCoachScreen(controller: h.coach), disable: true);
     await tester.pumpWidget(screen());
     h.coach.send('Plan my meals tomorrow');
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tester.pump();
     final statusState = tester.state(find.byType(PlanningStatus));
     expect(find.text(PlanningStatus.messages.first), findsOneWidget);
@@ -621,6 +672,7 @@ void main() {
     await tester
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
     h.coach.send('Plan my meals tomorrow');
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tester.pump();
     expect(find.byType(PlanningStatus), findsOneWidget);
     h.coach.cancel();
@@ -643,22 +695,19 @@ void main() {
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
     const original = 'Plan my meals tomorrow with extra protein';
     h.coach.send(original);
-    await tester.pump();
-    expect(h.payloads.single['offerPlanningChoice'], isTrue);
-    h.pending.single.complete(response(h.payloads.single,
-        kind: 'planningChoice',
-        message: 'How would you like me to plan your meals?'));
     await tester.pumpAndSettle();
+    final requestId = h.coach.planningChoice!.requestId;
+    expect(h.payloads, isEmpty);
     expect(h.coach.currentPlan, isNull);
     expect(find.text('Use Kitchen Only'), findsOneWidget);
     expect(find.text('Plan Freely'), findsOneWidget);
     await tester.tap(find.text('Plan Freely'));
     await tester.pump();
-    expect(h.payloads.last['message'], original);
-    expect(h.payloads.last['currentDate'], h.payloads.first['currentDate']);
-    expect(h.payloads.last['planningMode'], 'free');
-    expect(h.payloads.last.containsKey('offerPlanningChoice'), isFalse);
-    expect(h.payloads.last['requestId'], h.payloads.first['requestId']);
+    expect(h.payloads.single['message'], original);
+    expect(h.payloads.single['currentDate'], isNotNull);
+    expect(h.payloads.single['planningMode'], 'free');
+    expect(h.payloads.single.containsKey('offerPlanningChoice'), isFalse);
+    expect(h.payloads.single['requestId'], requestId);
     expect(h.coach.selectPlanningMode(PlanningMode.free), isFalse);
     h.pending.last.complete(response(h.payloads.last, plan: toolPlan()));
     await tester.pumpAndSettle();
@@ -673,6 +722,7 @@ void main() {
     final h = ToolHarness();
     addTearDown(h.coach.dispose);
     h.coach.send('Plan my meals today');
+    expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tester.pump();
     h.pending.single.complete(response(h.payloads.single, plan: toolPlan()));
     await tester.pump();
@@ -681,10 +731,7 @@ void main() {
         .pumpWidget(host(AiCoachScreen(controller: h.coach), disable: true));
     h.coach.send('Make a new plan for Monday using my pantry');
     await tester.pumpAndSettle();
-    h.pending.last.complete(response(h.payloads.last,
-        kind: 'planningChoice',
-        message: 'How would you like me to plan your meals?'));
-    await tester.pumpAndSettle();
+    expect(h.payloads.length, 1);
     await tester.tap(find.text('Use Kitchen Only'));
     await tester.pump();
     expect(h.payloads.last['planningMode'], 'kitchen');
@@ -701,7 +748,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     expect(h.coach.currentPlan, same(previous));
-    expect(h.payloads.length, 3);
+    expect(h.payloads.length, 2);
     expect(find.text('Plan Freely'), findsNothing);
     expect(h.coach.selectPlanningMode(PlanningMode.free), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -712,10 +759,7 @@ void main() {
     addTearDown(h.coach.dispose);
     h.coach.send('Plan my meals today');
     await tick();
-    h.pending.single.complete(response(h.payloads.single,
-        kind: 'planningChoice',
-        message: 'How would you like me to plan your meals?'));
-    await tick();
+    expect(h.payloads, isEmpty);
     expect(h.coach.planningChoice, isNotNull);
     h.coach.send('What is fiber?');
     await tick();
@@ -734,9 +778,7 @@ void main() {
     const original = 'Plan Monday meals with more protein';
     h.coach.send(original);
     await tick();
-    h.pending.last.complete(response(h.payloads.last,
-        kind: 'planningChoice', message: 'Choose a planning mode.'));
-    await tick();
+    expect(h.payloads, isEmpty);
     expect(h.coach.selectPlanningMode(PlanningMode.kitchen), isTrue);
     await tick();
     final requestId = h.payloads.last['requestId'];
@@ -771,9 +813,7 @@ void main() {
     final previous = h.coach.currentPlan;
     h.coach.send('Plan meals for next week');
     await tick();
-    h.pending.last.complete(response(h.payloads.last,
-        kind: 'planningChoice', message: 'Choose a planning mode.'));
-    await tick();
+    expect(h.payloads.length, 1);
     expect(h.coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tick();
     h.pending.last.completeError(const FormatException('bad plan'));

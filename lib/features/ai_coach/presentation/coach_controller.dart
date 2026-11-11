@@ -355,7 +355,15 @@ class CoachController extends ChangeNotifier {
         role: CoachRole.assistant,
         text: '',
         state: CoachMessageState.pending));
-    _startToolTurn();
+    if (isClearNewPlanRequest(text, hasCurrentPlan: _currentPlan != null)) {
+      _replace('How would you like me to plan your meals?',
+          CoachMessageState.complete);
+      planningChoice =
+          PlanningChoice(PlanningChoiceKind.mode, _messages.last.id, requestId);
+      notifyListeners();
+    } else {
+      _startToolTurn();
+    }
     return true;
   }
 

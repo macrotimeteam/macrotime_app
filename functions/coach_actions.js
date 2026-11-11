@@ -6,7 +6,7 @@ const { validatePlan, validateGoals } = require("./meal_plan_preview");
 const { restrictions } = require("./grocery_planner");
 const { evaluatePlanAgainstGoals } = require("./meal_plan_quality");
 const { digest } = require("./coach_action_store");
-const { intentTool, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
+const { intentTool, isClearNewPlanRequest, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
 const macros = ["calories", "protein", "carbs", "fat"];
 const optionalNutrients = ["saturatedFat", "transFat", "cholesterol", "sodium", "fiber", "totalSugars", "addedSugars", "vitaminD", "calcium", "iron", "potassium"];
 function recipeNutrition(items) {
@@ -173,6 +173,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const goals = context.goals ?? fallbackGoals;
     const profile = context.profile;
     const inventory = context.inventory;
+    const planningChoice = () => ({ schemaVersion: 1, requestId: data.requestId,
+      baseVersion: current?.versionId ?? null, message: "How would you like me to plan your meals?",
+      kind: "planningChoice", planChanged: false, plan: null, goals,
+      temporaryGoals: !context.goals, focusMealIds: [], receipts: [] });
+    if (data.offerPlanningChoice && isClearNewPlanRequest(data.message, !!current)) return planningChoice();
     if (data.planningMode === "kitchen" && !Array.isArray(inventory))
       throw new HttpsError("unavailable", "Your Kitchen is unavailable right now. Please retry or plan freely.");
     if (data.planningMode === "kitchen" && inventory.length === 0)
@@ -439,13 +444,22 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         try {
           if (!interpretation) {
             if (functions.length !== 1 || name !== "interpret_request") throw Error("interpret the request before selecting execution tools");
-            interpretation = validateIntent(args, current?.plan);
+            if (data.planningMode) {
+              // The user has already selected a mode for a new draft. An
+              // imperfect model classification cannot turn it into an edit.
+              let classified;
+              try { classified = validateIntent(args, current?.plan); } catch (_) { /* fall back to the explicit choice */ }
+              const slots = ["breakfast", "lunch", "dinner", "snack"]
+                .filter(slot => new RegExp(`\\b${slot}\\b`, "i").test(data.message));
+              const singleMeal = slots.length === 1 && !/\b(?:meals|meal plan|whole day|full day)\b/i.test(data.message);
+              interpretation = classified?.actions.some(a => a.kind === "generation")
+                ? classified : { mode: "action", actions: [{ kind: "generation", completeDay: !singleMeal }] };
+            } else {
+              interpretation = validateIntent(args, current?.plan);
+            }
             const wantsGeneration = interpretation.actions.some(a => a.kind === "generation");
-            if (data.planningMode && !wantsGeneration) throw Error("planning choice does not match request");
             if (data.offerPlanningChoice && wantsGeneration) {
-              return { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
-                message: "How would you like me to plan your meals?", kind: "planningChoice",
-                planChanged: false, plan: null, goals, temporaryGoals: !context.goals, focusMealIds: [], receipts: [] };
+              return planningChoice();
             }
             response = { interpreted: interpretation, next: "Execute every supported action. Select ingredients and portions automatically. Clarify only when the interpreted mode requires essential information." };
           } else if (name === "finish") {

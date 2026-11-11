@@ -47,9 +47,7 @@ CoachFailure mealPlanFirebaseFailure(FirebaseFunctionsException error,
         'unavailable' ||
         'network-request-failed' =>
           CoachFailureReason.connection,
-        'invalid-argument' => adjustment
-            ? CoachFailureReason.semanticTarget
-            : CoachFailureReason.invalidStructure,
+        'invalid-argument' => CoachFailureReason.unknown,
         'not-found' ||
         'permission-denied' ||
         'failed-precondition' =>

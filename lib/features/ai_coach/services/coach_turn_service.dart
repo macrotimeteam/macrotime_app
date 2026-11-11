@@ -168,6 +168,12 @@ class FirebaseCoachTurnService implements CoachTurnService {
       }
       if (error is CoachFailure) rethrow;
       if (error is FirebaseFunctionsException) {
+        if (error.code == 'invalid-argument' &&
+            request['planningMode'] != null) {
+          throw const CoachFailure(
+              'The meal-planning service could not accept this planning choice. It may need an update.',
+              reason: CoachFailureReason.unavailable);
+        }
         if (error.details is Map &&
             error.details['reason'] == 'action-goal-not-met') {
           throw const CoachFailure(

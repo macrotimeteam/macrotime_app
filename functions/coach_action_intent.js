@@ -1,8 +1,18 @@
 "use strict";
 
-// Semantic decisions come from Gemini, never from matching the user's words.
-// This typed contract lets execution check that every understood goal occurred.
+// Gemini handles semantic requests. Clear requests for a new draft can show
+// the mode choice immediately; the typed contract still verifies execution.
 const kinds = ["schedule", "nutrition", "recipe", "generation", "undo", "discard", "log", "recalculate"];
+function isClearNewPlanRequest(message, hasCurrentPlan) {
+  const text = message.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
+  if (/\b(?:do not|don t|dont|never|stop)\s+(?:plan|make|create|generate)\b/.test(text) ||
+      /^(?:what|how|why|is|are|does|should|would)\b/.test(text)) return false;
+  if (/\b(?:plan|make|create|build|give|suggest|generate)\b/.test(text) &&
+      /\b(?:meals|meal plans?)\b/.test(text)) return true;
+  if (/\b(?:make|create|build|generate|start)\b.{0,40}\b(?:a\s+)?(?:new|another)\s+(?:meal\s+)?plan\b/.test(text)) return true;
+  if (/\b(?:need|want)\b.{0,40}\bmeals?\b.{0,40}\b(?:for|on|today|tomorrow)\b/.test(text)) return true;
+  return !hasCurrentPlan && /^(?:please\s+)?plan\s+(?:my\s+)?(?:breakfast|lunch|dinner|snack|today|tomorrow)\b/.test(text);
+}
 const intentTool = {
   name: "interpret_request",
   description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
@@ -81,4 +91,4 @@ function verifyGoals(intent, before, after, receipts, grounded) {
   }
   return issues;
 }
-module.exports = { intentTool, validateIntent, assertScope, verifyGoals };
+module.exports = { intentTool, isClearNewPlanRequest, validateIntent, assertScope, verifyGoals };

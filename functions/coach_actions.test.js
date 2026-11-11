@@ -38,10 +38,10 @@ function scriptIntent(sequence) {
   if (finish?.kind === "conversation") return { mode: "conversation", actions: [] };
   return { mode: "action", actions: [{ kind: "recipe", mealIds: ["meal-1"] }] };
 }
-function backend(sequence, { context = {}, commitError = false, cached = null, databaseFood = food, now } = {}) {
+function backend(sequence, { context = {}, commitError = false, cached = null, databaseFood = food, now, intentOverride } = {}) {
   const modelCalls = [], commits = [], quotas = [], reads = [], searches = [], details = [];
   let index = 0;
-  sequence = [call("interpret_request", scriptIntent(sequence)), ...sequence];
+  sequence = [call("interpret_request", intentOverride ?? scriptIntent(sequence)), ...sequence];
   const handler = createCoachActions({ HttpsError, now,
     requireAuth: r => { if (!r.auth?.uid) throw new HttpsError("unauthenticated", "Sign in"); return r.auth.uid; },
     enforceRateLimit: async (...args) => quotas.push(args),
@@ -77,7 +77,7 @@ const newMeal = ingredients => ({ slot: "lunch", date: "2026-11-10", time: "12:3
 
 test("semantic generation offers a choice before any food action or commit", async () => {
   const api = backend([call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100 }])] }), finish()]);
-  const request = input("Plan my meals tomorrow with more protein");
+  const request = input("Could you arrange food for tomorrow with more protein?");
   request.data.offerPlanningChoice = true;
   const result = await api.handler(request);
   assert.equal(result.kind, "planningChoice");
@@ -85,6 +85,40 @@ test("semantic generation offers a choice before any food action or commit", asy
   assert.equal(api.modelCalls.length, 1);
   assert.deepEqual(api.commits, []);
   assert.deepEqual(api.searches, []);
+});
+test("clear first-message plan offers a choice without trusting model classification", async () => {
+  const api = backend([finish("Which meal?", "clarification")], { intentOverride: {
+    mode: "clarification", actions: [], clarificationReason: "unclear_change" } });
+  const request = input("plan my meals today");
+  request.data.current = null;
+  request.data.offerPlanningChoice = true;
+  const result = await api.handler(request);
+  assert.equal(result.kind, "planningChoice");
+  assert.equal(result.baseVersion, null);
+  assert.deepEqual(api.modelCalls, []);
+  assert.deepEqual(api.commits, []);
+});
+test("selected mode executes original first-message plan despite invalid edit classification", async () => {
+  const api = backend([call("search_foods", { queries: ["chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100 }])] }), finish()],
+  { intentOverride: { mode: "action", actions: [{ kind: "recipe", mealIds: ["missing-meal"] }] } });
+  const request = input("plan lunch today");
+  request.data.current = null;
+  request.data.planningMode = "free";
+  const result = await api.handler(request);
+  assert.equal(result.kind, "complete");
+  assert.equal(result.plan.meals[0].name, "Chicken and rice");
+  assert.equal(api.modelCalls[0].contents[0].parts[0].text, request.data.message);
+});
+test("selected first-message full-day plan still requires complete-day validation", async () => {
+  const api = backend([call("search_foods", { queries: ["chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100 }])] }), finish()],
+  { intentOverride: { mode: "clarification", actions: [], clarificationReason: "unclear_change" } });
+  const request = input("plan my meals today");
+  request.data.current = null;
+  request.data.planningMode = "free";
+  await assert.rejects(api.handler(request), error => error.details?.reason === "action-goal-not-met");
+  assert.deepEqual(api.commits, []);
 });
 test("ordinary and cooking questions keep their concise conversational response with an active plan", async () => {
   const api = backend([finish("**Chicken bowl**\nIngredients:\n- 150 g chicken\nInstructions:\n1. Cook until safe.\n2. Serve.", "conversation")]);

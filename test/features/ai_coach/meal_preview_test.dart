@@ -192,4 +192,35 @@ void main() {
     test('keeps ordinary chat: $message',
         () => expect(isMealPlanningRequest(message), isFalse));
   }
+  for (final message in [
+    'plan my meals today',
+    'Can you make me a meal plan?',
+    'I need meals for Monday',
+    'Make a new plan for Monday using my pantry',
+    'Plan meals for next week'
+  ]) {
+    test('clear new draft gets immediate choice: $message', () {
+      expect(isClearNewPlanRequest(message, hasCurrentPlan: false), isTrue);
+      expect(isClearNewPlanRequest(message, hasCurrentPlan: true), isTrue);
+    });
+  }
+  test('single new meal gets choice only without an active plan', () {
+    expect(isClearNewPlanRequest('plan lunch today', hasCurrentPlan: false),
+        isTrue);
+    expect(isClearNewPlanRequest('plan lunch today', hasCurrentPlan: true),
+        isFalse);
+  });
+  for (final message in [
+    'Move lunch to 1:30',
+    'Reduce my carbs',
+    'Change dinner',
+    'Make this meal vegetarian',
+    'How do I make a meal plan?',
+    'Do not plan my meals'
+  ]) {
+    test(
+        'active edit or question does not get a planning choice: $message',
+        () => expect(
+            isClearNewPlanRequest(message, hasCurrentPlan: true), isFalse));
+  }
 }
