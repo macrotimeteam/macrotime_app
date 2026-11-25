@@ -162,7 +162,7 @@ class _FoodPickerState extends State<FoodPicker> {
         final food = _converter.convertProduct(product);
         if (food == null ||
             [food.calories, food.protein, food.fat, food.carbs]
-                .every((value) => value == null) ||
+                .any((value) => value == null) ||
             !seen.add(food.id)) {
           continue;
         }
@@ -427,7 +427,8 @@ class _FoodPickerState extends State<FoodPicker> {
                   const Text(
                       'Enter a food or brand below and tap Find to look up packaged foods.')
                 else if (public.isEmpty)
-                  const Text('No additional foods with nutrition data found.')
+                  const Text(
+                      'No additional foods with complete nutrition data found.')
                 else
                   for (final food in public) _foodTile(food, online: true),
               ],
