@@ -8,11 +8,13 @@ import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 
 class _TestPhotos extends FoodPhotoService {
-  _TestPhotos({required this.estimateAvailable});
+  _TestPhotos({required this.estimateAvailable, PhotoEvidence? photo})
+      : _photo = photo ??
+            PhotoEvidence(const [], const ['meal', 'grilled chicken'],
+                image: Uint8List(2));
 
   final bool estimateAvailable;
-  final _photo = PhotoEvidence(const [], const ['meal', 'grilled chicken'],
-      image: Uint8List(2));
+  final PhotoEvidence _photo;
 
   @override
   Future<PhotoEvidence?> capture({
@@ -98,5 +100,54 @@ void main() {
     expect(queries, ['grilled chicken']);
     expect(find.text('Grilled chicken strips'), findsOneWidget);
     expect(find.text('Log estimate'), findsNothing);
+  });
+
+  testWidgets(
+      'photo fallback searches printed matcha and excludes scene matches',
+      (tester) async {
+    final queries = <String>[];
+    await openPhoto(
+        tester,
+        FoodCaptureScreen(
+          photoService: _TestPhotos(
+            estimateAvailable: false,
+            photo: const PhotoEvidence([
+              'Order Name: ORDER#39',
+              'Lobby (ToGo)',
+              '2:25 PM',
+              'T-Hatcha Cr/Del',
+              'Almond Milk',
+              'No Whipped Cream',
+            ], [
+              'structure',
+              'water bottle'
+            ]),
+          ),
+          searchPublicFoods: (query) async {
+            queries.add(query);
+            return [
+              for (final (code, name) in [
+                ('1', 'Structured water'),
+                ('2', 'Almond milk matcha latte')
+              ])
+                {
+                  'code': code,
+                  'product_name': name,
+                  'nutriments': {
+                    'energy-kcal_100g': 45,
+                    'proteins_100g': 2,
+                    'fat_100g': 1,
+                    'carbohydrates_100g': 7,
+                  },
+                },
+            ];
+          },
+        ));
+    await tester.tap(find.text('Analyze photo'));
+    await tester.pumpAndSettle();
+    expect(queries, ['matcha almond milk']);
+    expect(find.textContaining('No Whipped Cream'), findsOneWidget);
+    expect(find.text('Almond milk matcha latte'), findsOneWidget);
+    expect(find.text('Structured water'), findsNothing);
   });
 }

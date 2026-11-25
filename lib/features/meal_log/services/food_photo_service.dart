@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
+import 'package:macro_time/features/meal_log/services/photo_food_text.dart';
 
 class FoodLogSelection {
   const FoodLogSelection(this.food, {this.servingLabel, this.reviewNote});
@@ -33,7 +34,7 @@ class PhotoEvidence {
   final List<String> labels;
   final Uint8List? image;
 
-  String get description => [...labels, ...lines].take(12).join(', ');
+  PhotoFoodText get foodText => PhotoFoodText(lines);
   String get productQuery =>
       lines.where((line) => line.trim().length > 2).take(3).join(' ');
 }
@@ -50,9 +51,9 @@ class FoodPhotoService {
   }) async {
     final image = await _picker.pickImage(
       source: source,
-      maxWidth: 1800,
-      maxHeight: 2200,
-      imageQuality: 90,
+      maxWidth: classify ? 3000 : 1800,
+      maxHeight: classify ? 3200 : 2200,
+      imageQuality: classify ? 95 : 90,
     );
     if (image == null) return null;
     return inspect(image, classify: classify);
@@ -74,10 +75,14 @@ class FoodPhotoService {
 
   Future<FoodLogSelection?> estimate(
       PhotoEvidence evidence, String context) async {
+    final label = evidence.foodText;
     final estimate = await _channel.invokeMapMethod<String, dynamic>(
       'estimate',
       {
-        'evidence': evidence.description,
+        'printedText': label.lines.join('\n'),
+        'labelItem': label.itemLine ?? '',
+        'customizations': label.modifiers.join(', '),
+        'visualHints': photoFoodLabel(evidence.labels) ?? '',
         'context': context,
         if (evidence.image != null) 'photo': evidence.image,
       },
@@ -98,6 +103,8 @@ class FoodPhotoService {
     final carbs = readNumber('carbs');
     final fat = readNumber('fat');
     if (name.isEmpty ||
+        (context.isEmpty &&
+            (!label.matchesName(name) || label.contradictsMilk(name))) ||
         portion.isEmpty ||
         calories == null ||
         protein == null ||
@@ -109,7 +116,7 @@ class FoodPhotoService {
     return FoodLogSelection(
       FoodRecord(
         id: 'meal-photo',
-        name: name,
+        name: context.isEmpty ? label.describeEstimate(name) : name,
         type: 'generic',
         servingSize: 1,
         servingUnit: 'serving',

@@ -17,6 +17,7 @@ import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/data/local_food_repository.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Shows meals and nutrition totals for one selected calendar day.
 /// An injected repository supports tests; otherwise the platform factory is used.
@@ -34,6 +35,13 @@ class _MealLogScreenState extends State<MealLogScreen> {
   // Share these bounds between the arrows and picker to keep every date valid.
   static final _firstDate = DateTime(1900);
   static final _lastDate = DateTime(2100, 12, 31);
+  static const _mealViewPreference = 'mealLog.groupByMeal';
+  static const _mealOrder = [
+    MealCategory.breakfast,
+    MealCategory.lunch,
+    MealCategory.snack,
+    MealCategory.dinner,
+  ];
   MealLogRepository? _repository;
   late DateTime _date;
   List<MealEntry> _entries = [];
@@ -45,6 +53,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
   String? _error;
   int _request = 0;
   bool _weekCollapsed = false;
+  bool? _chosenMealView;
   double _weekDrag = 0;
   @override
   void initState() {
@@ -58,6 +67,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
             ? _lastDate
             : day;
     _load();
+    _loadMealView();
     if (widget.active) _loadGoals();
   }
 
@@ -74,6 +84,33 @@ class _MealLogScreenState extends State<MealLogScreen> {
       if (mounted) setState(() => _goals = goals);
     } catch (_) {
       // An unavailable profile should not prevent local meal logging.
+    }
+  }
+
+  Future<void> _loadMealView() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (mounted && _chosenMealView == null) {
+        setState(() => _chosenMealView =
+            preferences.getBool(_mealViewPreference) ?? false);
+      }
+    } catch (_) {
+      // The timeline is still available if the preference could not be read.
+    }
+  }
+
+  Future<void> _changeMealView(bool groupByMeal) async {
+    setState(() {
+      _chosenMealView = groupByMeal;
+      _weekCollapsed = false;
+    });
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      if (_chosenMealView == groupByMeal) {
+        await preferences.setBool(_mealViewPreference, groupByMeal);
+      }
+    } catch (_) {
+      // Keep the current view even if saving its preference fails.
     }
   }
 
@@ -103,6 +140,23 @@ class _MealLogScreenState extends State<MealLogScreen> {
       await _openBatchLog();
       return;
     }
+    if (_chosenMealView == true) {
+      final category = await showDialog<MealCategory>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Choose a meal'),
+          children: [
+            for (final meal in _mealOrder)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, meal),
+                child: Text(categoryLabel(meal)),
+              ),
+          ],
+        ),
+      );
+      if (mounted && category != null) await _searchFood(category);
+      return;
+    }
     final hour = await showDialog<int>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -129,7 +183,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
     return _searchFood(category, hour);
   }
 
-  Future<void> _searchFood(MealCategory category, int hour) async {
+  Future<void> _searchFood(MealCategory category, [int? hour]) async {
     final repository = _repository;
     if (repository == null) return;
     final date = _date;
@@ -345,9 +399,15 @@ class _MealLogScreenState extends State<MealLogScreen> {
     final summary = _summary;
     final compact = MediaQuery.sizeOf(context).height < 560;
     final weekly = _weeklySummary;
+    final groupByMeal = _chosenMealView ?? false;
     final entriesByHour = <int, List<MealEntry>>{};
+    final entriesByMeal = <MealCategory, List<MealEntry>>{};
     for (final entry in _entries) {
-      (entriesByHour[entry.timelineHour] ??= []).add(entry);
+      if (groupByMeal) {
+        (entriesByMeal[entry.category] ??= []).add(entry);
+      } else {
+        (entriesByHour[entry.timelineHour] ??= []).add(entry);
+      }
     }
     final startHour = entriesByHour.keys
         .fold(7, (start, hour) => hour < start ? hour : start);
@@ -381,13 +441,35 @@ class _MealLogScreenState extends State<MealLogScreen> {
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(20, compact ? 8 : 24, 20, 0),
-              child: Semantics(
-                header: true,
-                child: FittedBox(
-                  alignment: Alignment.centerLeft,
-                  fit: BoxFit.scaleDown,
-                  child: Text('Meal log', maxLines: 1, style: heading),
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: FittedBox(
+                        alignment: Alignment.centerLeft,
+                        fit: BoxFit.scaleDown,
+                        child: Text('Meal log', maxLines: 1, style: heading),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  MergeSemantics(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('By meal',
+                            style: Theme.of(context).textTheme.labelMedium),
+                        const SizedBox(width: 4),
+                        Switch(
+                          key: const ValueKey('meal-view-switch'),
+                          value: groupByMeal,
+                          onChanged: _busy ? null : _changeMealView,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
             if (widget.repository == null && isMealLogPreview)
@@ -462,7 +544,8 @@ class _MealLogScreenState extends State<MealLogScreen> {
               child: NotificationListener<ScrollNotification>(
                 onNotification: _onTimelineScroll,
                 child: ListView(
-                  key: const ValueKey('meal-timeline'),
+                  key: ValueKey(
+                      groupByMeal ? 'meal-categories' : 'meal-timeline'),
                   padding: const EdgeInsets.only(bottom: 84),
                   children: [
                     if (_loading)
@@ -482,7 +565,34 @@ class _MealLogScreenState extends State<MealLogScreen> {
                           ],
                         ),
                       ),
-                    if (enabled)
+                    if (enabled && groupByMeal)
+                      for (final meal in _mealOrder)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Text(categoryLabel(meal),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium),
+                                ),
+                              ),
+                              _FoodEntries(
+                                addKey: ValueKey('meal-add-${meal.name}'),
+                                entries: entriesByMeal[meal] ?? const [],
+                                onAdd: () => _searchFood(meal),
+                                onEdit: _edit,
+                                onDelete: _delete,
+                              ),
+                            ],
+                          ),
+                        ),
+                    if (enabled && !groupByMeal)
                       for (var hour = startHour; hour < 24; hour++)
                         _HourRow(
                           hour: hour,
@@ -859,7 +969,6 @@ class _HourRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final border = AppColors.sage.withValues(alpha: .22);
-    final radius = BorderRadius.circular(13);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: Stack(
@@ -897,38 +1006,12 @@ class _HourRow extends StatelessWidget {
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: 13),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final entry in entries)
-                        _FoodCard(
-                          key: ValueKey(entry.id),
-                          entry: entry,
-                          border: border,
-                          onEdit: () => onEdit(entry),
-                          onDelete: () => onDelete(entry),
-                        ),
-                      OutlinedButton(
-                        key: ValueKey('meal-add-$hour'),
-                        onPressed: onAdd,
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 44),
-                          foregroundColor: AppColors.sage,
-                          backgroundColor: Colors.white,
-                          side: BorderSide(color: border),
-                          shape: RoundedRectangleBorder(borderRadius: radius),
-                        ),
-                        child: const Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          children: [
-                            Icon(Icons.add_rounded, size: 20),
-                            Text('Add food', textAlign: TextAlign.center),
-                          ],
-                        ),
-                      ),
-                    ],
+                  child: _FoodEntries(
+                    addKey: ValueKey('meal-add-$hour'),
+                    entries: entries,
+                    onAdd: onAdd,
+                    onEdit: onEdit,
+                    onDelete: onDelete,
                   ),
                 ),
               ),
@@ -936,6 +1019,61 @@ class _HourRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _FoodEntries extends StatelessWidget {
+  const _FoodEntries({
+    required this.addKey,
+    required this.entries,
+    required this.onAdd,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Key addKey;
+  final List<MealEntry> entries;
+  final VoidCallback onAdd;
+  final ValueChanged<MealEntry> onEdit;
+  final ValueChanged<MealEntry> onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final border = AppColors.sage.withValues(alpha: .22);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final entry in entries)
+          _FoodCard(
+            key: ValueKey(entry.id),
+            entry: entry,
+            border: border,
+            onEdit: () => onEdit(entry),
+            onDelete: () => onDelete(entry),
+          ),
+        OutlinedButton(
+          key: addKey,
+          onPressed: onAdd,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 44),
+            foregroundColor: AppColors.sage,
+            backgroundColor: Colors.white,
+            side: BorderSide(color: border),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+          ),
+          child: const Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            children: [
+              Icon(Icons.add_rounded, size: 20),
+              Text('Add food', textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

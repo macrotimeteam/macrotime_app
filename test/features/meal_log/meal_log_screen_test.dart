@@ -211,6 +211,44 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(week, findsOneWidget);
   });
 
+  testWidgets('meal switch groups timed entries and saves new meals without an hour',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await repository.add(entry('timed').copyWith(hour: 15));
+    await show(tester, repository);
+    final toggle = find.byKey(const ValueKey('meal-view-switch'));
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tap(tester, toggle);
+
+    expect(find.byKey(const ValueKey('meal-timeline')), findsNothing);
+    for (final name in ['Breakfast', 'Lunch', 'Snack', 'Dinner']) {
+      expect(find.text(name), findsOneWidget);
+    }
+    expect(tester.getTopLeft(find.text('Snack')).dy,
+        lessThan(tester.getTopLeft(find.text('Dinner')).dy));
+    expect(tester.getTopLeft(find.text('Oats')).dy,
+        greaterThan(tester.getTopLeft(find.text('Breakfast')).dy));
+
+    await tap(tester, find.byKey(const ValueKey('meal-add-snack')));
+    await openManual(tester);
+    await fill(tester);
+    await tap(tester, find.text('Save meal'));
+    final entries = await repository.loadForDate(day);
+    final snack = entries.singleWhere((meal) => meal.category == MealCategory.snack);
+    expect(snack.hour, isNull);
+    expect(entries.singleWhere((meal) => meal.id == 'timed').hour, 15);
+
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, repository);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tap(tester, toggle);
+    expect(find.byKey(const ValueKey('meal-timeline')), findsOneWidget);
+  });
+
   testWidgets('zero servings prompts deletion confirmation', (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     await repository.add(entry('zero-test'));

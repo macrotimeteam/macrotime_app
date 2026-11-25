@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/meal_log/presentation/food_photo_camera.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
+import 'package:macro_time/features/meal_log/services/photo_food_text.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_converter.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_service.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
@@ -214,25 +215,16 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
       if (!mounted) return;
     }
 
-    const genericLabels = {
-      'food',
-      'dish',
-      'meal',
-      'plate',
-      'cuisine',
-      'ingredient',
-      'tableware',
-      'bowl',
-      'dinner',
-      'lunch',
-      'breakfast'
-    };
-    final labels = meal.labels
-        .expand((label) => label.split(','))
-        .map((label) => label.replaceAll('_', ' ').trim())
-        .where((label) =>
-            label.length > 2 && !genericLabels.contains(label.toLowerCase()));
-    final query = context.isNotEmpty ? context : labels.firstOrNull;
+    final printed = meal.foodText;
+    final visual = photoFoodLabel(meal.labels);
+    final query = context.isNotEmpty ? context : printed.searchQuery ?? visual;
+    final identity = printed.searchName != null
+        ? printed
+        : PhotoFoodText([if (visual != null) visual]);
+    bool matchesIdentity(FoodRecord food) =>
+        context.isNotEmpty ||
+        (identity.matchesName(food.name) &&
+            !identity.contradictsMilk(food.name));
     if (query == null) {
       _message = 'Add the food name or restaurant to find nutrition matches.';
       return;
@@ -243,7 +235,8 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
       final local =
           await widget.searchSavedFoods?.call(query) ?? <FoodRecord>[];
       if (!mounted) return;
-      matches.addAll(local.where(_complete));
+      matches.addAll(
+          local.where((food) => _complete(food) && matchesIdentity(food)));
     } catch (_) {
       if (!mounted) return;
     }
@@ -257,6 +250,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
         final food = _converter.convertProduct(product);
         if (food != null &&
             _complete(food) &&
+            matchesIdentity(food) &&
             !barcodes.contains(food.barcode) &&
             ids.add(food.id)) {
           matches.add(food);
@@ -273,7 +267,9 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     _photoMatches = matches.take(6).toList();
     _message ??= matches.isEmpty
         ? 'No nutrition match found. Try a shorter food name or retake the photo.'
-        : 'Choose a match only if it fits what you ate.';
+        : printed.modifiers.isEmpty
+            ? 'Choose a match only if it fits what you ate.'
+            : 'Similar products. Check the serving and customizations before logging.';
   }
 
   Future<void> _select(FoodLogSelection selection) async {
@@ -557,6 +553,15 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 maxLines: 3,
                 maxLength: 200,
               ),
+              if (_meal?.foodText case final printed?)
+                if (printed.searchName case final name?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text('Read from photo: ${[
+                      name,
+                      ...printed.modifiers
+                    ].join(' \u00b7 ')}'),
+                  ),
               if (_message != null) _status(),
               if (_estimatedMeal case final estimate?) _estimateCard(estimate),
               for (final food in _photoMatches)

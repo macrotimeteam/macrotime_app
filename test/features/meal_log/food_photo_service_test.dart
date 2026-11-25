@@ -1,7 +1,54 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('label text reaches the model separately from visual hints', () async {
+    const channel = MethodChannel('macrotime/food_vision');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    var resultName = 'Iced matcha';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'estimate');
+      final args = call.arguments as Map;
+      expect(args['labelItem'], contains('Matcha'));
+      expect(args['printedText'], isNot(contains('Order Name')));
+      expect(args['customizations'], 'Almond Milk, No Whipped Cream');
+      expect(args['visualHints'], isEmpty);
+      return {
+        'name': resultName,
+        'portion': '1 cup',
+        'calories': 120,
+        'protein': 2,
+        'carbs': 18,
+        'fat': 4,
+      };
+    });
+
+    const evidence = PhotoEvidence([
+      'Order Name: ORDER#39',
+      'Lobby (ToGo)',
+      '2:25 PM',
+      'T-Hatcha Cr/Del',
+      'Almond Milk',
+      'No Whipped Cream',
+    ], [
+      'structure',
+      'water bottle'
+    ]);
+
+    final estimate = await FoodPhotoService().estimate(evidence, '');
+    expect(estimate?.food.name,
+        'Iced matcha \u00b7 Almond Milk \u00b7 No Whipped Cream');
+    resultName = 'Structured water';
+    expect(await FoodPhotoService().estimate(evidence, ''), isNull);
+    resultName = 'Iced matcha with oat milk';
+    expect(await FoodPhotoService().estimate(evidence, ''), isNull);
+  });
+
   test('reads a label per serving and preserves printed portions', () {
     final imported = readNutritionLabel(
       name: 'Example cereal',
