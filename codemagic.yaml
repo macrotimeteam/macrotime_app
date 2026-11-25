@@ -1,18 +1,27 @@
 workflows:
   verify-testflight:
-    name: Verify TestFlight audiences
+    name: Verify TestFlight audience
     instance_type: mac_mini_m2
     max_build_duration: 10
+    inputs:
+      buildNumber:
+        description: Apple build number
+        type: number
+      marketingVersion:
+        description: App version shown in TestFlight
+        type: string
+        default: "1.0.1"
     integrations:
       app_store_connect: MacroTime Codemagic
     environment:
       xcode: "27.0"
+      vars:
+        TESTFLIGHT_VERSION: "${{ inputs.marketingVersion }}"
     scripts:
-      - name: Check the existing builds in Apple
+      - name: Confirm the sole TestFlight tester
         script: |
-          status=0
-          for build in 33 34 35; do
-            python3 scripts/verify_testflight.py --version 1.0.1 --build "$build" --wait-seconds 0 || status=1
-          done
-          python3 scripts/verify_testflight.py --version 1.0.1 --build 37 --wait-seconds 300 || status=1
-          exit "$status"
+          build="${{ inputs.buildNumber }}"
+          case "$build" in
+            ''|*[!0-9]*) echo 'Enter a whole build number.'; exit 1 ;;
+          esac
+          exec python3 scripts/verify_testflight.py --version "$TESTFLIGHT_VERSION" --build "$build" --wait-seconds 360

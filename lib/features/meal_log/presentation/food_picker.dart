@@ -58,6 +58,8 @@ class _FoodPickerState extends State<FoodPicker> {
   List<FoodRecord> _saved = [];
   List<FoodRecord> _public = [];
   Timer? _debounce;
+  Timer? _onlineDebounce;
+  DateTime? _lastOnlineSearch;
   int _localRequest = 0;
   int _onlineRequest = 0;
   bool _loadingSaved = true;
@@ -119,11 +121,13 @@ class _FoodPickerState extends State<FoodPicker> {
     if (_mode == mode || _openingEntry || _reviewingBarcode) return;
     FocusScope.of(context).unfocus();
     _debounce?.cancel();
+    _onlineDebounce?.cancel();
     setState(() {
       _mode = mode;
       _loadingSaved = mode == _Mode.search || mode == _Mode.library;
     });
     if (_loadingSaved) unawaited(_searchSaved());
+    if (_mode == _Mode.search && _submitted == null) _scheduleOnlineSearch();
   }
 
   void _filterSaved(String value) {
@@ -140,12 +144,31 @@ class _FoodPickerState extends State<FoodPicker> {
       }
     });
     _debounce = Timer(const Duration(milliseconds: 180), _searchSaved);
+    if (_mode == _Mode.search) _scheduleOnlineSearch();
   }
 
-  Future<void> _searchOnline() async {
+  void _scheduleOnlineSearch() {
+    _onlineDebounce?.cancel();
     final query = _query.text.trim();
-    if (query.length < 2 || (_searching && query == _submitted)) return;
-    FocusScope.of(context).unfocus();
+    if (query.length < 3 || query == _submitted) return;
+    const idle = Duration(milliseconds: 1000);
+    const interval = Duration(seconds: 6);
+    final last = _lastOnlineSearch;
+    final remaining = last == null
+        ? Duration.zero
+        : interval - DateTime.now().difference(last);
+    _onlineDebounce = Timer(remaining > idle ? remaining : idle, () {
+      unawaited(_searchOnline(dismissKeyboard: false));
+    });
+  }
+
+  Future<void> _searchOnline({bool dismissKeyboard = true}) async {
+    final query = _query.text.trim();
+    if (query.length < 2) return;
+    if (dismissKeyboard) FocusScope.of(context).unfocus();
+    if (query == _submitted && !_onlineFailed) return;
+    _onlineDebounce?.cancel();
+    _lastOnlineSearch = DateTime.now();
     final request = ++_onlineRequest;
     setState(() {
       _submitted = query;
@@ -326,48 +349,48 @@ class _FoodPickerState extends State<FoodPicker> {
   }
 
   Widget _scan() {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          child: SegmentedButton<bool>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                  value: false,
-                  label: Text('Barcode'),
-                  icon: Icon(Icons.qr_code_2)),
-              ButtonSegment(
-                  value: true,
-                  label: Text('Label'),
-                  icon: Icon(Icons.document_scanner_outlined)),
-            ],
-            selected: {_labelMode},
-            onSelectionChanged: (value) =>
-                setState(() => _labelMode = value.single),
-          ),
-        ),
-        Expanded(
-          child: _labelMode
-              ? FoodCaptureScreen(
-                  package: true,
-                  embeddedOnSelected: _log,
-                )
-              : _reviewingBarcode
-                  ? const Center(child: CircularProgressIndicator())
-                  : BarcodeCamera(
-                      onBarcode: _reviewBarcode, useCamera: _canScan),
-        ),
+    final toggle = SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(value: false, label: Text('Barcode')),
+        ButtonSegment(value: true, label: Text('Label')),
       ],
+      selected: {_labelMode},
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? AppColors.pine
+                : AppColors.ivory),
+        foregroundColor: WidgetStateProperty.resolveWith((states) =>
+            states.contains(WidgetState.selected)
+                ? Colors.white
+                : AppColors.pine),
+      ),
+      onSelectionChanged: _reviewingBarcode
+          ? null
+          : (value) => setState(() => _labelMode = value.single),
     );
+    if (_reviewingBarcode) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return _labelMode
+        ? FoodCaptureScreen(
+            package: true, modeControl: toggle, embeddedOnSelected: _log)
+        : BarcodeCamera(
+            onBarcode: _reviewBarcode, useCamera: _canScan, toolbar: toggle);
   }
 
   Widget _catalog({required bool library}) {
     final localBarcodes = _loadingSaved || _savedFailed
         ? const <String>{}
         : _saved.map((food) => food.barcode).nonNulls.toSet();
-    final public =
-        _public.where((food) => !localBarcodes.contains(food.barcode));
+    final local = _loadingSaved || _savedFailed ? const <FoodRecord>[] : _saved;
+    final matches = [
+      ...local,
+      if (!library)
+        ..._public.where((food) => !localBarcodes.contains(food.barcode)),
+    ];
+    final hasQuery = _query.text.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -376,62 +399,56 @@ class _FoodPickerState extends State<FoodPicker> {
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(library ? 'Food library' : 'Saved foods',
-                        style: Theme.of(context).textTheme.titleLarge),
-                  ),
-                  if (library)
+              if (library)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Food library',
+                          style: Theme.of(context).textTheme.titleLarge),
+                    ),
                     IconButton.filledTonal(
                       tooltip: 'Add to library',
                       onPressed: _addSavedFood,
                       icon: const Icon(Icons.add),
                     ),
-                ],
-              ),
-              if (_loadingSaved)
-                const LinearProgressIndicator()
-              else if (_savedFailed)
+                  ],
+                )
+              else if (!hasQuery && matches.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text('Recommended',
+                      style: Theme.of(context).textTheme.labelLarge),
+                ),
+              if (_loadingSaved || (!library && _searching))
+                const LinearProgressIndicator(),
+              for (final food in matches)
+                _foodTile(food, online: !library && _public.contains(food)),
+              if (_savedFailed)
                 Align(
                   alignment: Alignment.centerLeft,
                   child: TextButton(
                     onPressed: _searchSaved,
                     child: const Text('Could not load saved foods. Retry'),
                   ),
-                )
-              else if (_saved.isEmpty)
+                ),
+              if (!library && _onlineFailed)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _searchOnline,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Could not look up more foods. Retry'),
+                  ),
+                ),
+              if (matches.isEmpty &&
+                  !_loadingSaved &&
+                  !_savedFailed &&
+                  (library ||
+                      (!_searching && !_onlineFailed && _submitted != null)))
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text('No saved foods match.'),
-                )
-              else
-                for (final food in _saved) _foodTile(food),
-              if (!library) ...[
-                const SizedBox(height: 16),
-                Text('Open Food Facts',
-                    style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: 6),
-                if (_searching)
-                  const LinearProgressIndicator()
-                else if (_onlineFailed)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: _searchOnline,
-                      child: const Text('Online search unavailable. Retry'),
-                    ),
-                  )
-                else if (_submitted == null)
-                  const Text(
-                      'Enter a food or brand below and tap Find to look up packaged foods.')
-                else if (public.isEmpty)
-                  const Text(
-                      'No additional foods with complete nutrition data found.')
-                else
-                  for (final food in public) _foodTile(food, online: true),
-              ],
+                  child: Text('No foods found.'),
+                ),
             ],
           ),
         ),
@@ -509,6 +526,7 @@ class _FoodPickerState extends State<FoodPicker> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _onlineDebounce?.cancel();
     _query.dispose();
     _libraryFilter.dispose();
     super.dispose();

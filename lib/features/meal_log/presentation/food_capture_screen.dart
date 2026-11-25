@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/features/meal_log/presentation/food_photo_camera.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_converter.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_service.dart';
@@ -13,10 +14,12 @@ class FoodCaptureScreen extends StatefulWidget {
     this.barcode,
     this.package = false,
     this.embeddedOnSelected,
+    this.modeControl,
   });
 
   final String? barcode;
   final bool package;
+  final Widget? modeControl;
   final Future<void> Function(FoodLogSelection)? embeddedOnSelected;
 
   @override
@@ -34,7 +37,9 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   FoodRecord? _barcodeMatch;
   List<FoodRecord> _matches = [];
   bool _busy = false;
-  bool _describe = true;
+  bool _describe = false;
+  late bool _packageCamera;
+  bool _shootFront = true;
   String? _message;
 
   bool get _isPackage => widget.package || widget.barcode != null;
@@ -44,6 +49,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   @override
   void initState() {
     super.initState();
+    _packageCamera = widget.package && widget.barcode == null;
     if (widget.barcode != null) _lookupBarcode();
   }
 
@@ -78,20 +84,25 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
 
   Future<void> _takePhoto({
     bool front = false,
-    ImageSource source = ImageSource.camera,
+    XFile? image,
   }) =>
       _run(() async {
-        final evidence =
-            await _photos.capture(classify: !_isPackage, source: source);
+        final evidence = image == null
+            ? await _photos.capture(
+                classify: !_isPackage, source: ImageSource.gallery)
+            : await _photos.inspect(image, classify: !_isPackage);
         if (!mounted || evidence == null) return;
         if (!_isPackage) {
           _meal = evidence;
+          _describe = true;
           if (evidence.description.isEmpty) {
             _message =
                 'The photo could not be identified. Add a short description or retake it.';
           }
         } else if (front) {
           _front = evidence;
+          _shootFront = false;
+          _packageCamera = _label == null;
           _matches = [];
           if (evidence.productQuery.isNotEmpty && _barcodeMatch == null) {
             _description.text = evidence.productQuery;
@@ -101,6 +112,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
           }
         } else {
           _label = evidence;
+          _packageCamera = false;
         }
       }, 'Could not read the photo. Check photo access and try again.');
 
@@ -197,7 +209,13 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   @override
   Widget build(BuildContext context) {
     final match = _barcodeMatch;
-    final content = _isPackage ? _packageContent(match) : _mealContent();
+    final content = _isPackage
+        ? _canReadPhotos && _packageCamera
+            ? _packagePreview()
+            : _packageContent(match)
+        : _describe
+            ? _mealContent()
+            : _mealPreview();
     if (widget.embeddedOnSelected != null) return content;
     return Scaffold(
       backgroundColor: AppColors.ivory,
@@ -213,6 +231,8 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (widget.modeControl != null)
+          Align(alignment: Alignment.centerLeft, child: widget.modeControl!),
         if (_busy) const LinearProgressIndicator(),
         if (widget.barcode == null)
           const Text(
@@ -236,7 +256,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
         const SizedBox(height: 8),
         if (_canReadPhotos) ...[
           OutlinedButton.icon(
-            onPressed: _busy ? null : () => _takePhoto(front: true),
+            onPressed: _busy ? null : () => _openPackageCamera(front: true),
             icon: Icon(_front == null
                 ? Icons.camera_alt_outlined
                 : Icons.check_circle_outline),
@@ -245,7 +265,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 : 'Retake package front'),
           ),
           OutlinedButton.icon(
-            onPressed: _busy ? null : _takePhoto,
+            onPressed: _busy ? null : () => _openPackageCamera(front: false),
             icon: Icon(_label == null
                 ? Icons.document_scanner_outlined
                 : Icons.check_circle_outline),
@@ -293,6 +313,107 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     );
   }
 
+  void _openPackageCamera({required bool front}) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _shootFront = front;
+      _packageCamera = true;
+      _message = null;
+    });
+  }
+
+  Widget _packagePreview() {
+    final front = _shootFront;
+    return FoodPhotoCamera(
+      toolbar: widget.modeControl ??
+          Chip(
+            avatar: const Icon(Icons.document_scanner_outlined,
+                color: AppColors.pine),
+            label: Text(front ? 'Package front' : 'Nutrition label'),
+            backgroundColor: AppColors.ivory,
+          ),
+      prompt:
+          front ? 'Capture the package front' : 'Capture the Nutrition Facts',
+      busy: _busy,
+      onPhoto: (photo) => _takePhoto(front: front, image: photo),
+      onGallery: () => _takePhoto(front: front),
+      alternative: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_message != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_message!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white, shadows: [
+                    Shadow(color: Colors.black, blurRadius: 5),
+                  ])),
+            ),
+          TextButton(
+            style: TextButton.styleFrom(
+                backgroundColor: AppColors.ivory,
+                foregroundColor: AppColors.pine),
+            onPressed: _busy
+                ? null
+                : () {
+                    setState(() => _packageCamera = false);
+                    if (_description.text.trim().length >= 2 &&
+                        _label == null) {
+                      _searchOnline();
+                    }
+                  },
+            child: Text(front ? 'Look up by name' : 'No nutrition label'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _describeToggle() => SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('Snap')),
+          ButtonSegment(value: true, label: Text('Describe')),
+        ],
+        selected: {_describe},
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? AppColors.pine
+                  : AppColors.ivory),
+          foregroundColor: WidgetStateProperty.resolveWith((states) =>
+              states.contains(WidgetState.selected)
+                  ? Colors.white
+                  : AppColors.pine),
+        ),
+        onSelectionChanged: _busy
+            ? null
+            : (value) {
+                FocusScope.of(context).unfocus();
+                setState(() => _describe = value.single);
+              },
+      );
+
+  Widget _mealPreview() => FoodPhotoCamera(
+        toolbar: _describeToggle(),
+        prompt: 'Capture the meal',
+        busy: _busy,
+        onPhoto: (photo) => _takePhoto(image: photo),
+        onGallery: _takePhoto,
+        alternative: _message == null
+            ? null
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                    color: AppColors.pine,
+                    borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(_message!,
+                      style: const TextStyle(color: Colors.white)),
+                ),
+              ),
+      );
+
   Widget _mealContent() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -302,19 +423,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Photo')),
-                    ButtonSegment(value: true, label: Text('Add context')),
-                  ],
-                  selected: {_describe},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (value) =>
-                      setState(() => _describe = value.single),
-                ),
-              ),
+              Align(alignment: Alignment.centerLeft, child: _describeToggle()),
               const SizedBox(height: 16),
               if (_busy) const LinearProgressIndicator(),
               Text('Meal photo', style: Theme.of(context).textTheme.titleLarge),
@@ -327,7 +436,9 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
-                      onPressed: _busy ? null : _takePhoto,
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() => _describe = false),
                       icon: Icon(_meal == null
                           ? Icons.camera_alt_outlined
                           : Icons.check_circle_outline),
@@ -337,29 +448,25 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                   ),
                   IconButton.filledTonal(
                     tooltip: 'Choose from photo library',
-                    onPressed: _busy
-                        ? null
-                        : () => _takePhoto(source: ImageSource.gallery),
+                    onPressed: _busy ? null : _takePhoto,
                     icon: const Icon(Icons.photo_library_outlined),
                   ),
                 ],
               ),
-              if (_describe) ...[
-                const SizedBox(height: 18),
-                TextField(
-                  controller: _description,
-                  enabled: !_busy,
-                  decoration: const InputDecoration(
-                    labelText: 'Meal, restaurant or portion',
-                    hintText: 'Optional details',
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 3,
-                  maxLength: 200,
+              const SizedBox(height: 18),
+              TextField(
+                controller: _description,
+                enabled: !_busy,
+                decoration: const InputDecoration(
+                  labelText: 'Meal, restaurant or portion',
+                  hintText: 'Optional details',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(),
                 ),
-              ],
+                maxLines: 3,
+                maxLength: 200,
+              ),
               if (_message != null) _status(),
             ],
           ),

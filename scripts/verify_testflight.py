@@ -250,8 +250,6 @@ def main():
         try:
             pending = verify(client, version, number)
         except urllib.error.HTTPError as error:
-            if error.code != 429 and error.code < 500:
-                raise VerificationError(f"Apple rejected a verification request (HTTP {error.code}).") from None
             pending = f"Apple temporarily unavailable (HTTP {error.code})."
         except (urllib.error.URLError, TimeoutError):
             pending = "Apple temporarily unavailable."
