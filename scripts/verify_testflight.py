@@ -112,14 +112,21 @@ class AppleClient:
         return (content + b"." + b64(jwt_signature(signature.stdout))).decode()
 
     def get(self, path, params=None):
-        query = "?" + urllib.parse.urlencode(params) if params else ""
+        query = "?" + urllib.parse.urlencode(params, safe="[],") if params else ""
+        scoped_path = path + query
         request = urllib.request.Request(
-            APPLE + path + query,
-            headers={"Authorization": "Bearer " + self.token(path)},
+            APPLE + scoped_path,
+            headers={"Authorization": "Bearer " + self.token(scoped_path)},
         )
         # No redirects: never forward Apple's bearer token to another host.
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
-            return json.load(response)
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and error.code < 500:
+                endpoint = re.sub(r"/[0-9a-f-]{16,}(?=/|$)", "/{id}", path)
+                raise VerificationError(f"Apple rejected GET {endpoint} (HTTP {error.code}).") from None
+            raise
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
