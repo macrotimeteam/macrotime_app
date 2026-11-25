@@ -1,0 +1,17 @@
+workflows:
+  verify-testflight:
+    name: Verify TestFlight audiences
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    integrations:
+      app_store_connect: MacroTime Codemagic
+    environment:
+      xcode: "27.0"
+    scripts:
+      - name: Check the existing builds in Apple
+        script: |
+          status=0
+          for build in 33 34; do
+            python3 scripts/verify_testflight.py --version 1.0.1 --build "$build" --wait-seconds 0 || status=1
+          done
+          exit "$status"
