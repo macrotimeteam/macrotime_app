@@ -234,6 +234,14 @@ await scroll(tester, find.text('Save meal'), 200);
     await tap(tester, find.byKey(const ValueKey('meal-date')));
     expect(find.byType(DatePickerDialog), findsOneWidget);
     await tap(tester, find.text('Cancel'));
+
+    final localizations = MaterialLocalizations.of(
+        tester.element(find.byType(MealLogScreen)));
+    final tuesday = DateTime(day.year, day.month, day.day + 2);
+    await tap(
+        tester, find.bySemanticsLabel(localizations.formatFullDate(tuesday)));
+    expect(find.text(localizations.formatMediumDate(tuesday)), findsOneWidget);
+    expect(find.text('No meals logged for this date.'), findsOneWidget);
   });
 
   for (final firstBoundary in [true, false]) {
