@@ -20,7 +20,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   static final LocalFoodRepository foodRepository = LocalFoodRepository();
 
-  final String userId = 'demo_user';
+  final String userId = LocalProfileRepository.localUserId;
 
   final TextEditingController allergiesController = TextEditingController();
   final TextEditingController preferencesController = TextEditingController();

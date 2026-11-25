@@ -32,12 +32,13 @@ Future<void Function()> useTestMealLogDirectory() async {
 
 /// Real file I/O must complete outside the widget test's fake clock.
 Future<void> settleNativeMeals(WidgetTester tester, {Finder? within}) async {
+  final loading = find.byWidgetPredicate(
+    (widget) => widget is CircularProgressIndicator && widget.value == null,
+    skipOffstage: false,
+  );
   final spinner = within == null
-      ? find.byType(CircularProgressIndicator, skipOffstage: false)
-      : find.descendant(
-          of: within,
-          matching:
-              find.byType(CircularProgressIndicator, skipOffstage: false));
+      ? loading
+      : find.descendant(of: within, matching: loading);
   await tester.runAsync(() async {
     for (var attempt = 0; attempt < 200; attempt++) {
       await tester.pump();

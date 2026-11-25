@@ -7,6 +7,8 @@ import '../models/nutrition_goals.dart';
 import 'profile_repository.dart';
 
 class LocalProfileRepository implements ProfileRepository {
+  static const localUserId = 'demo_user';
+
   String profileKey(String userId) {
     return 'macrotime_profile_$userId';
   }

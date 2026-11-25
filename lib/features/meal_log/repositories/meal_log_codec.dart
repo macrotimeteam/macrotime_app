@@ -18,6 +18,7 @@ class MealLogCodec {
                   'id': entry.id,
                   'date': _dateKey(entry.date),
                   'category': entry.category.name,
+                  if (entry.hour != null) 'hour': entry.hour,
                   'foodName': entry.foodName,
                   'servingLabel': entry.servingLabel,
                   /// Save the selected unit by name.
@@ -49,10 +50,13 @@ class MealLogCodec {
       for (final value in root['entries'] as List) {
         final data = _object(value);
         final nutrition = _object(data['nutritionPerServing']);
+        final hour = data['hour'];
+        if (hour != null && hour is! int) throw const FormatException();
         final entry = MealEntry(
           id: _string(data, 'id'),
           date: _parseDate(_string(data, 'date')),
           category: MealCategory.values.byName(_string(data, 'category')),
+          hour: hour as int?,
           foodName: _string(data, 'foodName'),
           servingLabel: _string(data, 'servingLabel'),
           /// Load the saved serving unit.

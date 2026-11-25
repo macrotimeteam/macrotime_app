@@ -31,7 +31,7 @@ const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
 const _messages = [
   'Your nutrition, at a glance.',
   'How can I help?',
-  'No meals logged for this date.',
+  'Today',
   'Your kitchen is ready',
   'Food Preferences',
 ];
@@ -109,7 +109,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(_screenTypes[index]),
-          matching: find.text(_labels[index]),
+          matching: find.text(index == 2 ? 'Meal log' : _labels[index]),
         ),
         findsOneWidget,
       );

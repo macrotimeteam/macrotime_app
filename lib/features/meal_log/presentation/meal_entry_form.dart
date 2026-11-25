@@ -17,14 +17,17 @@ String categoryLabel(MealCategory category) => switch (category) {
 /// Collects a manual meal entry or edits one, using nutrition for one serving.
 /// The caller's save callback owns persistence; the form only collects values.
 class MealEntryForm extends StatefulWidget {
-  const MealEntryForm(
-      {super.key,
-      required this.date,
-      required this.category,
-     required this.onSave,
-this.onDelete,
-this.entry});
+  const MealEntryForm({
+    super.key,
+    required this.date,
+    required this.category,
+    required this.onSave,
+    this.onDelete,
+    this.entry,
+    this.hour,
+  });
   final DateTime date;
+  final int? hour;
   final MealCategory category;
   final MealEntry? entry;
   final Future<void> Function(MealEntry) onSave;
@@ -180,6 +183,7 @@ class _MealEntryFormState extends State<MealEntryForm> {
           id: _id,
           date: widget.entry?.date ?? widget.date,
           category: _category,
+          hour: widget.hour ?? widget.entry?.hour,
           foodName: _fields[0].text.trim(),
           servingLabel: _fields[1].text.trim(),
           servingUnit: _servingUnit,/// Save the selected unit with the meal.

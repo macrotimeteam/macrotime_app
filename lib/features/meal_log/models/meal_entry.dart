@@ -11,12 +11,18 @@ class MealEntry {
     required this.id,
     required DateTime date,
     required this.category,
+    this.hour,
     required this.foodName,
     required this.servingLabel,
-    this.servingUnit, /// Optional to support meals saved before serving units existed.
+    this.servingUnit,
+
+    /// Optional to support meals saved before serving units existed.
     required this.servings,
     required this.nutritionPerServing,
   }) : date = DateTime(date.year, date.month, date.day) {
+    if (hour != null && (hour! < 0 || hour! > 23)) {
+      throw ArgumentError.value(hour, 'hour', 'Must be between 0 and 23');
+    }
     if (id.trim().isEmpty) {
       throw ArgumentError.value(id, 'id', 'Must not be blank');
     }
@@ -36,6 +42,16 @@ class MealEntry {
   final String id;
   final DateTime date;
   final MealCategory category;
+  final int? hour;
+
+  int get timelineHour =>
+      hour ??
+      switch (category) {
+        MealCategory.breakfast => 8,
+        MealCategory.lunch => 12,
+        MealCategory.dinner => 18,
+        MealCategory.snack => 15,
+      };
   final String foodName;
   final String servingLabel;
 
@@ -49,9 +65,12 @@ class MealEntry {
   MealEntry copyWith({
     DateTime? date,
     MealCategory? category,
+    int? hour,
     String? foodName,
     String? servingLabel,
-    ServingUnit? servingUnit, /// Allows editing the meal's serving unit.
+    ServingUnit? servingUnit,
+
+    /// Allows editing the meal's serving unit.
     double? servings,
     NutritionValues? nutritionPerServing,
   }) =>
@@ -59,8 +78,10 @@ class MealEntry {
         id: id,
         date: date ?? this.date,
         category: category ?? this.category,
+        hour: hour ?? this.hour,
         foodName: foodName ?? this.foodName,
         servingLabel: servingLabel ?? this.servingLabel,
+
         /// Keep the original unit unless a different unit is provided.
         servingUnit: servingUnit ?? this.servingUnit,
         servings: servings ?? this.servings,
