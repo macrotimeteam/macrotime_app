@@ -240,7 +240,11 @@ await scroll(tester, find.text('Save meal'), 200);
     final tuesday = DateTime(day.year, day.month, day.day + 2);
     await tap(
         tester, find.bySemanticsLabel(localizations.formatFullDate(tuesday)));
-    expect(find.text(localizations.formatMediumDate(tuesday)), findsOneWidget);
+    final dateButton = find.byKey(const ValueKey('meal-date'));
+    await scroll(tester, dateButton, -200);
+    final dateLabel = tester.widget<Text>(
+        find.descendant(of: dateButton, matching: find.byType(Text)));
+    expect(dateLabel.data, localizations.formatMediumDate(tuesday));
     expect(find.text('No meals logged for this date.'), findsOneWidget);
   });
 
