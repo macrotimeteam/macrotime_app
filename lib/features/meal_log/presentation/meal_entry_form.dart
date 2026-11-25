@@ -4,6 +4,7 @@ import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/services/meal_entry_id.dart';
 import 'package:macro_time/features/meal_log/services/nutrition_calculator.dart';
+import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/meal_log/models/serving_unit.dart'; /// Provides the serving units available in the Meal Log.
 
 /// Converts the stored category enum into its user-facing label.
@@ -25,9 +26,11 @@ class MealEntryForm extends StatefulWidget {
     this.onDelete,
     this.entry,
     this.hour,
+    this.food,
   });
   final DateTime date;
   final int? hour;
+  final FoodRecord? food;
   final MealCategory category;
   final MealEntry? entry;
   final Future<void> Function(MealEntry) onSave;
@@ -102,14 +105,16 @@ class _MealEntryFormState extends State<MealEntryForm> {
     _category = entry?.category ?? widget.category;
     _servingUnit = entry?.servingUnit; /// Use the saved unit when editing an existing meal.
     final n = entry?.nutritionPerServing;
+    final food = widget.food;
     _fields = [
-      entry?.foodName ?? '',
-      entry?.servingLabel ?? '',
+      entry?.foodName ?? food?.name ?? '',
+      entry?.servingLabel ??
+          (food == null ? '' : '${food.servingSize} ${food.servingUnit}'),
       '${entry?.servings ?? 1}',
-      n?.calories.toString() ?? '',
-      n?.protein.toString() ?? '',
-      n?.carbs.toString() ?? '',
-      n?.fat.toString() ?? ''
+      (n?.calories ?? food?.calories)?.toString() ?? '',
+      (n?.protein ?? food?.protein)?.toString() ?? '',
+      (n?.carbs ?? food?.carbs)?.toString() ?? '',
+      (n?.fat ?? food?.fat)?.toString() ?? ''
     ].map((text) => TextEditingController(text: text)).toList();
   }
 

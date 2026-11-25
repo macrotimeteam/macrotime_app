@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
@@ -7,7 +9,9 @@ import 'package:macro_time/features/profile/data/food_repository.dart';
 
 class FoodSearchScreen extends StatefulWidget {
   final FoodRepository? repository;
-  const FoodSearchScreen({super.key, this.repository});
+  const FoodSearchScreen({super.key, this.repository, this.onLogFood});
+
+  final Future<bool?> Function(FoodRecord?)? onLogFood;
 
   @override
   State<FoodSearchScreen> createState() => _FoodSearchScreenState();
@@ -19,12 +23,28 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
 
   List<FoodRecord> results = [];
   bool loading = true;
+  bool failed = false;
+  bool openingEntry = false;
+  int _request = 0;
+  Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
     repository = widget.repository ?? InMemoryFoodRepository();
-    loadFoods();
+    _initializeFoods();
+  }
+
+  Future<void> _initializeFoods() async {
+    try {
+      await loadFoods();
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          failed = true;
+          loading = false;
+        });
+    }
   }
 
   Future<void> loadFoods() async {
@@ -79,20 +99,46 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
       );
     }
 
-    await searchFoods();
+    if (mounted) await searchFoods();
   }
 
   Future<void> searchFoods() async {
-    String search = searchController.text;
+    final request = ++_request;
+    try {
+      final foods = await repository.searchFoods(searchController.text);
+      if (!mounted || request != _request) return;
+      setState(() {
+        results = foods;
+        loading = false;
+        failed = false;
+      });
+    } catch (_) {
+      if (!mounted || request != _request) return;
+      setState(() {
+        failed = true;
+        loading = false;
+      });
+    }
+  }
 
-    List<FoodRecord> foods = await repository.searchFoods(search);
+  void _searchChanged(String value) {
+    _request++;
+    _debounce?.cancel();
+    setState(() => loading = true);
+    _debounce = Timer(const Duration(milliseconds: 180), searchFoods);
+  }
 
+  Future<void> _log(FoodRecord? food) async {
+    if (openingEntry) return;
+    setState(() => openingEntry = true);
+    FocusScope.of(context).unfocus();
+    final saved = await widget.onLogFood!(food);
     if (!mounted) return;
-
-    setState(() {
-      results = foods;
-      loading = false;
-    });
+    if (saved == true) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() => openingEntry = false);
+    }
   }
 
   Future<void> openFoodForm({FoodRecord? food}) async {
@@ -158,6 +204,7 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.onLogFood != null) return _buildPicker(context);
     return Scaffold(
       backgroundColor: AppColors.ivory,
       appBar: AppBar(
@@ -196,16 +243,113 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
               Expanded(
                 child: loading
                     ? const Center(child: CircularProgressIndicator())
-                    : results.isEmpty
-                        ? const Center(
-                            child: Text('No foods found'),
-                          )
-                        : ListView.builder(
-                            itemCount: results.length,
-                            itemBuilder: (context, index) {
-                              return foodCard(results[index]);
-                            },
-                          ),
+                    : failed
+                        ? Center(
+                            child: TextButton(
+                                onPressed: searchFoods,
+                                child:
+                                    const Text('Could not load foods. Retry')))
+                        : results.isEmpty
+                            ? const Center(
+                                child: Text('No foods found'),
+                              )
+                            : ListView.builder(
+                                itemCount: results.length,
+                                itemBuilder: (context, index) {
+                                  return foodCard(results[index]);
+                                },
+                              ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPicker(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      backgroundColor: AppColors.ivory,
+      appBar: AppBar(
+          title: const Text('Add food'), backgroundColor: AppColors.ivory),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: searchController,
+                onChanged: _searchChanged,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  labelText: 'Search foods',
+                  hintText: 'Food name or brand',
+                  prefixIcon:
+                      const Icon(Icons.search_rounded, color: AppColors.pine),
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : failed
+                        ? Center(
+                            child: TextButton(
+                                onPressed: searchFoods,
+                                child:
+                                    const Text('Could not load foods. Retry')))
+                        : results.isEmpty
+                            ? const Center(child: Text('No foods found'))
+                            : ListView.separated(
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                itemCount: results.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 6),
+                                itemBuilder: (context, index) {
+                                  final food = results[index];
+                                  return Card(
+                                    color: Colors.white,
+                                    margin: EdgeInsets.zero,
+                                    child: ListTile(
+                                      enabled: !openingEntry,
+                                      onTap: () => _log(food),
+                                      leading: const Icon(
+                                          Icons.restaurant_rounded,
+                                          color: AppColors.sage),
+                                      title: Text(food.name,
+                                          style: theme.textTheme.titleMedium),
+                                      subtitle: Text([
+                                        if (food.brand != null) food.brand!,
+                                        '${food.servingSize} ${food.servingUnit}',
+                                        if (food.calories != null)
+                                          '${food.calories!.round()} kcal',
+                                        if (food.protein != null)
+                                          '${food.protein!.toStringAsFixed(1)}P',
+                                        if (food.fat != null)
+                                          '${food.fat!.toStringAsFixed(1)}F',
+                                        if (food.carbs != null)
+                                          '${food.carbs!.toStringAsFixed(1)}C',
+                                      ].join(' · ')),
+                                      trailing: const Icon(
+                                          Icons.add_circle_outline_rounded,
+                                          color: AppColors.pine),
+                                    ),
+                                  );
+                                },
+                              ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: openingEntry ? null : () => _log(null),
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Enter manually'),
               ),
             ],
           ),
@@ -216,6 +360,7 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     searchController.dispose();
     super.dispose();
   }

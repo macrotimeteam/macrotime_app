@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/meal_log/models/daily_nutrition_summary.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
@@ -11,7 +12,10 @@ import 'package:macro_time/features/meal_log/repositories/meal_log_repository.da
 import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
 import 'package:macro_time/features/meal_log/services/nutrition_calculator.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:macro_time/features/profile/data/local_food_repository.dart';
+import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
+import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
 
 /// Shows meals and nutrition totals for one selected calendar day.
 /// An injected repository supports tests; otherwise the platform factory is used.
@@ -39,6 +43,8 @@ class _MealLogScreenState extends State<MealLogScreen> {
   bool _busy = false;
   String? _error;
   int _request = 0;
+  bool _weekCollapsed = false;
+  double _weekDrag = 0;
   @override
   void initState() {
     super.initState();
@@ -119,7 +125,57 @@ class _MealLogScreenState extends State<MealLogScreen> {
       < 17 => MealCategory.snack,
       _ => MealCategory.dinner,
     };
-    return _edit(category, hour: hour);
+    return _searchFood(category, hour);
+  }
+
+  Future<void> _searchFood(MealCategory category, int hour) async {
+    final repository = _repository;
+    if (repository == null) return;
+    final date = _date;
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (searchContext) => FoodSearchScreen(
+          repository: LocalFoodRepository(),
+          onLogFood: (FoodRecord? food) =>
+              Navigator.of(searchContext).push<bool>(
+            MaterialPageRoute(
+              builder: (_) => MealEntryForm(
+                date: date,
+                category: category,
+                hour: hour,
+                food: food,
+                onSave: repository.add,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true && mounted) await _load();
+  }
+
+  void _moveWeek(int weeks) {
+    if (_busy) return;
+    final day = _offsetDate(weeks * DateTime.daysPerWeek);
+    final target = day.isBefore(_firstDate)
+        ? _firstDate
+        : day.isAfter(_lastDate)
+            ? _lastDate
+            : day;
+    _selectDate(target);
+  }
+
+  bool _onTimelineScroll(ScrollNotification notification) {
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
+    final offset = notification.metrics.pixels;
+    if (!_weekCollapsed && offset > 18) {
+      setState(() => _weekCollapsed = true);
+    } else if (_weekCollapsed && offset <= 0) {
+      setState(() => _weekCollapsed = false);
+    }
+    return false;
   }
 
   // Load entries first, then derive totals from the same list to avoid mismatches.
@@ -202,21 +258,17 @@ class _MealLogScreenState extends State<MealLogScreen> {
   DateTime _offsetDate(int days) =>
       DateTime(_date.year, _date.month, _date.day + days);
 
-  // A missing entry opens Add; an existing entry saves changes under its old ID.
-  Future<void> _edit(MealCategory category,
-      {MealEntry? entry, int? hour}) async {
+  Future<void> _edit(MealEntry entry) async {
     final repository = _repository;
     if (repository == null) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => MealEntryForm(
           date: _date,
-          category: category,
+          category: entry.category,
           entry: entry,
-          hour: hour,
-          onDelete: entry == null ? null : (meal) => repository.delete(meal.id),
-          onSave: (value) =>
-              entry == null ? repository.add(value) : repository.update(value),
+          onDelete: (meal) => repository.delete(meal.id),
+          onSave: repository.update,
         ),
       ),
     );
@@ -275,6 +327,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
     final enabled = !_loading && !_busy && _error == null;
     final localizations = MaterialLocalizations.of(context);
     final summary = _summary;
+    final compact = MediaQuery.sizeOf(context).height < 560;
     final weekly = _weeklySummary;
     final entriesByHour = <int, List<MealEntry>>{};
     for (final entry in _entries) {
@@ -291,7 +344,9 @@ class _MealLogScreenState extends State<MealLogScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.ivory,
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
+      floatingActionButtonLocation: compact
+          ? FloatingActionButtonLocation.endFloat
+          : FloatingActionButtonLocation.centerFloat,
       floatingActionButton: enabled
           ? FloatingActionButton(
               heroTag: 'meal-log-quick-add',
@@ -305,19 +360,23 @@ class _MealLogScreenState extends State<MealLogScreen> {
           : null,
       body: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.only(top: 24, bottom: 84),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+              padding: EdgeInsets.fromLTRB(20, compact ? 8 : 24, 20, 0),
               child: Semantics(
                 header: true,
-                child: Text('Meal log', style: heading),
+                child: FittedBox(
+                  alignment: Alignment.centerLeft,
+                  fit: BoxFit.scaleDown,
+                  child: Text('Meal log', maxLines: 1, style: heading),
+                ),
               ),
             ),
             if (widget.repository == null && isMealLogPreview)
               const Text('Browser preview — meals clear on refresh.'),
-            const SizedBox(height: 14),
+            SizedBox(height: compact ? 4 : 14),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Row(
@@ -335,12 +394,15 @@ class _MealLogScreenState extends State<MealLogScreen> {
                     child: TextButton(
                       key: const ValueKey('meal-date'),
                       onPressed: _busy ? null : _chooseDate,
-                      child: Text(
-                        DateUtils.isSameDay(_date, DateTime.now())
-                            ? 'Today'
-                            : localizations.formatMediumDate(_date),
-                        textAlign: TextAlign.center,
-                        style: heading?.copyWith(fontSize: 24),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          DateUtils.isSameDay(_date, DateTime.now())
+                              ? 'Today'
+                              : localizations.formatMediumDate(_date),
+                          maxLines: 1,
+                          style: heading?.copyWith(fontSize: 24),
+                        ),
                       ),
                     ),
                   ),
@@ -355,75 +417,108 @@ class _MealLogScreenState extends State<MealLogScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  for (var index = 0; index < DateTime.daysPerWeek; index++)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child:
-                            _dayChip(_offsetDate(index - (_date.weekday - 1))),
-                      ),
-                    ),
-                ],
-              ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              alignment: Alignment.topCenter,
+              child: _weekCollapsed
+                  ? const SizedBox(width: double.infinity)
+                  : _weekStrip(),
             ),
-            const SizedBox(height: 16),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_error!),
-                    TextButton(onPressed: _load, child: const Text('Retry')),
-                  ],
-                ),
-              ),
             if (summary != null) ...[
               _MacroStrip(summary: summary, goals: _goals),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
             ],
-            if (enabled)
-              for (var hour = startHour; hour < 24; hour++)
-                _HourRow(
-                  hour: hour,
-                  entries: entriesByHour[hour] ?? const [],
-                  onAdd: () => _addAt(hour),
-                  onEdit: (entry) => _edit(entry.category, entry: entry),
-                  onDelete: _delete,
-                ),
-            if (weekly != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: const Text('Weekly nutrition'),
+            Expanded(
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _onTimelineScroll,
+                child: ListView(
+                  key: const ValueKey('meal-timeline'),
+                  padding: const EdgeInsets.only(bottom: 84),
                   children: [
-                    _NutritionSection(
-                      title: 'Weekly totals',
-                      entryCount: weekly.entryCount,
-                      calories: weekly.calories,
-                      protein: weekly.protein,
-                      carbs: weekly.carbs,
-                      fat: weekly.fat,
-                    ),
+                    if (_loading)
+                      const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(child: CircularProgressIndicator()),
+                      ),
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_error!),
+                            TextButton(
+                                onPressed: _load, child: const Text('Retry')),
+                          ],
+                        ),
+                      ),
+                    if (enabled)
+                      for (var hour = startHour; hour < 24; hour++)
+                        _HourRow(
+                          hour: hour,
+                          entries: entriesByHour[hour] ?? const [],
+                          onAdd: () => _addAt(hour),
+                          onEdit: _edit,
+                          onDelete: _delete,
+                        ),
+                    if (weekly != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          title: const Text('Weekly nutrition'),
+                          children: [
+                            _NutritionSection(
+                              title: 'Weekly totals',
+                              entryCount: weekly.entryCount,
+                              calories: weekly.calories,
+                              protein: weekly.protein,
+                              carbs: weekly.carbs,
+                              fat: weekly.fat,
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
+            ),
           ],
         ),
       ),
     );
   }
+
+  Widget _weekStrip() => Semantics(
+        customSemanticsActions: {
+          const CustomSemanticsAction(label: 'Previous week'): () =>
+              _moveWeek(-1),
+          const CustomSemanticsAction(label: 'Next week'): () => _moveWeek(1),
+        },
+        child: GestureDetector(
+          key: const ValueKey('meal-week'),
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) => _weekDrag = 0,
+          onHorizontalDragUpdate: (event) => _weekDrag += event.delta.dx,
+          onHorizontalDragEnd: (_) {
+            if (_weekDrag.abs() >= 36) _moveWeek(_weekDrag < 0 ? 1 : -1);
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+            child: Row(
+              children: [
+                for (var index = 0; index < DateTime.daysPerWeek; index++)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: _dayChip(_offsetDate(index - (_date.weekday - 1))),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
 
   Widget _dayChip(DateTime day) => _WeekDay(
         day: day,

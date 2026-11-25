@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -42,6 +43,7 @@ class _ControlledStorage implements MealLogStorage {
 }
 
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
   final day = DateTime(2026, 10, 11);
   MealEntry entry(String id) => MealEntry(
       id: id,
@@ -61,10 +63,16 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Finder scrollable() {
+    final timeline = find.byKey(const ValueKey('meal-timeline'));
+    final candidates = find.descendant(of: timeline, matching: find.byType(Scrollable));
+    return candidates.evaluate().isEmpty ? find.byType(Scrollable).first : candidates.first;
+  }
+
   Future<void> scroll(WidgetTester tester, Finder finder, double delta) async {
     /// Text fields have their own scrollables; move the outer list instead.
     await tester.scrollUntilVisible(finder, delta,
-        scrollable: find.byType(Scrollable).first);
+        scrollable: scrollable());
     await tester.pumpAndSettle();
   }
   Future<void> tap(WidgetTester tester, Finder finder) async {
@@ -74,7 +82,7 @@ void main() {
     await tester.scrollUntilVisible(
       finder,
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: scrollable(),
     );
   }
 
@@ -152,6 +160,47 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(addAt(8), findsOneWidget);
   });
 
+  testWidgets('searching saved foods prefills nutrition and saves to the selected hour',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+    await tap(tester, addAt(7));
+    await tester.enterText(find.byType(TextField), 'salmon');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(find.text('Chicken Breast'), findsNothing);
+    await tap(tester, find.text('Salmon'));
+    await tap(tester, find.text('Save meal'));
+    final saved = (await repository.loadForDate(day)).single;
+    expect(saved.foodName, 'Salmon');
+    expect(saved.hour, 7);
+    expect(saved.nutritionPerServing.calories, 208);
+  });
+
+  testWidgets('week swipes change the date and the timeline collapses only the week strip',
+      (tester) async {
+    await show(tester, MealLogRepository(MemoryMealLogStorage()));
+    final week = find.byKey(const ValueKey('meal-week'));
+    final timeline = find.byKey(const ValueKey('meal-timeline'));
+    final dateButton = find.byKey(const ValueKey('meal-date'));
+    final localizations = MaterialLocalizations.of(tester.element(dateButton));
+    await tester.drag(week, const Offset(-150, 0));
+    await tester.pumpAndSettle();
+    expect(find.text(localizations.formatMediumDate(DateTime(2026, 10, 18))),
+        findsOneWidget);
+    await tester.drag(week, const Offset(150, 0));
+    await tester.pumpAndSettle();
+    expect(find.text(localizations.formatMediumDate(day)), findsOneWidget);
+    await tester.drag(timeline, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(week, findsNothing);
+    expect(find.text('Meal log').hitTestable(), findsOneWidget);
+    expect(dateButton.hitTestable(), findsOneWidget);
+    expect(find.text('0/2200').hitTestable(), findsOneWidget);
+    await tester.drag(timeline, const Offset(0, 900));
+    await tester.pumpAndSettle();
+    expect(week, findsOneWidget);
+  });
+
   testWidgets('zero servings prompts deletion confirmation', (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     await repository.add(entry('zero-test'));
@@ -182,17 +231,12 @@ await scroll(tester, find.text('Save meal'), 200);
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
     await tap(tester, addAt(7));
+    await tap(tester, find.text('Enter manually'));
     await fill(tester);
     await tap(tester, find.text('Save meal'));
     final original = (await repository.loadForDate(day)).single;
     expect(original.hour, 7);
     expect(original.id, matches(RegExp(r'^[0-9a-f]{32}$')));
-    await tester.dragUntilVisible(
-      find.byKey(const ValueKey('meal-total-Calories')),
-      find.byType(ListView).first,
-      const Offset(0, 300),
-    );
-    await tester.pumpAndSettle();
     expect(find.text('200/2200'), findsOneWidget);
     expect(find.text('10/150'), findsOneWidget);
     await foodAction(tester, 'Edit');
@@ -240,7 +284,6 @@ await scroll(tester, find.text('Save meal'), 200);
     await tap(
         tester, find.bySemanticsLabel(localizations.formatFullDate(saturday)));
     final dateButton = find.byKey(const ValueKey('meal-date'));
-    await scroll(tester, dateButton, -200);
     final dateLabel = tester.widget<Text>(
         find.descendant(of: dateButton, matching: find.byType(Text)));
     expect(dateLabel.data, localizations.formatMediumDate(saturday));
@@ -345,6 +388,7 @@ await scroll(tester, find.text('Save meal'), 200);
     storage.failRead = false;
     await tap(tester, find.text('Retry'));
     await tap(tester, addAt(7));
+    await tap(tester, find.text('Enter manually'));
     await fill(tester);
     storage.failWrite = true;
     await tap(tester, find.text('Save meal'));
@@ -360,6 +404,7 @@ await scroll(tester, find.text('Save meal'), 200);
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
     await tap(tester, addAt(7));
+    await tap(tester, find.text('Enter manually'));
     await scroll(tester, find.text('Save meal'), 200);
     await tap(tester, find.text('Save meal'));
     expect(await repository.loadForDate(day), isEmpty);
@@ -392,6 +437,7 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(
         find.text('Browser preview \u2014 meals clear on refresh.'), findsOneWidget);
     await tap(tester, addAt(7));
+    await tap(tester, find.text('Enter manually'));
     expect(find.text('Add meal'), findsOneWidget);
   }, skip: !kIsWeb);
 
@@ -426,6 +472,7 @@ await scroll(tester, find.text('Save meal'), 200);
       await scroll(tester, addAt(15), 200);
       expect(tester.takeException(), isNull);
       await tap(tester, addAt(15));
+      await tap(tester, find.text('Enter manually'));
       await scroll(tester, find.text('Save meal'), 200);
       expect(tester.takeException(), isNull);
     });
