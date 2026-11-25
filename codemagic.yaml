@@ -14,5 +14,5 @@ workflows:
           for build in 33 34 35; do
             python3 scripts/verify_testflight.py --version 1.0.1 --build "$build" --wait-seconds 0 || status=1
           done
-          python3 scripts/verify_testflight.py --version 1.0.1 --build 36 --wait-seconds 300 || status=1
+          python3 scripts/verify_testflight.py --version 1.0.1 --build 37 --wait-seconds 300 || status=1
           exit "$status"
