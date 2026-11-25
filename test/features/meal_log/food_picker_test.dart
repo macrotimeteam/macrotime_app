@@ -86,6 +86,8 @@ void main() {
     expect(find.text('Chicken Breast'), findsOneWidget);
     expect(find.text('Roasted Chicken'), findsOneWidget);
     expect(find.text('Chicken Thighs'), findsOneWidget);
+    expect(find.text('Saved foods'), findsNothing);
+    expect(find.text('Open Food Facts'), findsNothing);
     expect(find.text('Duplicate Chicken'), findsNothing);
     expect(find.text('Missing nutrition'), findsNothing);
 
@@ -94,6 +96,26 @@ void main() {
     expect(reviewed?.food.source, 'open_food_facts');
     expect(reviewed?.food.calories, 150);
     expect(reviewed?.reviewNote, contains('Open Food Facts'));
+  });
+
+  testWidgets('an idle query looks up more foods without closing the keyboard',
+      (tester) async {
+    final searches = <String>[];
+    await showPicker(tester, (query) async {
+      searches.add(query);
+      return [product('123', 'Roasted Chicken')];
+    });
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'chi');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(field, 'chicken');
+    await tester.pump(const Duration(milliseconds: 1000));
+    await tester.pumpAndSettle();
+
+    expect(searches, ['chicken']);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(find.text('Chicken Breast'), findsOneWidget);
+    expect(find.text('Roasted Chicken'), findsOneWidget);
   });
 
   testWidgets('changing a query ignores a stale public search', (tester) async {
@@ -108,7 +130,7 @@ void main() {
     pending.complete([product('123', 'Roasted Chicken')]);
     await tester.pumpAndSettle();
     expect(find.text('Roasted Chicken'), findsNothing);
-    expect(find.text('No saved foods match.'), findsOneWidget);
+    expect(find.text('Chicken Breast'), findsNothing);
   });
 
   testWidgets('public search failure leaves saved foods usable',
@@ -118,7 +140,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Find'));
     await tester.pumpAndSettle();
-    expect(find.text('Online search unavailable. Retry'), findsOneWidget);
+    expect(find.text('Could not look up more foods. Retry'), findsOneWidget);
     await tester.tap(find.text('Chicken Breast'));
     await tester.pumpAndSettle();
     expect(reviewed?.food.id, 'chicken');

@@ -422,12 +422,26 @@ class _MealLogScreenState extends State<MealLogScreen> {
                 ],
               ),
             ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 180),
-              alignment: Alignment.topCenter,
-              child: _weekCollapsed
-                  ? const SizedBox(width: double.infinity)
-                  : _weekStrip(),
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: _weekCollapsed ? 0.0 : 1.0),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 240),
+              curve: Curves.easeInOutCubic,
+              child: IgnorePointer(
+                ignoring: _weekCollapsed,
+                child: ExcludeSemantics(
+                  excluding: _weekCollapsed,
+                  child: _weekStrip(),
+                ),
+              ),
+              builder: (_, visible, child) => ClipRect(
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  heightFactor: visible,
+                  child: visible == 0 ? null : child,
+                ),
+              ),
             ),
             if (summary != null) ...[
               _MacroStrip(summary: summary, goals: _goals),

@@ -9,8 +9,10 @@ import glob
 import json
 import os
 import plistlib
+import re
 import subprocess
 import tempfile
+import textwrap
 import time
 import urllib.error
 import urllib.parse
@@ -49,6 +51,37 @@ def jwt_signature(signature):
     return bytes(encoded)
 
 
+def read_private_key(value):
+    value = value.strip()
+    if value.startswith("@file:"):
+        with open(value[6:], encoding="utf-8") as key_file:
+            value = key_file.read().strip()
+    elif value.startswith("/") and "\n" not in value:
+        with open(value, encoding="utf-8") as key_file:
+            value = key_file.read().strip()
+    if value.startswith('"'):
+        value = json.loads(value)
+    value = value.replace("\\r", "").replace("\\n", "\n").strip()
+
+    if not value.startswith("-----BEGIN "):
+        try:
+            decoded = base64.b64decode("".join(value.split()), validate=True)
+            if decoded.startswith(b"-----BEGIN "):
+                value = decoded.decode("ascii").strip()
+            elif decoded.startswith(b"0"):
+                value = "-----BEGIN PRIVATE KEY-----\n" + value + "\n-----END PRIVATE KEY-----"
+        except ValueError:
+            pass
+
+    match = re.fullmatch(r"-----BEGIN (PRIVATE KEY|EC PRIVATE KEY)-----(.+)-----END \1-----",
+                         value, re.DOTALL)
+    if not match:
+        raise VerificationError("The integration did not supply a usable Apple private key format.")
+    label, body = match.groups()
+    normalized = textwrap.fill("".join(body.split()), width=64)
+    return f"-----BEGIN {label}-----\n{normalized}\n-----END {label}-----\n"
+
+
 class AppleClient:
     def __init__(self, key, key_id, issuer):
         self.key = key
@@ -66,11 +99,12 @@ class AppleClient:
         claims.update({"iss": self.issuer} if self.issuer else {"sub": "user"})
         header = {"alg": "ES256", "kid": self.key_id, "typ": "JWT"}
         content = b".".join(b64(json.dumps(part).encode()) for part in (header, claims))
-        with tempfile.NamedTemporaryFile() as key_file:
-            key_file.write(self.key.encode())
-            key_file.flush()
+        with tempfile.TemporaryDirectory() as folder:
+            key_path = os.path.join(folder, "key.p8")
+            with os.fdopen(os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as key_file:
+                key_file.write(self.key)
             signature = subprocess.run(
-                ["openssl", "dgst", "-sha256", "-sign", key_file.name],
+                ["openssl", "dgst", "-sha256", "-sign", key_path],
                 input=content, capture_output=True, check=False,
             )
         if signature.returncode:
@@ -78,14 +112,21 @@ class AppleClient:
         return (content + b"." + b64(jwt_signature(signature.stdout))).decode()
 
     def get(self, path, params=None):
-        query = "?" + urllib.parse.urlencode(params) if params else ""
+        query = "?" + urllib.parse.urlencode(params, safe="[],") if params else ""
+        scoped_path = path + query
         request = urllib.request.Request(
-            APPLE + path + query,
-            headers={"Authorization": "Bearer " + self.token(path)},
+            APPLE + scoped_path,
+            headers={"Authorization": "Bearer " + self.token(scoped_path)},
         )
         # No redirects: never forward Apple's bearer token to another host.
-        with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
-            return json.load(response)
+        try:
+            with urllib.request.build_opener(NoRedirect()).open(request, timeout=20) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code != 429 and error.code < 500:
+                endpoint = re.sub(r"/[0-9a-f-]{16,}(?=/|$)", "/{id}", path)
+                raise VerificationError(f"Apple rejected GET {endpoint} (HTTP {error.code}).") from None
+            raise
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -202,15 +243,13 @@ def main():
         print(f"TestFlight audience unverified: {message}", flush=True)
         return
 
-    client = AppleClient(key.replace("\\n", "\n"), key_id, issuer)
+    client = AppleClient(read_private_key(key), key_id, issuer)
     version, number = (options.version, options.build) if options.build else ipa_version()
     deadline = time.monotonic() + max(0, options.wait_seconds)
     while True:
         try:
             pending = verify(client, version, number)
         except urllib.error.HTTPError as error:
-            if error.code != 429 and error.code < 500:
-                raise VerificationError(f"Apple rejected a verification request (HTTP {error.code}).") from None
             pending = f"Apple temporarily unavailable (HTTP {error.code})."
         except (urllib.error.URLError, TimeoutError):
             pending = "Apple temporarily unavailable."

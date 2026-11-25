@@ -38,7 +38,10 @@ class FoodPhotoService {
       imageQuality: 90,
     );
     if (image == null) return null;
+    return inspect(image, classify: classify);
+  }
 
+  Future<PhotoEvidence> inspect(XFile image, {bool classify = false}) async {
     final result = await _channel.invokeMapMethod<String, dynamic>('inspect', {
       'photo': await image.readAsBytes(),
       'classify': classify,

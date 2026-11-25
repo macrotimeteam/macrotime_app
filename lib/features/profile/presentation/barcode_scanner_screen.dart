@@ -22,10 +22,12 @@ class BarcodeCamera extends StatefulWidget {
     super.key,
     required this.onBarcode,
     this.useCamera = true,
+    this.toolbar,
   });
 
   final ValueChanged<String> onBarcode;
   final bool useCamera;
+  final Widget? toolbar;
 
   @override
   State<BarcodeCamera> createState() => _BarcodeCameraState();
@@ -74,109 +76,99 @@ class _BarcodeCameraState extends State<BarcodeCamera> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(24),
-              child: ColoredBox(
-                color: AppColors.pine,
-                child: widget.useCamera
-                    ? LayoutBuilder(
-                        builder: (context, constraints) {
-                          final width = constraints.maxWidth * .82;
-                          final height = constraints.maxHeight * .38;
-                          final frame = Rect.fromCenter(
-                            center: Offset(constraints.maxWidth / 2,
-                                constraints.maxHeight / 2),
-                            width: width,
-                            height: height,
-                          );
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              MobileScanner(
-                                controller: _camera,
-                                scanWindow:
-                                    constraints.maxHeight > 0 ? frame : null,
-                                onDetect: _detect,
-                                errorBuilder: (_, __, ___) => const Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.all(24),
-                                    child: Text(
-                                        'Camera unavailable. You can enter the barcode below.',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: Colors.white)),
-                                  ),
-                                ),
+    return ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+      child: ColoredBox(
+        color: AppColors.pine,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final frame = Rect.fromCenter(
+              center:
+                  Offset(constraints.maxWidth / 2, constraints.maxHeight / 2),
+              width: constraints.maxWidth * .82,
+              height: constraints.maxHeight * .30,
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (widget.useCamera)
+                  MobileScanner(
+                    controller: _camera,
+                    scanWindow: frame.isEmpty ? null : frame,
+                    onDetect: _detect,
+                    errorBuilder: (_, __, ___) => const _CameraNotice(
+                      'Camera unavailable. You can enter the barcode.',
+                    ),
+                  )
+                else
+                  const _CameraNotice(
+                      'Camera scanning is unavailable on this device.'),
+                ValueListenableBuilder<MobileScannerState>(
+                  valueListenable: _camera,
+                  builder: (_, camera, __) => Stack(
+                    children: [
+                      if (camera.isRunning)
+                        Positioned.fromRect(
+                          rect: frame,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border:
+                                    Border.all(color: AppColors.gold, width: 3),
+                                borderRadius: BorderRadius.circular(18),
                               ),
-                              ValueListenableBuilder<MobileScannerState>(
-                                valueListenable: _camera,
-                                builder: (_, camera, __) {
-                                  if (!camera.isRunning)
-                                    return const SizedBox.shrink();
-                                  return Stack(
-                                    children: [
-                                      Positioned.fromRect(
-                                        rect: frame,
-                                        child: IgnorePointer(
-                                          child: DecoratedBox(
-                                            decoration: BoxDecoration(
-                                              border: Border.all(
-                                                  color: AppColors.gold,
-                                                  width: 3),
-                                              borderRadius:
-                                                  BorderRadius.circular(18),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (camera.torchState == TorchState.off ||
-                                          camera.torchState == TorchState.on)
-                                        Positioned(
-                                          top: 12,
-                                          right: 12,
-                                          child: IconButton.filledTonal(
-                                            tooltip: 'Toggle flashlight',
-                                            onPressed: _camera.toggleTorch,
-                                            icon: Icon(camera.torchState ==
-                                                    TorchState.on
-                                                ? Icons.flashlight_on
-                                                : Icons.flashlight_off),
-                                          ),
-                                        ),
-                                    ],
-                                  );
-                                },
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        left: 12,
+                        right: 12,
+                        top: 12,
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (widget.toolbar != null) widget.toolbar!,
+                            IconButton.filledTonal(
+                              tooltip: 'Enter barcode',
+                              onPressed: _enteringCode ? null : _enterCode,
+                              icon: const Icon(Icons.keyboard_outlined),
+                            ),
+                            if (camera.isRunning &&
+                                (camera.torchState == TorchState.off ||
+                                    camera.torchState == TorchState.on))
+                              IconButton.filledTonal(
+                                tooltip: 'Toggle flashlight',
+                                onPressed: _camera.toggleTorch,
+                                icon: Icon(camera.torchState == TorchState.on
+                                    ? Icons.flashlight_on
+                                    : Icons.flashlight_off),
                               ),
-                            ],
-                          );
-                        },
-                      )
-                    : const Center(
-                        child: Text(
-                            'Camera scanning is unavailable on this device.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: Colors.white)),
+                          ],
+                        ),
                       ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (widget.useCamera)
-            const Text('Place the product barcode inside the frame.',
-                textAlign: TextAlign.center),
-          Center(
-            child: TextButton.icon(
-              onPressed: _enteringCode ? null : _enterCode,
-              icon: const Icon(Icons.keyboard_outlined),
-              label: const Text('Enter barcode'),
-            ),
-          ),
-        ],
+                      if (camera.isRunning)
+                        Align(
+                          alignment: Alignment.bottomCenter,
+                          child: SafeArea(
+                            top: false,
+                            minimum: const EdgeInsets.all(16),
+                            child: Chip(
+                              label:
+                                  const Text('Center the barcode in the frame'),
+                              backgroundColor: AppColors.ivory,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -185,6 +177,24 @@ class _BarcodeCameraState extends State<BarcodeCamera> {
   void dispose() {
     _camera.dispose();
     super.dispose();
+  }
+}
+
+class _CameraNotice extends StatelessWidget {
+  const _CameraNotice(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white)),
+      ),
+    );
   }
 }
 

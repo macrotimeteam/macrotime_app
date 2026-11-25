@@ -13,23 +13,23 @@ class OpenFoodFactsService {
   Future<List<Map<String, dynamic>>> searchProducts(String productName) async {
     final query = productName.trim();
     if (query.length < 2) return [];
-    final url = Uri.https('world.openfoodfacts.org', '/cgi/search.pl', {
-      'search_terms': query,
-      'search_simple': '1',
-      'action': 'process',
-      'json': '1',
-      'page_size': '12',
+    final url = Uri.https('search.openfoodfacts.org', '/search', {
+      'q': query,
+      'langs': 'en',
+      'page_size': '30',
       'fields': _fields,
     });
     final response = await http
         .get(url, headers: _headers)
-        .timeout(const Duration(seconds: 15));
+        .timeout(const Duration(seconds: 12));
     if (response.statusCode != 200) {
       throw StateError('The food database is unavailable.');
     }
-    final data = jsonDecode(response.body);
-    final products = data is Map ? data['products'] : null;
-    if (products is! List) return [];
+    final data = jsonDecode(utf8.decode(response.bodyBytes));
+    final products = data is Map ? data['hits'] : null;
+    if (products is! List || data['timed_out'] == true) {
+      throw StateError('The food database returned an incomplete response.');
+    }
     return [
       for (final product in products)
         if (product is Map<String, dynamic>) product,

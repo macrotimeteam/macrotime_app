@@ -7,7 +7,14 @@ class OpenFoodFactsConverter {
     final name = englishName.isNotEmpty
         ? englishName
         : (product['product_name'] ?? '').toString().trim();
-    String brand = (product['brands'] ?? '').toString().trim();
+    final brands = product['brands'];
+    final brand = brands is List
+        ? brands
+            .whereType<String>()
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)
+            .join(', ')
+        : (brands ?? '').toString().trim();
 
     if (barcode.isEmpty || name.isEmpty) {
       return null;
