@@ -137,7 +137,7 @@ void main() {
     await tester.tap(find.text('Review entry'));
     await tester.pumpAndSettle();
     expect(reviewed?.food.calories, 125);
-    expect(reviewed?.food.carbs, isNull);
+    expect(reviewed?.food.carbs, 0);
 
     await tester.tap(find.text('Library'));
     await tester.pumpAndSettle();

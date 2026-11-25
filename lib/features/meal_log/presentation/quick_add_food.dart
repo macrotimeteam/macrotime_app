@@ -95,6 +95,8 @@ class _QuickAddFoodState extends State<QuickAddFood> {
                   );
                 },
               ),
+              const SizedBox(height: 8),
+              const Text('Blank macros add 0 g to your totals.'),
               const SizedBox(height: 16),
               TextField(
                 controller: _name,
@@ -122,9 +124,9 @@ class _QuickAddFoodState extends State<QuickAddFood> {
                       servingSize: 1,
                       servingUnit: 'serving',
                       calories: calories,
-                      protein: protein,
-                      carbs: carbs,
-                      fat: fat,
+                      protein: protein ?? 0,
+                      carbs: carbs ?? 0,
+                      fat: fat ?? 0,
                     )));
                   },
             icon: const Icon(Icons.checklist),
