@@ -35,11 +35,15 @@ class FoodPicker extends StatefulWidget {
     this.calories,
     this.calorieGoal,
     this.searchPublicFoods,
+    this.findBarcode,
+    this.onSaveDirect,
   });
 
   final FoodRepository repository;
   final Future<void> Function() loadSavedFoods;
   final Future<bool?> Function(FoodLogSelection?) onLog;
+  final Future<void> Function(FoodLogSelection)? onSaveDirect;
+  final Future<Map<String, dynamic>?> Function(String)? findBarcode;
   final int? hour;
   final double? calories;
   final double? calorieGoal;
@@ -70,6 +74,7 @@ class _FoodPickerState extends State<FoodPicker> {
   bool _openingEntry = false;
   bool _labelMode = false;
   bool _reviewingBarcode = false;
+  FoodLogSelection? _barcodeRetry;
 
   bool get _canScan =>
       kIsWeb ||
@@ -215,12 +220,61 @@ class _FoodPickerState extends State<FoodPicker> {
     }
   }
 
+  Future<void> _saveDirect(FoodLogSelection selection) async {
+    final save = widget.onSaveDirect;
+    if (save == null) {
+      await _log(selection);
+      return;
+    }
+    if (_openingEntry) return;
+    setState(() => _openingEntry = true);
+    try {
+      await save(selection);
+      if (!mounted) return;
+      final message = ScaffoldMessenger.of(context);
+      Navigator.pop(context, true);
+      final suffix =
+          selection.food.source == 'meal_photo_estimate' ? ' (estimate)' : '';
+      message.showSnackBar(
+          SnackBar(content: Text('Logged ${selection.food.name}$suffix')));
+    } catch (_) {
+      if (!mounted) return;
+      if (_reviewingBarcode) setState(() => _barcodeRetry = selection);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not save the food. Try again.')),
+      );
+    } finally {
+      if (mounted) setState(() => _openingEntry = false);
+    }
+  }
+
   Future<void> _reviewBarcode(String code) async {
     if (_reviewingBarcode) return;
     setState(() => _reviewingBarcode = true);
     try {
+      FoodRecord? match;
+      var lookupFailed = false;
+      try {
+        final raw = await (widget.findBarcode ?? _database.getProduct)(code);
+        match = raw == null ? null : _converter.convertProduct(raw);
+      } catch (_) {
+        lookupFailed = true;
+      }
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (match != null) {
+        final selection = FoodLogSelection(match);
+        if (selection.nutrition != null) {
+          await _saveDirect(selection);
+          return;
+        }
+      }
       final selection = await Navigator.of(context).push<FoodLogSelection>(
-        MaterialPageRoute(builder: (_) => FoodCaptureScreen(barcode: code)),
+        MaterialPageRoute(
+            builder: (_) => FoodCaptureScreen(
+                  barcode: code,
+                  barcodeMatch: match,
+                  barcodeLookupFailed: lookupFailed,
+                )),
       );
       if (mounted && selection != null) await _log(selection);
     } finally {
@@ -246,53 +300,61 @@ class _FoodPickerState extends State<FoodPicker> {
             .formatTimeOfDay(TimeOfDay(hour: hour, minute: 0));
     final calories = widget.calories;
     final goal = widget.calorieGoal;
-    return Scaffold(
-      backgroundColor: AppColors.ivory,
-      appBar: AppBar(
+    return PopScope(
+      canPop: !_openingEntry,
+      child: Scaffold(
         backgroundColor: AppColors.ivory,
-        title: const Text('Add food'),
-        actions: [
-          if (time != null)
-            Chip(
-                avatar: const Icon(Icons.schedule, size: 16),
-                label:
-                    Text(time, maxLines: 1, overflow: TextOverflow.ellipsis)),
-          PopupMenuButton<bool>(
-            tooltip: 'Other ways to add food',
-            enabled: !_openingEntry,
-            onSelected: (_) => _log(null),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: true, child: Text('Enter manually')),
-            ],
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (calories != null && goal != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                child: Text('${calories.round()} / ${goal.round()} kcal logged',
-                    style: Theme.of(context).textTheme.labelMedium),
-              ),
-            _modePicker(),
-            Expanded(
-              child: switch (_mode) {
-                _Mode.search => _catalog(library: false),
-                _Mode.scan => _scan(),
-                _Mode.ai => _canReadPhotos
-                    ? FoodCaptureScreen(embeddedOnSelected: _log)
-                    : const Center(
-                        child: Text(
-                            'Meal photo analysis is available on iPhone.')),
-                _Mode.quick =>
-                  QuickAddFood(onReview: _openingEntry ? null : _log),
-                _Mode.library => _catalog(library: true),
-              },
+        appBar: AppBar(
+          backgroundColor: AppColors.ivory,
+          title: const Text('Add food'),
+          actions: [
+            if (time != null)
+              Chip(
+                  avatar: const Icon(Icons.schedule, size: 16),
+                  label:
+                      Text(time, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            PopupMenuButton<bool>(
+              tooltip: 'Other ways to add food',
+              enabled: !_openingEntry,
+              onSelected: (_) => _log(null),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: true, child: Text('Enter manually')),
+              ],
             ),
           ],
+        ),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (calories != null && goal != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                  child: Text(
+                      '${calories.round()} / ${goal.round()} kcal logged',
+                      style: Theme.of(context).textTheme.labelMedium),
+                ),
+              _modePicker(),
+              Expanded(
+                child: switch (_mode) {
+                  _Mode.search => _catalog(library: false),
+                  _Mode.scan => _scan(),
+                  _Mode.ai => _canReadPhotos
+                      ? FoodCaptureScreen(
+                          embeddedOnSelected: _log,
+                          onSaveEstimate: _saveDirect,
+                          searchSavedFoods: widget.repository.searchFoods,
+                        )
+                      : const Center(
+                          child: Text(
+                              'Meal photo analysis is available on iPhone.')),
+                  _Mode.quick =>
+                    QuickAddFood(onReview: _openingEntry ? null : _log),
+                  _Mode.library => _catalog(library: true),
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -372,6 +434,24 @@ class _FoodPickerState extends State<FoodPicker> {
     );
     if (_reviewingBarcode) {
       return const Center(child: CircularProgressIndicator());
+    }
+    final retry = _barcodeRetry;
+    if (retry != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FilledButton(
+                onPressed: _openingEntry ? null : () => _saveDirect(retry),
+                child: const Text('Retry save')),
+            TextButton(
+                onPressed: _openingEntry
+                    ? null
+                    : () => setState(() => _barcodeRetry = null),
+                child: const Text('Scan again')),
+          ],
+        ),
+      );
     }
     return _labelMode
         ? FoodCaptureScreen(

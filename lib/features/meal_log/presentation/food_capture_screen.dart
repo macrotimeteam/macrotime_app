@@ -15,9 +15,21 @@ class FoodCaptureScreen extends StatefulWidget {
     this.package = false,
     this.embeddedOnSelected,
     this.modeControl,
+    this.barcodeMatch,
+    this.barcodeLookupFailed = false,
+    this.onSaveEstimate,
+    this.searchSavedFoods,
+    this.searchPublicFoods,
+    this.photoService,
   });
 
   final String? barcode;
+  final FoodRecord? barcodeMatch;
+  final bool barcodeLookupFailed;
+  final Future<void> Function(FoodLogSelection)? onSaveEstimate;
+  final Future<List<FoodRecord>> Function(String)? searchSavedFoods;
+  final Future<List<Map<String, dynamic>>> Function(String)? searchPublicFoods;
+  final FoodPhotoService? photoService;
   final bool package;
   final Widget? modeControl;
   final Future<void> Function(FoodLogSelection)? embeddedOnSelected;
@@ -29,12 +41,14 @@ class FoodCaptureScreen extends StatefulWidget {
 class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   final _database = OpenFoodFactsService();
   final _converter = OpenFoodFactsConverter();
-  final _photos = FoodPhotoService();
+  late final _photos = widget.photoService ?? FoodPhotoService();
   final _description = TextEditingController();
   PhotoEvidence? _front;
   PhotoEvidence? _label;
   PhotoEvidence? _meal;
-  FoodRecord? _barcodeMatch;
+  FoodRecord? get _barcodeMatch => widget.barcodeMatch;
+  FoodLogSelection? _estimatedMeal;
+  List<FoodRecord> _photoMatches = [];
   List<FoodRecord> _matches = [];
   bool _busy = false;
   bool _describe = false;
@@ -50,7 +64,15 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   void initState() {
     super.initState();
     _packageCamera = widget.package && widget.barcode == null;
-    if (widget.barcode != null) _lookupBarcode();
+    if (widget.barcode != null) {
+      final match = _barcodeMatch;
+      _description.text = match?.name ?? '';
+      _message = match != null
+          ? 'The barcode match is missing some nutrition values. Scan the label to complete it.'
+          : widget.barcodeLookupFailed
+              ? 'Could not look up this barcode. You can still scan the package.'
+              : 'No barcode match found. Scan the package or search by name.';
+    }
   }
 
   Future<void> _run(Future<void> Function() action, String failure) async {
@@ -68,20 +90,6 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     }
   }
 
-  Future<void> _lookupBarcode() => _run(() async {
-        final raw = await _database.getProduct(widget.barcode!);
-        if (!mounted) return;
-        final food = raw == null ? null : _converter.convertProduct(raw);
-        _barcodeMatch = food;
-        if (food == null) {
-          _message = _canReadPhotos
-              ? 'No product matched this barcode. Take a photo of the front to continue.'
-              : 'No product matched this barcode. Search by name and brand.';
-        } else {
-          _description.text = food.name;
-        }
-      }, 'Barcode lookup is unavailable. You can still read the package photos.');
-
   Future<void> _takePhoto({
     bool front = false,
     XFile? image,
@@ -95,10 +103,8 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
         if (!_isPackage) {
           _meal = evidence;
           _describe = true;
-          if (evidence.description.isEmpty) {
-            _message =
-                'The photo could not be identified. Add a short description or retake it.';
-          }
+          _estimatedMeal = null;
+          _photoMatches = [];
         } else if (front) {
           _front = evidence;
           _shootFront = false;
@@ -186,16 +192,89 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     ));
   }
 
-  Future<void> _estimate() => _run(() async {
-        final result = await _photos.estimate(_meal!, _description.text.trim());
-        if (!mounted) return;
-        if (result == null) {
-          _message =
-              'Could not identify the meal reliably. Add more detail or search for its ingredients.';
-        } else {
-          await _select(result);
+  Future<void> _estimate() => _run(
+        _analyzePhoto,
+        'Could not analyze the photo. Try a clearer photo or search for the food.',
+      );
+
+  Future<void> _analyzePhoto() async {
+    final meal = _meal!;
+    final context = _description.text.trim();
+    _estimatedMeal = null;
+    _photoMatches = [];
+    try {
+      final estimate = await _photos.estimate(meal, context);
+      if (!mounted) return;
+      if (estimate != null) {
+        _estimatedMeal = estimate;
+        await (widget.onSaveEstimate ?? _select)(estimate);
+        return;
+      }
+    } catch (_) {
+      if (!mounted) return;
+    }
+
+    const genericLabels = {
+      'food',
+      'dish',
+      'meal',
+      'plate',
+      'cuisine',
+      'ingredient',
+      'tableware',
+      'bowl',
+      'dinner',
+      'lunch',
+      'breakfast'
+    };
+    final labels = meal.labels
+        .expand((label) => label.split(','))
+        .map((label) => label.replaceAll('_', ' ').trim())
+        .where((label) =>
+            label.length > 2 && !genericLabels.contains(label.toLowerCase()));
+    final query = context.isNotEmpty ? context : labels.firstOrNull;
+    if (query == null) {
+      _message = 'Add the food name or restaurant to find nutrition matches.';
+      return;
+    }
+
+    final matches = <FoodRecord>[];
+    try {
+      final local =
+          await widget.searchSavedFoods?.call(query) ?? <FoodRecord>[];
+      if (!mounted) return;
+      matches.addAll(local.where(_complete));
+    } catch (_) {
+      if (!mounted) return;
+    }
+    try {
+      final products =
+          await (widget.searchPublicFoods ?? _database.searchProducts)(query);
+      if (!mounted) return;
+      final ids = matches.map((food) => food.id).toSet();
+      final barcodes = matches.map((food) => food.barcode).nonNulls.toSet();
+      for (final product in products) {
+        final food = _converter.convertProduct(product);
+        if (food != null &&
+            _complete(food) &&
+            !barcodes.contains(food.barcode) &&
+            ids.add(food.id)) {
+          matches.add(food);
         }
-      }, 'Photo estimates need Apple Intelligence on this iPhone. Search for the meal or enter verified values.');
+        if (matches.length >= 6) break;
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (matches.isEmpty) {
+        _message =
+            'The food lookup is unavailable. Try again or search in the Search tab.';
+      }
+    }
+    _photoMatches = matches.take(6).toList();
+    _message ??= matches.isEmpty
+        ? 'No nutrition match found. Try a shorter food name or retake the photo.'
+        : 'Choose a match only if it fits what you ate.';
+  }
 
   Future<void> _select(FoodLogSelection selection) async {
     final onSelected = widget.embeddedOnSelected;
@@ -457,6 +536,17 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               TextField(
                 controller: _description,
                 enabled: !_busy,
+                onChanged: (_) {
+                  if (_estimatedMeal != null ||
+                      _photoMatches.isNotEmpty ||
+                      _message != null) {
+                    setState(() {
+                      _estimatedMeal = null;
+                      _photoMatches = [];
+                      _message = null;
+                    });
+                  }
+                },
                 decoration: const InputDecoration(
                   labelText: 'Meal, restaurant or portion',
                   hintText: 'Optional details',
@@ -468,6 +558,24 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 maxLength: 200,
               ),
               if (_message != null) _status(),
+              if (_estimatedMeal case final estimate?) _estimateCard(estimate),
+              for (final food in _photoMatches)
+                Card(
+                  color: Colors.white,
+                  child: ListTile(
+                    title: Text(food.name),
+                    subtitle: Text([
+                      if (food.brand != null) food.brand!,
+                      '${food.calories!.round()} kcal',
+                      FoodLogSelection(food).portion,
+                    ].join(' - ')),
+                    trailing: const Icon(Icons.chevron_right),
+                    enabled: !_busy,
+                    onTap: () => _select(FoodLogSelection(food,
+                        reviewNote:
+                            'Check that this match and portion fit your meal.')),
+                  ),
+                ),
             ],
           ),
         ),
@@ -476,10 +584,53 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
           child: FilledButton.icon(
             onPressed: _busy || _meal == null ? null : _estimate,
             icon: const Icon(Icons.auto_awesome_outlined),
-            label: const Text('Analyze photo'),
+            label: Text(_busy
+                ? 'Analyzing'
+                : _estimatedMeal != null || _photoMatches.isNotEmpty
+                    ? 'Analyze again'
+                    : 'Analyze photo'),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _estimateCard(FoodLogSelection selection) {
+    final values = selection.nutrition!;
+    return Card(
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(selection.food.name,
+                style: Theme.of(context).textTheme.titleMedium),
+            Text(selection.portion),
+            Text('${values.calories.round()} kcal  '
+                '${values.protein.toStringAsFixed(1)}P  ${values.fat.toStringAsFixed(1)}F  ${values.carbs.toStringAsFixed(1)}C'),
+            const SizedBox(height: 8),
+            Text(selection.reviewNote ?? 'Photo estimate'),
+            Wrap(
+              spacing: 8,
+              children: [
+                if (widget.onSaveEstimate != null)
+                  FilledButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => widget.onSaveEstimate!(selection),
+                            'Could not save the estimate.'),
+                    child: const Text('Log estimate'),
+                  ),
+                TextButton(
+                  onPressed: _busy ? null : () => _select(selection),
+                  child: const Text('Adjust details'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 

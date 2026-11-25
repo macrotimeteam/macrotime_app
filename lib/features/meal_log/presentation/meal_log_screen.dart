@@ -11,6 +11,7 @@ import 'package:macro_time/features/meal_log/repositories/default_meal_log_repos
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
 import 'package:macro_time/features/meal_log/services/nutrition_calculator.dart';
+import 'package:macro_time/features/meal_log/services/meal_entry_id.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/data/local_food_repository.dart';
@@ -139,6 +140,16 @@ class _MealLogScreenState extends State<MealLogScreen> {
           calories: _summary?.calories,
           calorieGoal: _goals?.calories ?? 2200,
           repository: LocalFoodRepository(),
+          onSaveDirect: (selection) => repository.add(MealEntry(
+            id: createMealEntryId(),
+            date: date,
+            category: category,
+            hour: hour,
+            foodName: selection.food.name,
+            servingLabel: selection.portion,
+            servings: 1,
+            nutritionPerServing: selection.nutrition!,
+          )),
           onLogFood: (FoodLogSelection? selection) =>
               Navigator.of(searchContext).push<bool>(
             MaterialPageRoute(

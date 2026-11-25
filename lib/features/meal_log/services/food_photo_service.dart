@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
+import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 
 class FoodLogSelection {
   const FoodLogSelection(this.food, {this.servingLabel, this.reviewNote});
@@ -8,13 +9,29 @@ class FoodLogSelection {
   final FoodRecord food;
   final String? servingLabel;
   final String? reviewNote;
+
+  String get portion =>
+      servingLabel ?? '${food.servingSize} ${food.servingUnit}';
+
+  NutritionValues? get nutrition {
+    final calories = food.calories;
+    final protein = food.protein;
+    final carbs = food.carbs;
+    final fat = food.fat;
+    if (calories == null || protein == null || carbs == null || fat == null) {
+      return null;
+    }
+    return NutritionValues(
+        calories: calories, protein: protein, carbs: carbs, fat: fat);
+  }
 }
 
 class PhotoEvidence {
-  const PhotoEvidence(this.lines, this.labels);
+  const PhotoEvidence(this.lines, this.labels, {this.image});
 
   final List<String> lines;
   final List<String> labels;
+  final Uint8List? image;
 
   String get description => [...labels, ...lines].take(12).join(', ');
   String get productQuery =>
@@ -42,14 +59,16 @@ class FoodPhotoService {
   }
 
   Future<PhotoEvidence> inspect(XFile image, {bool classify = false}) async {
+    final bytes = await image.readAsBytes();
     final result = await _channel.invokeMapMethod<String, dynamic>('inspect', {
-      'photo': await image.readAsBytes(),
+      'photo': bytes,
       'classify': classify,
     });
     final values = result ?? const {};
     return PhotoEvidence(
       List<String>.from(values['lines'] ?? const []),
       List<String>.from(values['labels'] ?? const []),
+      image: classify ? bytes : null,
     );
   }
 
@@ -57,7 +76,11 @@ class FoodPhotoService {
       PhotoEvidence evidence, String context) async {
     final estimate = await _channel.invokeMapMethod<String, dynamic>(
       'estimate',
-      {'evidence': evidence.description, 'context': context},
+      {
+        'evidence': evidence.description,
+        'context': context,
+        if (evidence.image != null) 'photo': evidence.image,
+      },
     );
     if (estimate == null) return null;
     String readText(String key) => (estimate[key] as String? ?? '').trim();

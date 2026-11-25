@@ -13,11 +13,13 @@ class FoodSearchScreen extends StatefulWidget {
       {super.key,
       this.repository,
       this.onLogFood,
+      this.onSaveDirect,
       this.hour,
       this.calories,
       this.calorieGoal});
 
   final Future<bool?> Function(FoodLogSelection?)? onLogFood;
+  final Future<void> Function(FoodLogSelection)? onSaveDirect;
   final int? hour;
   final double? calories;
   final double? calorieGoal;
@@ -197,6 +199,7 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
         repository: repository,
         loadSavedFoods: loadFoods,
         onLog: onLog,
+        onSaveDirect: widget.onSaveDirect,
         hour: widget.hour,
         calories: widget.calories,
         calorieGoal: widget.calorieGoal,

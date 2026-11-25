@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
@@ -59,6 +60,58 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+      'a complete barcode lookup saves one serving without opening review',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final saved = <FoodLogSelection>[];
+    final lookups = <String>[];
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: Builder(builder: (context) {
+        return Scaffold(
+            body: Center(
+                child: TextButton(
+          child: const Text('Open picker'),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => FoodPicker(
+              repository: repository,
+              loadSavedFoods: () async {},
+              onLog: (_) async => throw StateError('Unexpected review screen'),
+              onSaveDirect: (selection) async => saved.add(selection),
+              findBarcode: (code) async {
+                lookups.add(code);
+                return {
+                  ...product(code, 'Chicken Strips'),
+                  'serving_quantity': 50,
+                  'serving_quantity_unit': 'g',
+                };
+              },
+            ),
+          )),
+        )));
+      }),
+    ));
+    await tester.tap(find.text('Open picker'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Enter barcode'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '01234567');
+    await tester.pump();
+    await tester.tap(find.text('Look up'));
+    await tester.pumpAndSettle();
+
+    expect(lookups, ['01234567']);
+    expect(saved.single.food.name, 'Chicken Strips');
+    expect(saved.single.portion, '50.0 g');
+    expect(saved.single.nutrition?.calories, 75);
+    expect(find.text('Open picker'), findsOneWidget);
+    expect(find.text('Logged Chicken Strips'), findsOneWidget);
+  });
 
   testWidgets('submitted search shows local and public chicken matches',
       (tester) async {
