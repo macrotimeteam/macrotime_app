@@ -3,7 +3,10 @@ import '../models/food_record.dart';
 class OpenFoodFactsConverter {
   FoodRecord? convertProduct(Map<String, dynamic> product) {
     String barcode = (product['code'] ?? '').toString().trim();
-    String name = (product['product_name'] ?? '').toString().trim();
+    final englishName = (product['product_name_en'] ?? '').toString().trim();
+    final name = englishName.isNotEmpty
+        ? englishName
+        : (product['product_name'] ?? '').toString().trim();
     String brand = (product['brands'] ?? '').toString().trim();
 
     if (barcode.isEmpty || name.isEmpty) {
@@ -84,14 +87,11 @@ class OpenFoodFactsConverter {
   }
 
   double? readNumber(dynamic value) {
-    if (value is num) {
-      return value.toDouble();
-    }
-
-    if (value is String) {
-      return double.tryParse(value);
-    }
-
-    return null;
+    final number = value is num
+        ? value.toDouble()
+        : value is String
+            ? double.tryParse(value)
+            : null;
+    return number != null && number.isFinite && number >= 0 ? number : null;
   }
 }

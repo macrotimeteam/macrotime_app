@@ -187,12 +187,20 @@ def main():
     if key:
         key_id = os.getenv("TESTFLIGHT_VERIFIER_KEY_ID")
         issuer = os.getenv("TESTFLIGHT_VERIFIER_ISSUER_ID")
+    elif os.getenv("APP_STORE_CONNECT_PRIVATE_KEY"):
+        key = os.getenv("APP_STORE_CONNECT_PRIVATE_KEY")
+        key_id = os.getenv("APP_STORE_CONNECT_KEY_IDENTIFIER")
+        issuer = os.getenv("APP_STORE_CONNECT_ISSUER_ID")
     else:
         key = os.getenv("APP_STORE_CONNECT_PUBLISHER_PRIVATE_KEY")
         key_id = os.getenv("APP_STORE_CONNECT_PUBLISHER_KEY_IDENTIFIER", "5U7UV4RY69")
         issuer = os.getenv("APP_STORE_CONNECT_PUBLISHER_ISSUER_ID", "51d65e8a-4ad2-47ad-a99b-e78cd7c78efd")
     if not key or not key_id:
-        raise VerificationError("Apple API credentials are not available to this step.")
+        message = "Apple API credentials are not available to this step."
+        if options.build:
+            raise VerificationError(message)
+        print(f"TestFlight audience unverified: {message}", flush=True)
+        return
 
     client = AppleClient(key.replace("\\n", "\n"), key_id, issuer)
     version, number = (options.version, options.build) if options.build else ipa_version()

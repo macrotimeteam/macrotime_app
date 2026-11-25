@@ -135,6 +135,9 @@ class _MealLogScreenState extends State<MealLogScreen> {
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (searchContext) => FoodSearchScreen(
+          hour: hour,
+          calories: _summary?.calories,
+          calorieGoal: _goals?.calories ?? 2200,
           repository: LocalFoodRepository(),
           onLogFood: (FoodLogSelection? selection) =>
               Navigator.of(searchContext).push<bool>(

@@ -27,9 +27,12 @@ class FoodPhotoService {
   static const _channel = MethodChannel('macrotime/food_vision');
   final ImagePicker _picker;
 
-  Future<PhotoEvidence?> capture({bool classify = false}) async {
+  Future<PhotoEvidence?> capture({
+    bool classify = false,
+    ImageSource source = ImageSource.camera,
+  }) async {
     final image = await _picker.pickImage(
-      source: ImageSource.camera,
+      source: source,
       maxWidth: 1800,
       maxHeight: 2200,
       imageQuality: 90,

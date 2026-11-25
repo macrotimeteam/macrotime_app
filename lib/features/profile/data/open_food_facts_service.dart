@@ -4,11 +4,10 @@ import 'package:http/http.dart' as http;
 
 class OpenFoodFactsService {
   static const _fields =
-      'code,product_name,brands,serving_size,serving_quantity,'
+      'code,product_name,product_name_en,brands,serving_size,serving_quantity,'
       'serving_quantity_unit,ingredients_text,allergens_tags,nutriments';
   static const _headers = {
-    'User-Agent':
-        'MacroTime/1.0 (https://github.com/macrotimeteam/macrotime_app)',
+    'User-Agent': 'MacroTime/1.0 (macrotime.team@gmail.com)',
   };
 
   Future<List<Map<String, dynamic>>> searchProducts(String productName) async {
