@@ -27,10 +27,14 @@ class MealEntryForm extends StatefulWidget {
     this.entry,
     this.hour,
     this.food,
+    this.suggestedServingLabel,
+    this.reviewNote,
   });
   final DateTime date;
   final int? hour;
   final FoodRecord? food;
+  final String? suggestedServingLabel;
+  final String? reviewNote;
   final MealCategory category;
   final MealEntry? entry;
   final Future<void> Function(MealEntry) onSave;
@@ -109,6 +113,7 @@ class _MealEntryFormState extends State<MealEntryForm> {
     _fields = [
       entry?.foodName ?? food?.name ?? '',
       entry?.servingLabel ??
+          widget.suggestedServingLabel ??
           (food == null ? '' : '${food.servingSize} ${food.servingUnit}'),
       '${entry?.servings ?? 1}',
       (n?.calories ?? food?.calories)?.toString() ?? '',
@@ -237,6 +242,11 @@ class _MealEntryFormState extends State<MealEntryForm> {
               child: Form(
                   key: _form,
                   child: ListView(padding: const EdgeInsets.all(16), children: [
+                    if (widget.reviewNote case final note?)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(note),
+                      ),
                     const Text(
                         'Enter nutrition for one serving. Totals multiply these values by servings.'),
                     DropdownButtonFormField<MealCategory>(

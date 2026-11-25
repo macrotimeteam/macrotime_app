@@ -1,0 +1,175 @@
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:macro_time/features/profile/models/food_record.dart';
+
+class FoodLogSelection {
+  const FoodLogSelection(this.food, {this.servingLabel, this.reviewNote});
+
+  final FoodRecord food;
+  final String? servingLabel;
+  final String? reviewNote;
+}
+
+class PhotoEvidence {
+  const PhotoEvidence(this.lines, this.labels);
+
+  final List<String> lines;
+  final List<String> labels;
+
+  String get description => [...labels, ...lines].take(12).join(', ');
+  String get productQuery =>
+      lines.where((line) => line.trim().length > 2).take(3).join(' ');
+}
+
+class FoodPhotoService {
+  FoodPhotoService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+
+  static const _channel = MethodChannel('macrotime/food_vision');
+  final ImagePicker _picker;
+
+  Future<PhotoEvidence?> capture({bool classify = false}) async {
+    final image = await _picker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1800,
+      maxHeight: 2200,
+      imageQuality: 90,
+    );
+    if (image == null) return null;
+
+    final result = await _channel.invokeMapMethod<String, dynamic>('inspect', {
+      'photo': await image.readAsBytes(),
+      'classify': classify,
+    });
+    final values = result ?? const {};
+    return PhotoEvidence(
+      List<String>.from(values['lines'] ?? const []),
+      List<String>.from(values['labels'] ?? const []),
+    );
+  }
+
+  Future<FoodLogSelection?> estimate(
+      PhotoEvidence evidence, String context) async {
+    final estimate = await _channel.invokeMapMethod<String, dynamic>(
+      'estimate',
+      {'evidence': evidence.description, 'context': context},
+    );
+    if (estimate == null) return null;
+    String readText(String key) => (estimate[key] as String? ?? '').trim();
+    double? readNumber(String key) {
+      final value = estimate[key];
+      return value is num && value.isFinite && value >= 0
+          ? value.toDouble()
+          : null;
+    }
+
+    final name = readText('name');
+    final portion = readText('portion');
+    final calories = readNumber('calories');
+    final protein = readNumber('protein');
+    final carbs = readNumber('carbs');
+    final fat = readNumber('fat');
+    if (name.isEmpty ||
+        portion.isEmpty ||
+        calories == null ||
+        protein == null ||
+        carbs == null ||
+        fat == null ||
+        calories <= 0) {
+      return null;
+    }
+    return FoodLogSelection(
+      FoodRecord(
+        id: 'meal-photo',
+        name: name,
+        type: 'generic',
+        servingSize: 1,
+        servingUnit: 'serving',
+        calories: calories,
+        protein: protein,
+        carbs: carbs,
+        fat: fat,
+        source: 'meal_photo_estimate',
+        verificationStatus: 'needsReview',
+      ),
+      servingLabel: portion,
+      reviewNote: nutritionReviewNote(
+        'AI estimate from the photo and your description. Check the meal, portion and numbers before saving.',
+        calories,
+        protein,
+        carbs,
+        fat,
+      ),
+    );
+  }
+}
+
+String nutritionReviewNote(
+  String source,
+  double? calories,
+  double? protein,
+  double? carbs,
+  double? fat,
+) {
+  if (calories == null || protein == null || carbs == null || fat == null) {
+    return '$source Unread values are blank. Fill them only if you can verify them.';
+  }
+  final macroCalories = 4 * (protein + carbs) + 9 * fat;
+  final deviation = (macroCalories - calories).abs();
+  if (deviation > 35 && deviation > calories * .3) {
+    return '$source Calories and macros differ substantially. Check the serving size and label.';
+  }
+  return source;
+}
+
+FoodLogSelection? readNutritionLabel({
+  required List<String> lines,
+  required String name,
+  String? barcode,
+}) {
+  if (name.trim().isEmpty) return null;
+  final label = lines.join('\n');
+  double? read(String nutrient, {required bool grams}) {
+    final unit = grams ? r'\s*g\b' : r'\b';
+    final match = RegExp(
+      '(?:^|\\n)\\s*$nutrient\\s*:?\\s*(\\d+(?:[.,]\\d+)?)$unit',
+      caseSensitive: false,
+    ).firstMatch(label);
+    return double.tryParse((match?.group(1) ?? '').replaceAll(',', '.'));
+  }
+
+  final calories = read('calories', grams: false);
+  final protein = read('protein', grams: true);
+  final carbs = read(r'(?:total\s+)?carbohydrate(?:s)?', grams: true);
+  final fat = read(r'(?:total\s+)?fat', grams: true);
+  if ([calories, protein, carbs, fat].every((value) => value == null))
+    return null;
+  final serving = RegExp(
+    r'(?:^|\n)\s*serving size\s*:?\s*([^\n]+)',
+    caseSensitive: false,
+  ).firstMatch(label)?.group(1)?.trim();
+
+  return FoodLogSelection(
+    FoodRecord(
+      id: 'label-photo',
+      name: name.trim(),
+      type: 'packaged',
+      barcode: barcode,
+      servingSize: 1,
+      servingUnit: 'serving',
+      calories: calories,
+      protein: protein,
+      carbs: carbs,
+      fat: fat,
+      source: 'label_photo',
+      verificationStatus: 'needsReview',
+    ),
+    servingLabel: serving ?? '',
+    reviewNote: nutritionReviewNote(
+      'Read from your photo. Compare the portion and nutrients with the printed label.',
+      calories,
+      protein,
+      carbs,
+      fat,
+    ),
+  );
+}

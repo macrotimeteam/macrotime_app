@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
+import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
+import 'package:macro_time/features/profile/presentation/barcode_scanner_screen.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/profile/presentation/food_form_screen.dart';
@@ -11,7 +15,7 @@ class FoodSearchScreen extends StatefulWidget {
   final FoodRepository? repository;
   const FoodSearchScreen({super.key, this.repository, this.onLogFood});
 
-  final Future<bool?> Function(FoodRecord?)? onLogFood;
+  final Future<bool?> Function(FoodLogSelection?)? onLogFood;
 
   @override
   State<FoodSearchScreen> createState() => _FoodSearchScreenState();
@@ -128,17 +132,31 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
     _debounce = Timer(const Duration(milliseconds: 180), searchFoods);
   }
 
-  Future<void> _log(FoodRecord? food) async {
+  Future<void> _log(FoodLogSelection? selection) async {
     if (openingEntry) return;
     setState(() => openingEntry = true);
     FocusScope.of(context).unfocus();
-    final saved = await widget.onLogFood!(food);
+    final saved = await widget.onLogFood!(selection);
     if (!mounted) return;
     if (saved == true) {
       Navigator.pop(context, true);
     } else {
       setState(() => openingEntry = false);
     }
+  }
+
+  Future<void> _scanBarcode() async {
+    final barcode = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => const BarcodeScannerScreen()),
+    );
+    if (mounted && barcode != null) await _openPhoto(barcode: barcode);
+  }
+
+  Future<void> _openPhoto({String? barcode}) async {
+    final selection = await Navigator.of(context).push<FoodLogSelection>(
+      MaterialPageRoute(builder: (_) => FoodCaptureScreen(barcode: barcode)),
+    );
+    if (mounted && selection != null) await _log(selection);
   }
 
   Future<void> openFoodForm({FoodRecord? food}) async {
@@ -269,10 +287,25 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
 
   Widget _buildPicker(BuildContext context) {
     final theme = Theme.of(context);
+    final canScan = kIsWeb ||
+        const {TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.macOS}
+            .contains(defaultTargetPlatform);
     return Scaffold(
       backgroundColor: AppColors.ivory,
       appBar: AppBar(
-          title: const Text('Add food'), backgroundColor: AppColors.ivory),
+        title: const Text('Add food'),
+        backgroundColor: AppColors.ivory,
+        actions: [
+          PopupMenuButton<bool>(
+            tooltip: 'Other ways to add food',
+            enabled: !openingEntry,
+            onSelected: (_) => _log(null),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: true, child: Text('Enter manually')),
+            ],
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -294,6 +327,23 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
                       borderRadius: BorderRadius.circular(18)),
                 ),
               ),
+              if (canScan)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: openingEntry ? null : _scanBarcode,
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('Scan barcode'),
+                    ),
+                    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS)
+                      TextButton.icon(
+                        onPressed: openingEntry ? null : () => _openPhoto(),
+                        icon: const Icon(Icons.camera_alt_outlined),
+                        label: const Text('Meal photo'),
+                      ),
+                  ],
+                ),
               const SizedBox(height: 12),
               Expanded(
                 child: loading
@@ -319,7 +369,7 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
                                     margin: EdgeInsets.zero,
                                     child: ListTile(
                                       enabled: !openingEntry,
-                                      onTap: () => _log(food),
+                                      onTap: () => _log(FoodLogSelection(food)),
                                       leading: const Icon(
                                           Icons.restaurant_rounded,
                                           color: AppColors.sage),
@@ -344,12 +394,6 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
                                   );
                                 },
                               ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: openingEntry ? null : () => _log(null),
-                icon: const Icon(Icons.edit_outlined),
-                label: const Text('Enter manually'),
               ),
             ],
           ),

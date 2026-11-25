@@ -105,6 +105,11 @@ void main() {
     await tap(tester, find.text(action));
   }
 
+  Future<void> openManual(WidgetTester tester) async {
+    await tap(tester, find.byTooltip('Other ways to add food'));
+    await tap(tester, find.text('Enter manually'));
+  }
+
   Future<void> fill(WidgetTester tester) async {
     final values = ['Rice', 'cup', '2', '100', '5', '15', '2'];
     for (var i = 0; i < values.length; i++) {
@@ -231,7 +236,7 @@ await scroll(tester, find.text('Save meal'), 200);
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
     await tap(tester, addAt(7));
-    await tap(tester, find.text('Enter manually'));
+    await openManual(tester);
     await fill(tester);
     await tap(tester, find.text('Save meal'));
     final original = (await repository.loadForDate(day)).single;
@@ -388,7 +393,7 @@ await scroll(tester, find.text('Save meal'), 200);
     storage.failRead = false;
     await tap(tester, find.text('Retry'));
     await tap(tester, addAt(7));
-    await tap(tester, find.text('Enter manually'));
+    await openManual(tester);
     await fill(tester);
     storage.failWrite = true;
     await tap(tester, find.text('Save meal'));
@@ -404,7 +409,7 @@ await scroll(tester, find.text('Save meal'), 200);
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
     await tap(tester, addAt(7));
-    await tap(tester, find.text('Enter manually'));
+    await openManual(tester);
     await scroll(tester, find.text('Save meal'), 200);
     await tap(tester, find.text('Save meal'));
     expect(await repository.loadForDate(day), isEmpty);
@@ -437,7 +442,7 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(
         find.text('Browser preview \u2014 meals clear on refresh.'), findsOneWidget);
     await tap(tester, addAt(7));
-    await tap(tester, find.text('Enter manually'));
+    await openManual(tester);
     expect(find.text('Add meal'), findsOneWidget);
   }, skip: !kIsWeb);
 
@@ -472,7 +477,7 @@ await scroll(tester, find.text('Save meal'), 200);
       await scroll(tester, addAt(15), 200);
       expect(tester.takeException(), isNull);
       await tap(tester, addAt(15));
-      await tap(tester, find.text('Enter manually'));
+      await openManual(tester);
       await scroll(tester, find.text('Save meal'), 200);
       expect(tester.takeException(), isNull);
     });
