@@ -28,11 +28,12 @@ class FoodLogSelection {
 }
 
 class PhotoEvidence {
-  const PhotoEvidence(this.lines, this.labels, {this.image});
+  const PhotoEvidence(this.lines, this.labels, {this.image, this.spanCm});
 
   final List<String> lines;
   final List<String> labels;
   final Uint8List? image;
+  final double? spanCm;
 
   PhotoFoodText get foodText => PhotoFoodText(lines);
   String get productQuery =>
@@ -60,7 +61,33 @@ class FoodPhotoService {
   }
 
   Future<PhotoEvidence> inspect(XFile image, {bool classify = false}) async {
-    final bytes = await image.readAsBytes();
+    return _inspect(await image.readAsBytes(), classify: classify);
+  }
+
+  Future<bool> supportsMeasurement() async {
+    try {
+      return await _channel.invokeMethod<bool>('supportsMeasurement') ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<PhotoEvidence?> measure() async {
+    final result =
+        await _channel.invokeMapMethod<String, dynamic>('measureMeal');
+    if (result == null) return null;
+    final photo = result['photo'];
+    final span = result['spanCm'];
+    if (photo is! Uint8List || span is! num || !span.isFinite || span <= 0) {
+      throw const FormatException('Invalid food measurement.');
+    }
+    return _inspect(photo, classify: true, spanCm: span.toDouble());
+  }
+
+  Future<PhotoEvidence> _inspect(Uint8List bytes,
+      {required bool classify, double? spanCm}) async {
     final result = await _channel.invokeMapMethod<String, dynamic>('inspect', {
       'photo': bytes,
       'classify': classify,
@@ -70,6 +97,7 @@ class FoodPhotoService {
       List<String>.from(values['lines'] ?? const []),
       List<String>.from(values['labels'] ?? const []),
       image: classify ? bytes : null,
+      spanCm: spanCm,
     );
   }
 
@@ -84,6 +112,7 @@ class FoodPhotoService {
         'customizations': label.modifiers.join(', '),
         'visualHints': photoFoodLabel(evidence.labels) ?? '',
         'context': context,
+        if (evidence.spanCm != null) 'spanCm': evidence.spanCm,
         if (evidence.image != null) 'photo': evidence.image,
       },
     );

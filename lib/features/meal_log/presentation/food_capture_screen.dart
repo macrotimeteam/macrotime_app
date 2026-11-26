@@ -49,10 +49,10 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   PhotoEvidence? _meal;
   FoodRecord? get _barcodeMatch => widget.barcodeMatch;
   FoodLogSelection? _estimatedMeal;
-  List<FoodRecord> _photoMatches = [];
   List<FoodRecord> _matches = [];
   bool _busy = false;
   bool _describe = false;
+  bool _canMeasure = false;
   late bool _packageCamera;
   bool _shootFront = true;
   String? _message;
@@ -65,6 +65,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   void initState() {
     super.initState();
     _packageCamera = widget.package && widget.barcode == null;
+    if (_canReadPhotos && !_isPackage) _loadMeasurementSupport();
     if (widget.barcode != null) {
       final match = _barcodeMatch;
       _description.text = match?.name ?? '';
@@ -74,6 +75,11 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               ? 'Could not look up this barcode. You can still scan the package.'
               : 'No barcode match found. Scan the package or search by name.';
     }
+  }
+
+  Future<void> _loadMeasurementSupport() async {
+    final supported = await _photos.supportsMeasurement();
+    if (mounted && supported) setState(() => _canMeasure = true);
   }
 
   Future<void> _run(Future<void> Function() action, String failure) async {
@@ -94,18 +100,20 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   Future<void> _takePhoto({
     bool front = false,
     XFile? image,
+    bool measure = false,
   }) =>
       _run(() async {
-        final evidence = image == null
-            ? await _photos.capture(
-                classify: !_isPackage, source: ImageSource.gallery)
-            : await _photos.inspect(image, classify: !_isPackage);
+        final evidence = measure
+            ? await _photos.measure()
+            : image == null
+                ? await _photos.capture(
+                    classify: !_isPackage, source: ImageSource.gallery)
+                : await _photos.inspect(image, classify: !_isPackage);
         if (!mounted || evidence == null) return;
         if (!_isPackage) {
           _meal = evidence;
           _describe = true;
           _estimatedMeal = null;
-          _photoMatches = [];
         } else if (front) {
           _front = evidence;
           _shootFront = false;
@@ -200,76 +208,116 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
 
   Future<void> _analyzePhoto() async {
     final meal = _meal!;
-    final context = _description.text.trim();
-    _estimatedMeal = null;
-    _photoMatches = [];
+    final description = _description.text.trim();
+    FoodLogSelection? selection;
     try {
-      final estimate = await _photos.estimate(meal, context);
-      if (!mounted) return;
-      if (estimate != null) {
-        _estimatedMeal = estimate;
-        await (widget.onSaveEstimate ?? _select)(estimate);
-        return;
-      }
+      selection = await _photos.estimate(meal, description);
     } catch (_) {
-      if (!mounted) return;
+      // A database estimate is still possible if the on-device model is unavailable.
     }
+    if (!mounted) return;
+    selection ??= await _estimateFromMatches(meal, description);
+    if (!mounted || selection == null) return;
+    _estimatedMeal = selection;
+    await _saveEstimate();
+  }
 
+  Future<void> _saveEstimate() =>
+      (widget.onSaveEstimate ?? _select)(_estimatedMeal!);
+
+  Future<FoodLogSelection?> _estimateFromMatches(
+    PhotoEvidence meal,
+    String description,
+  ) async {
+    Iterable<String> words(String value) => RegExp(r'[a-z0-9]+')
+        .allMatches(value.toLowerCase())
+        .map((match) => match[0]!);
     final printed = meal.foodText;
     final visual = photoFoodLabel(meal.labels);
-    final query = context.isNotEmpty ? context : printed.searchQuery ?? visual;
-    final identity = printed.searchName != null
-        ? printed
-        : PhotoFoodText([if (visual != null) visual]);
-    bool matchesIdentity(FoodRecord food) =>
-        context.isNotEmpty ||
-        (identity.matchesName(food.name) &&
-            !identity.contradictsMilk(food.name));
-    if (query == null) {
-      _message = 'Add the food name or restaurant to find nutrition matches.';
-      return;
+    final describedFood = PhotoFoodText([description]);
+    final usePrintedName =
+        printed.searchName != null && describedFood.searchName == null;
+    final identity = describedFood.searchName != null
+        ? describedFood
+        : usePrintedName
+            ? printed
+            : PhotoFoodText([if (visual != null) visual]);
+    final query = usePrintedName
+        ? printed.searchQuery
+        : description.isNotEmpty
+            ? description
+            : visual;
+    final queryWords = query == null
+        ? const <String>{}
+        : words(query).where((word) => word.length > 2).toSet();
+    if (query == null || queryWords.isEmpty) {
+      _message =
+          'Could not identify the food. Add its name or retake the photo.';
+      return null;
     }
 
-    final matches = <FoodRecord>[];
+    FoodRecord? best;
+    var bestScore = 0;
+    void consider(FoodRecord food) {
+      if (!_complete(food) ||
+          !identity.matchesName(food.name) ||
+          identity.contradictsMilk(food.name)) {
+        return;
+      }
+      final titleWords = words(food.name).toSet();
+      final score = queryWords.intersection(titleWords).length;
+      if (score <= bestScore) return;
+      best = food;
+      bestScore = score;
+    }
+
     try {
       final local =
-          await widget.searchSavedFoods?.call(query) ?? <FoodRecord>[];
-      if (!mounted) return;
-      matches.addAll(
-          local.where((food) => _complete(food) && matchesIdentity(food)));
+          await widget.searchSavedFoods?.call(query) ?? const <FoodRecord>[];
+      if (!mounted) return null;
+      local.forEach(consider);
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted) return null;
     }
-    try {
-      final products =
-          await (widget.searchPublicFoods ?? _database.searchProducts)(query);
-      if (!mounted) return;
-      final ids = matches.map((food) => food.id).toSet();
-      final barcodes = matches.map((food) => food.barcode).nonNulls.toSet();
-      for (final product in products) {
-        final food = _converter.convertProduct(product);
-        if (food != null &&
-            _complete(food) &&
-            matchesIdentity(food) &&
-            !barcodes.contains(food.barcode) &&
-            ids.add(food.id)) {
-          matches.add(food);
+    if (bestScore < queryWords.length) {
+      try {
+        final products =
+            await (widget.searchPublicFoods ?? _database.searchProducts)(query);
+        if (!mounted) return null;
+        for (final product in products) {
+          final food = _converter.convertProduct(product);
+          if (food != null) consider(food);
         }
-        if (matches.length >= 6) break;
-      }
-    } catch (_) {
-      if (!mounted) return;
-      if (matches.isEmpty) {
-        _message =
-            'The food lookup is unavailable. Try again or search in the Search tab.';
+      } catch (_) {
+        if (!mounted) return null;
+        if (best == null) _message = 'Could not look up the food. Try again.';
       }
     }
-    _photoMatches = matches.take(6).toList();
-    _message ??= matches.isEmpty
-        ? 'No nutrition match found. Try a shorter food name or retake the photo.'
-        : printed.modifiers.isEmpty
-            ? 'Choose a match only if it fits what you ate.'
-            : 'Similar products. Check the serving and customizations before logging.';
+    final match = best;
+    if (match == null) {
+      _message ??=
+          'Could not estimate nutrition. Add a food name or try a clearer photo.';
+      return null;
+    }
+
+    final printedName = printed.searchName;
+    final name = usePrintedName && printedName != null
+        ? printed.describeEstimate(
+            printedName[0].toUpperCase() + printedName.substring(1))
+        : match.name;
+    return FoodLogSelection(FoodRecord(
+      id: 'meal-photo-${match.id}',
+      name: name,
+      type: 'generic',
+      servingSize: match.servingSize,
+      servingUnit: match.servingUnit,
+      calories: match.calories,
+      protein: match.protein,
+      carbs: match.carbs,
+      fat: match.fat,
+      source: 'meal_photo_estimate',
+      verificationStatus: 'needsReview',
+    ));
   }
 
   Future<void> _select(FoodLogSelection selection) async {
@@ -475,6 +523,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
         busy: _busy,
         onPhoto: (photo) => _takePhoto(image: photo),
         onGallery: _takePhoto,
+        onMeasure: _canMeasure ? () => _takePhoto(measure: true) : null,
         alternative: _message == null
             ? null
             : DecoratedBox(
@@ -528,17 +577,19 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                   ),
                 ],
               ),
+              if (_meal?.spanCm case final span?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Measured about ${span.round()} cm across'),
+                ),
               const SizedBox(height: 18),
               TextField(
                 controller: _description,
                 enabled: !_busy,
                 onChanged: (_) {
-                  if (_estimatedMeal != null ||
-                      _photoMatches.isNotEmpty ||
-                      _message != null) {
+                  if (_estimatedMeal != null || _message != null) {
                     setState(() {
                       _estimatedMeal = null;
-                      _photoMatches = [];
                       _message = null;
                     });
                   }
@@ -553,89 +604,28 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 maxLines: 3,
                 maxLength: 200,
               ),
-              if (_meal?.foodText case final printed?)
-                if (printed.searchName case final name?)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text('Read from photo: ${[
-                      name,
-                      ...printed.modifiers
-                    ].join(' \u00b7 ')}'),
-                  ),
               if (_message != null) _status(),
-              if (_estimatedMeal case final estimate?) _estimateCard(estimate),
-              for (final food in _photoMatches)
-                Card(
-                  color: Colors.white,
-                  child: ListTile(
-                    title: Text(food.name),
-                    subtitle: Text([
-                      if (food.brand != null) food.brand!,
-                      '${food.calories!.round()} kcal',
-                      FoodLogSelection(food).portion,
-                    ].join(' - ')),
-                    trailing: const Icon(Icons.chevron_right),
-                    enabled: !_busy,
-                    onTap: () => _select(FoodLogSelection(food,
-                        reviewNote:
-                            'Check that this match and portion fit your meal.')),
-                  ),
-                ),
             ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: FilledButton.icon(
-            onPressed: _busy || _meal == null ? null : _estimate,
+            onPressed: _busy || _meal == null
+                ? null
+                : _estimatedMeal == null
+                    ? _estimate
+                    : () => _run(_saveEstimate,
+                        'Could not save the estimate. Try again.'),
             icon: const Icon(Icons.auto_awesome_outlined),
             label: Text(_busy
                 ? 'Analyzing'
-                : _estimatedMeal != null || _photoMatches.isNotEmpty
-                    ? 'Analyze again'
+                : _estimatedMeal != null
+                    ? 'Retry save'
                     : 'Analyze photo'),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _estimateCard(FoodLogSelection selection) {
-    final values = selection.nutrition!;
-    return Card(
-      color: Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(selection.food.name,
-                style: Theme.of(context).textTheme.titleMedium),
-            Text(selection.portion),
-            Text('${values.calories.round()} kcal  '
-                '${values.protein.toStringAsFixed(1)}P  ${values.fat.toStringAsFixed(1)}F  ${values.carbs.toStringAsFixed(1)}C'),
-            const SizedBox(height: 8),
-            Text(selection.reviewNote ?? 'Photo estimate'),
-            Wrap(
-              spacing: 8,
-              children: [
-                if (widget.onSaveEstimate != null)
-                  FilledButton(
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() => widget.onSaveEstimate!(selection),
-                            'Could not save the estimate.'),
-                    child: const Text('Log estimate'),
-                  ),
-                TextButton(
-                  onPressed: _busy ? null : () => _select(selection),
-                  child: const Text('Adjust details'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 

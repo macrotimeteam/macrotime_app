@@ -2,7 +2,10 @@ import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+// ignore: depend_on_referenced_packages
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
@@ -42,6 +45,15 @@ class _ControlledStorage implements MealLogStorage {
   }
 }
 
+class _GalleryPhoto extends ImagePickerPlatform {
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async =>
+      XFile.fromData(Uint8List.fromList([1]));
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final day = DateTime(2026, 10, 11);
@@ -64,44 +76,55 @@ void main() {
   }
 
   Finder scrollable() {
-    final timeline = find.byKey(const ValueKey('meal-timeline'));
-    final candidates = find.descendant(of: timeline, matching: find.byType(Scrollable));
-    return candidates.evaluate().isEmpty ? find.byType(Scrollable).first : candidates.first;
+    final mealLists = find.byWidgetPredicate(
+      (widget) =>
+          widget.key == const ValueKey('meal-timeline') ||
+          widget.key == const ValueKey('meal-categories'),
+    );
+    final mainList =
+        find.descendant(of: mealLists, matching: find.byType(Scrollable));
+    return mainList.evaluate().isEmpty
+        ? find.byType(Scrollable).first
+        : mainList.first;
   }
 
   Future<void> scroll(WidgetTester tester, Finder finder, double delta) async {
     /// Text fields have their own scrollables; move the outer list instead.
-    await tester.scrollUntilVisible(finder, delta,
-        scrollable: scrollable());
+    await tester.scrollUntilVisible(finder, delta, scrollable: scrollable());
     await tester.pumpAndSettle();
   }
+
   Future<void> tap(WidgetTester tester, Finder finder) async {
-  // Check whether the requested widget is currently built.
-  if (finder.evaluate().isEmpty) {
-    // Scroll the main list until the widget becomes available.
-    await tester.scrollUntilVisible(
-      finder,
-      200,
-      scrollable: scrollable(),
-    );
+    // Check whether the requested widget is currently built.
+    if (finder.evaluate().isEmpty) {
+      // Scroll the main list until the widget becomes available.
+      await tester.scrollUntilVisible(
+        finder,
+        200,
+        scrollable: scrollable(),
+      );
+    }
+
+    // Make sure the widget is visible before tapping.
+    await tester.ensureVisible(finder);
+    await tester.pumpAndSettle();
+
+    // Tap the widget and wait for the screen to update.
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
   }
 
-  // Make sure the widget is visible before tapping.
-  await tester.ensureVisible(finder);
-  await tester.pumpAndSettle();
-
-  // Tap the widget and wait for the screen to update.
-  await tester.tap(finder);
-  await tester.pumpAndSettle();
-}
   Finder addAt(int hour) => find.byKey(ValueKey('meal-add-$hour'));
 
   Future<void> foodAction(WidgetTester tester, String action,
       {String? entryId}) async {
     final options = find.byTooltip('Food options');
-    await tap(tester, entryId == null
-        ? options.first
-        : find.descendant(of: find.byKey(ValueKey(entryId)), matching: options));
+    await tap(
+        tester,
+        entryId == null
+            ? options.first
+            : find.descendant(
+                of: find.byKey(ValueKey(entryId)), matching: options));
     await tap(tester, find.text(action));
   }
 
@@ -118,7 +141,7 @@ void main() {
       await tester.enterText(field, values[i]);
     }
     // Scroll down to the Save meal button after filling the fields.
-await scroll(tester, find.text('Save meal'), 200);
+    await scroll(tester, find.text('Save meal'), 200);
   }
 
   testWidgets('batch logging saves two meals together', (tester) async {
@@ -165,7 +188,8 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(addAt(8), findsOneWidget);
   });
 
-  testWidgets('searching saved foods prefills nutrition and saves to the selected hour',
+  testWidgets(
+      'searching saved foods prefills nutrition and saves to the selected hour',
       (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
@@ -181,18 +205,33 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(saved.nutritionPerServing.calories, 208);
   });
 
-  testWidgets('week swipes change the date and the timeline collapses only the week strip',
+  testWidgets('week follows the finger and snaps before updating the date',
       (tester) async {
     await show(tester, MealLogRepository(MemoryMealLogStorage()));
     final week = find.byKey(const ValueKey('meal-week'));
     final timeline = find.byKey(const ValueKey('meal-timeline'));
     final dateButton = find.byKey(const ValueKey('meal-date'));
     final localizations = MaterialLocalizations.of(tester.element(dateButton));
-    await tester.drag(week, const Offset(-150, 0));
+    final center = tester.getCenter(week);
+    final width = tester.getSize(week).width;
+    final chip = find.byKey(ValueKey(day));
+    final originalX = tester.getCenter(chip).dx;
+    final shortSwipe = await tester.startGesture(center);
+    await shortSwipe.moveBy(Offset(-width * .05, 0));
+    await shortSwipe.moveBy(Offset(-width * .15, 0));
+    await tester.pump();
+    expect(tester.getCenter(chip).dx, lessThan(originalX));
+    expect(find.text(localizations.formatMediumDate(day)), findsOneWidget);
+    await shortSwipe.up();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(chip).dx, closeTo(originalX, 1));
+    expect(find.text(localizations.formatMediumDate(day)), findsOneWidget);
+
+    await tester.drag(week, Offset(-width * .7, 0));
     await tester.pumpAndSettle();
     expect(find.text(localizations.formatMediumDate(DateTime(2026, 10, 18))),
         findsOneWidget);
-    await tester.drag(week, const Offset(150, 0));
+    await tester.drag(week, Offset(width * .7, 0));
     await tester.pumpAndSettle();
     expect(find.text(localizations.formatMediumDate(day)), findsOneWidget);
     final expandedTop = tester.getTopLeft(week).dy;
@@ -211,7 +250,86 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(week, findsOneWidget);
   });
 
-  testWidgets('meal switch groups timed entries and saves new meals without an hour',
+  testWidgets('date labels change without moving the arrows', (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await tester.pumpWidget(MaterialApp(
+      home: MealLogScreen(repository: repository, initialDate: DateTime.now()),
+    ));
+    await tester.pumpAndSettle();
+    final previous = find.byTooltip('Previous day');
+    final next = find.byTooltip('Next day');
+    final previousPosition = tester.getCenter(previous);
+    final nextPosition = tester.getCenter(next);
+
+    expect(find.text('Today'), findsOneWidget);
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('Yesterday'), findsOneWidget);
+    expect(tester.getCenter(previous), previousPosition);
+    expect(tester.getCenter(next), nextPosition);
+
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('Tomorrow'), findsOneWidget);
+    expect(tester.getCenter(previous), previousPosition);
+    expect(tester.getCenter(next), nextPosition);
+  });
+
+  testWidgets('analyzing a photo logs it and reveals the new meal entry',
+      (tester) async {
+    final previousPicker = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = _GalleryPhoto();
+    addTearDown(() => ImagePickerPlatform.instance = previousPicker);
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const channel = MethodChannel('macrotime/food_vision');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      return switch (call.method) {
+        'supportsMeasurement' => false,
+        'inspect' => {
+            'lines': ['Iced matcha', 'Almond Milk']
+          },
+        'estimate' => {
+            'name': 'Iced matcha',
+            'portion': '1 cup',
+            'calories': 120,
+            'protein': 2,
+            'carbs': 18,
+            'fat': 4,
+          },
+        _ => throw MissingPluginException(),
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+    await scroll(tester, addAt(19), 240);
+    await tap(tester, addAt(19));
+    await tester.tap(find.text('AI Photo'));
+    await tester.pump();
+    await tester.tap(find.text('Describe'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Choose from photo library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Analyze photo'));
+    await tester.pumpAndSettle();
+
+    final saved = (await repository.loadForDate(day)).single;
+    expect(saved.hour, 19);
+    expect(saved.foodName, 'Iced matcha · Almond Milk');
+    expect(saved.servingLabel, '1 cup (est.)');
+    expect(find.text('Meal log'), findsOneWidget);
+    expect(find.text(saved.foodName).hitTestable(), findsOneWidget);
+    expect(find.text('Add food').hitTestable(), findsWidgets);
+    expect(find.text('Analyze photo'), findsNothing);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets(
+      'meal switch groups timed entries and saves new meals without an hour',
       (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     tester.view.physicalSize = const Size(800, 900);
@@ -238,7 +356,8 @@ await scroll(tester, find.text('Save meal'), 200);
     await fill(tester);
     await tap(tester, find.text('Save meal'));
     final entries = await repository.loadForDate(day);
-    final snack = entries.singleWhere((meal) => meal.category == MealCategory.snack);
+    final snack =
+        entries.singleWhere((meal) => meal.category == MealCategory.snack);
     expect(snack.hour, isNull);
     expect(entries.singleWhere((meal) => meal.id == 'timed').hour, 15);
 
@@ -326,11 +445,11 @@ await scroll(tester, find.text('Save meal'), 200);
     expect(find.byType(DatePickerDialog), findsOneWidget);
     await tap(tester, find.text('Cancel'));
 
-    final localizations = MaterialLocalizations.of(
-        tester.element(find.byType(MealLogScreen)));
+    final localizations =
+        MaterialLocalizations.of(tester.element(find.byType(MealLogScreen)));
     final saturday = DateTime(day.year, day.month, day.day - 1);
-    await tap(
-        tester, find.bySemanticsLabel(localizations.formatFullDate(saturday)));
+    await tester.tap(find.byKey(ValueKey(saturday)));
+    await tester.pumpAndSettle();
     final dateButton = find.byKey(const ValueKey('meal-date'));
     final dateLabel = tester.widget<Text>(
         find.descendant(of: dateButton, matching: find.byType(Text)));
@@ -482,8 +601,8 @@ await scroll(tester, find.text('Save meal'), 200);
     await tester
         .pumpWidget(const MaterialApp(home: Scaffold(body: MealLogScreen())));
     await tester.pumpAndSettle();
-    expect(
-        find.text('Browser preview \u2014 meals clear on refresh.'), findsOneWidget);
+    expect(find.text('Browser preview \u2014 meals clear on refresh.'),
+        findsOneWidget);
     await tap(tester, addAt(7));
     await openManual(tester);
     expect(find.text('Add meal'), findsOneWidget);

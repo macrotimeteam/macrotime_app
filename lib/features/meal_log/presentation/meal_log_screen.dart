@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/meal_log/models/daily_nutrition_summary.dart';
@@ -35,6 +36,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
   // Share these bounds between the arrows and picker to keep every date valid.
   static final _firstDate = DateTime(1900);
   static final _lastDate = DateTime(2100, 12, 31);
+  static final _firstMonday = DateTime.utc(1900); // 1 January was a Monday.
   static const _mealViewPreference = 'mealLog.groupByMeal';
   static const _mealOrder = [
     MealCategory.breakfast,
@@ -54,7 +56,10 @@ class _MealLogScreenState extends State<MealLogScreen> {
   int _request = 0;
   bool _weekCollapsed = false;
   bool? _chosenMealView;
-  double _weekDrag = 0;
+  final _loggedPhotoKey = GlobalKey();
+  String? _loggedPhotoId;
+  bool _revealLoggedPhoto = false;
+  late final PageController _weekController;
   @override
   void initState() {
     super.initState();
@@ -66,6 +71,10 @@ class _MealLogScreenState extends State<MealLogScreen> {
         : day.isAfter(_lastDate)
             ? _lastDate
             : day;
+    _weekController = PageController(
+      initialPage: _weekPageFor(_date),
+      keepPage: false,
+    );
     _load();
     _loadMealView();
     if (widget.active) _loadGoals();
@@ -75,6 +84,12 @@ class _MealLogScreenState extends State<MealLogScreen> {
   void didUpdateWidget(covariant MealLogScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.active && !oldWidget.active) _loadGoals();
+  }
+
+  @override
+  void dispose() {
+    _weekController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadGoals() async {
@@ -187,6 +202,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
     final repository = _repository;
     if (repository == null) return;
     final date = _date;
+    String? photoEntryId;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (searchContext) => FoodSearchScreen(
@@ -194,16 +210,22 @@ class _MealLogScreenState extends State<MealLogScreen> {
           calories: _summary?.calories,
           calorieGoal: _goals?.calories ?? 2200,
           repository: LocalFoodRepository(),
-          onSaveDirect: (selection) => repository.add(MealEntry(
-            id: createMealEntryId(),
-            date: date,
-            category: category,
-            hour: hour,
-            foodName: selection.food.name,
-            servingLabel: selection.portion,
-            servings: 1,
-            nutritionPerServing: selection.nutrition!,
-          )),
+          onSaveDirect: (selection) async {
+            final estimate = selection.food.source == 'meal_photo_estimate';
+            final entry = MealEntry(
+              id: createMealEntryId(),
+              date: date,
+              category: category,
+              hour: hour,
+              foodName: selection.food.name,
+              servingLabel:
+                  estimate ? '${selection.portion} (est.)' : selection.portion,
+              servings: 1,
+              nutritionPerServing: selection.nutrition!,
+            );
+            await repository.add(entry);
+            if (estimate) photoEntryId = entry.id;
+          },
           onLogFood: (FoodLogSelection? selection) =>
               Navigator.of(searchContext).push<bool>(
             MaterialPageRoute(
@@ -221,7 +243,25 @@ class _MealLogScreenState extends State<MealLogScreen> {
         ),
       ),
     );
-    if (saved == true && mounted) await _load();
+    if (saved != true || !mounted) return;
+    await _load();
+    final id = photoEntryId;
+    if (!mounted || id == null || !_entries.any((entry) => entry.id == id)) {
+      return;
+    }
+    setState(() {
+      _loggedPhotoId = id;
+      _revealLoggedPhoto = true;
+    });
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _loggedPhotoId != id) return;
+    final row = _loggedPhotoKey.currentContext;
+    if (row != null && row.mounted) {
+      await Scrollable.ensureVisible(row, alignment: .2);
+    }
+    if (mounted && _loggedPhotoId == id) {
+      setState(() => _revealLoggedPhoto = false);
+    }
   }
 
   void _moveWeek(int weeks) {
@@ -233,6 +273,21 @@ class _MealLogScreenState extends State<MealLogScreen> {
             ? _lastDate
             : day;
     _selectDate(target);
+  }
+
+  static int _weekPageFor(DateTime day) =>
+      DateTime.utc(day.year, day.month, day.day)
+          .difference(_firstMonday)
+          .inDays ~/
+      DateTime.daysPerWeek;
+
+  bool _onWeekScrollEnd(ScrollEndNotification notification) {
+    final page = _weekController.page?.round();
+    if (notification.depth == 0 && page != null) {
+      final delta = page - _weekPageFor(_date);
+      if (delta != 0) _moveWeek(delta);
+    }
+    return false;
   }
 
   bool _onTimelineScroll(ScrollNotification notification) {
@@ -322,6 +377,10 @@ class _MealLogScreenState extends State<MealLogScreen> {
   Future<void> _selectDate(DateTime date) async {
     if (date == _date) return;
     setState(() => _date = date);
+    final week = _weekPageFor(date);
+    if (_weekController.hasClients && _weekController.page != week) {
+      _weekController.jumpToPage(week);
+    }
     await _load();
   }
 
@@ -475,44 +534,44 @@ class _MealLogScreenState extends State<MealLogScreen> {
             if (widget.repository == null && isMealLogPreview)
               const Text('Browser preview — meals clear on refresh.'),
             SizedBox(height: compact ? 4 : 14),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: 'Previous day',
-                    color: AppColors.pine,
-                    onPressed: _busy || !_date.isAfter(_firstDate)
-                        ? null
-                        : () => _selectDate(_offsetDate(-1)),
-                    icon: const Icon(Icons.chevron_left_rounded, size: 30),
-                  ),
-                  Flexible(
-                    child: TextButton(
-                      key: const ValueKey('meal-date'),
-                      onPressed: _busy ? null : _chooseDate,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          DateUtils.isSameDay(_date, DateTime.now())
-                              ? 'Today'
-                              : localizations.formatMediumDate(_date),
-                          maxLines: 1,
-                          style: heading?.copyWith(fontSize: 24),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 290),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: 'Previous day',
+                      color: AppColors.pine,
+                      onPressed: _busy || !_date.isAfter(_firstDate)
+                          ? null
+                          : () => _selectDate(_offsetDate(-1)),
+                      icon: const Icon(Icons.chevron_left_rounded, size: 30),
+                    ),
+                    Expanded(
+                      child: TextButton(
+                        key: const ValueKey('meal-date'),
+                        onPressed: _busy ? null : _chooseDate,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            _dateLabel(localizations),
+                            maxLines: 1,
+                            style: heading?.copyWith(fontSize: 24),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Next day',
-                    color: AppColors.pine,
-                    onPressed: _busy || !_date.isBefore(_lastDate)
-                        ? null
-                        : () => _selectDate(_offsetDate(1)),
-                    icon: const Icon(Icons.chevron_right_rounded, size: 30),
-                  ),
-                ],
+                    IconButton(
+                      tooltip: 'Next day',
+                      color: AppColors.pine,
+                      onPressed: _busy || !_date.isBefore(_lastDate)
+                          ? null
+                          : () => _selectDate(_offsetDate(1)),
+                      icon: const Icon(Icons.chevron_right_rounded, size: 30),
+                    ),
+                  ],
+                ),
               ),
             ),
             TweenAnimationBuilder<double>(
@@ -532,7 +591,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                 child: Align(
                   alignment: Alignment.bottomCenter,
                   heightFactor: visible,
-                  child: visible == 0 ? null : child,
+                  child: Offstage(offstage: visible == 0, child: child),
                 ),
               ),
             ),
@@ -547,6 +606,10 @@ class _MealLogScreenState extends State<MealLogScreen> {
                   key: ValueKey(
                       groupByMeal ? 'meal-categories' : 'meal-timeline'),
                   padding: const EdgeInsets.only(bottom: 84),
+                  // Build offscreen rows for one frame so a new photo log can be revealed.
+                  cacheExtent: _revealLoggedPhoto
+                      ? (24 + _entries.length) * 250.0
+                      : null,
                   children: [
                     if (_loading)
                       const Padding(
@@ -585,6 +648,8 @@ class _MealLogScreenState extends State<MealLogScreen> {
                               _FoodEntries(
                                 addKey: ValueKey('meal-add-${meal.name}'),
                                 entries: entriesByMeal[meal] ?? const [],
+                                loggedPhotoId: _loggedPhotoId,
+                                loggedPhotoKey: _loggedPhotoKey,
                                 onAdd: () => _searchFood(meal),
                                 onEdit: _edit,
                                 onDelete: _delete,
@@ -597,6 +662,8 @@ class _MealLogScreenState extends State<MealLogScreen> {
                         _HourRow(
                           hour: hour,
                           entries: entriesByHour[hour] ?? const [],
+                          loggedPhotoId: _loggedPhotoId,
+                          loggedPhotoKey: _loggedPhotoKey,
                           onAdd: () => _addAt(hour),
                           onEdit: _edit,
                           onDelete: _delete,
@@ -629,38 +696,61 @@ class _MealLogScreenState extends State<MealLogScreen> {
     );
   }
 
+  String _dateLabel(MaterialLocalizations localizations) {
+    final today = DateTime.now();
+    if (DateUtils.isSameDay(_date, today)) return 'Today';
+    if (DateUtils.isSameDay(_date, DateUtils.addDaysToDate(today, -1))) {
+      return 'Yesterday';
+    }
+    if (DateUtils.isSameDay(_date, DateUtils.addDaysToDate(today, 1))) {
+      return 'Tomorrow';
+    }
+    return localizations.formatMediumDate(_date);
+  }
+
   Widget _weekStrip() => Semantics(
         customSemanticsActions: {
           const CustomSemanticsAction(label: 'Previous week'): () =>
               _moveWeek(-1),
           const CustomSemanticsAction(label: 'Next week'): () => _moveWeek(1),
         },
-        child: GestureDetector(
+        child: SizedBox(
           key: const ValueKey('meal-week'),
-          behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: (_) => _weekDrag = 0,
-          onHorizontalDragUpdate: (event) => _weekDrag += event.delta.dx,
-          onHorizontalDragEnd: (_) {
-            if (_weekDrag.abs() >= 36) _moveWeek(_weekDrag < 0 ? 1 : -1);
-          },
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-            child: Row(
-              children: [
-                for (var index = 0; index < DateTime.daysPerWeek; index++)
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: _dayChip(_offsetDate(index - (_date.weekday - 1))),
-                    ),
-                  ),
-              ],
+          height: 52 +
+              1.3 *
+                  (MediaQuery.textScalerOf(context).scale(11) +
+                      MediaQuery.textScalerOf(context).scale(16)),
+          child: NotificationListener<ScrollEndNotification>(
+            onNotification: _onWeekScrollEnd,
+            child: PageView.builder(
+              controller: _weekController,
+              pageSnapping: false,
+              physics: _busy
+                  ? const NeverScrollableScrollPhysics()
+                  : const _WeekPagePhysics(),
+              itemCount: _weekPageFor(_lastDate) + 1,
+              itemBuilder: (_, page) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                child: Row(
+                  children: [
+                    for (var index = 0; index < DateTime.daysPerWeek; index++)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: _dayChip(DateUtils.addDaysToDate(
+                              _firstDate, page * DateTime.daysPerWeek + index)),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
       );
 
   Widget _dayChip(DateTime day) => _WeekDay(
+        key: ValueKey(day),
         day: day,
         selected: DateUtils.isSameDay(day, _date),
         onTap: _busy || day.isBefore(_firstDate) || day.isAfter(_lastDate)
@@ -669,8 +759,23 @@ class _MealLogScreenState extends State<MealLogScreen> {
       );
 }
 
+class _WeekPagePhysics extends PageScrollPhysics {
+  const _WeekPagePhysics({super.parent});
+
+  @override
+  _WeekPagePhysics applyTo(ScrollPhysics? ancestor) =>
+      _WeekPagePhysics(parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+          ScrollMetrics position, double velocity) =>
+      // Release position controls whether the previous or next page is selected.
+      super.createBallisticSimulation(position, 0);
+}
+
 class _WeekDay extends StatelessWidget {
   const _WeekDay({
+    super.key,
     required this.day,
     required this.selected,
     required this.onTap,
@@ -707,27 +812,33 @@ class _WeekDay extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 12),
             child: Column(
               children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    localizations
-                        .narrowWeekdays[day.weekday % DateTime.daysPerWeek],
-                    style: TextStyle(
-                      color: selected ? AppColors.ivory : AppColors.sage,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                Expanded(
+                  flex: 11,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      localizations
+                          .narrowWeekdays[day.weekday % DateTime.daysPerWeek],
+                      style: TextStyle(
+                        color: selected ? AppColors.ivory : AppColors.sage,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    localizations.formatDecimal(day.day),
-                    style: TextStyle(
-                      color: selected ? AppColors.gold : AppColors.charcoal,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                Expanded(
+                  flex: 16,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      localizations.formatDecimal(day.day),
+                      style: TextStyle(
+                        color: selected ? AppColors.gold : AppColors.charcoal,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -955,6 +1066,8 @@ class _HourRow extends StatelessWidget {
   const _HourRow({
     required this.hour,
     required this.entries,
+    required this.loggedPhotoId,
+    required this.loggedPhotoKey,
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
@@ -962,6 +1075,8 @@ class _HourRow extends StatelessWidget {
 
   final int hour;
   final List<MealEntry> entries;
+  final String? loggedPhotoId;
+  final GlobalKey loggedPhotoKey;
   final VoidCallback onAdd;
   final ValueChanged<MealEntry> onEdit;
   final ValueChanged<MealEntry> onDelete;
@@ -1009,6 +1124,8 @@ class _HourRow extends StatelessWidget {
                   child: _FoodEntries(
                     addKey: ValueKey('meal-add-$hour'),
                     entries: entries,
+                    loggedPhotoId: loggedPhotoId,
+                    loggedPhotoKey: loggedPhotoKey,
                     onAdd: onAdd,
                     onEdit: onEdit,
                     onDelete: onDelete,
@@ -1027,6 +1144,8 @@ class _FoodEntries extends StatelessWidget {
   const _FoodEntries({
     required this.addKey,
     required this.entries,
+    required this.loggedPhotoId,
+    required this.loggedPhotoKey,
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
@@ -1034,6 +1153,8 @@ class _FoodEntries extends StatelessWidget {
 
   final Key addKey;
   final List<MealEntry> entries;
+  final String? loggedPhotoId;
+  final GlobalKey loggedPhotoKey;
   final VoidCallback onAdd;
   final ValueChanged<MealEntry> onEdit;
   final ValueChanged<MealEntry> onDelete;
@@ -1046,7 +1167,9 @@ class _FoodEntries extends StatelessWidget {
       children: [
         for (final entry in entries)
           _FoodCard(
-            key: ValueKey(entry.id),
+            key:
+                entry.id == loggedPhotoId ? loggedPhotoKey : ValueKey(entry.id),
+            highlight: entry.id == loggedPhotoId,
             entry: entry,
             border: border,
             onEdit: () => onEdit(entry),
@@ -1084,12 +1207,14 @@ class _FoodCard extends StatelessWidget {
   const _FoodCard({
     super.key,
     required this.entry,
+    required this.highlight,
     required this.border,
     required this.onEdit,
     required this.onDelete,
   });
 
   final MealEntry entry;
+  final bool highlight;
   final Color border;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -1101,7 +1226,7 @@ class _FoodCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: Colors.white,
+        color: highlight ? const Color(0xFFE6EFE7) : Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(color: border),

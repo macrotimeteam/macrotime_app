@@ -233,8 +233,9 @@ class _FoodPickerState extends State<FoodPicker> {
       if (!mounted) return;
       final message = ScaffoldMessenger.of(context);
       Navigator.pop(context, true);
+      final estimate = selection.food.source == 'meal_photo_estimate';
       final suffix =
-          selection.food.source == 'meal_photo_estimate' ? ' (estimate)' : '';
+          estimate ? ' - ${selection.food.calories!.round()} kcal (est.)' : '';
       message.showSnackBar(
           SnackBar(content: Text('Logged ${selection.food.name}$suffix')));
     } catch (_) {

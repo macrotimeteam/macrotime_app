@@ -27,8 +27,9 @@ class _TestPhotos extends FoodPhotoService {
   Future<FoodLogSelection?> estimate(
       PhotoEvidence evidence, String context) async {
     expect(evidence, same(_photo));
-    if (!estimateAvailable)
+    if (!estimateAvailable) {
       throw PlatformException(code: 'estimate_unavailable');
+    }
     return FoodLogSelection(
         FoodRecord(
           id: 'meal-photo',
@@ -71,13 +72,15 @@ void main() {
     expect(saved?.portion, '1 plate');
   });
 
-  testWidgets('photo lookup works when the on-device model is unavailable',
+  testWidgets('photo lookup auto-saves when the on-device model is unavailable',
       (tester) async {
     final queries = <String>[];
+    final saved = <FoodLogSelection>[];
     await openPhoto(
         tester,
         FoodCaptureScreen(
           photoService: _TestPhotos(estimateAvailable: false),
+          onSaveEstimate: (selection) async => saved.add(selection),
           searchPublicFoods: (query) async {
             queries.add(query);
             return [
@@ -98,14 +101,16 @@ void main() {
     await tester.tap(find.text('Analyze photo'));
     await tester.pumpAndSettle();
     expect(queries, ['grilled chicken']);
-    expect(find.text('Grilled chicken strips'), findsOneWidget);
-    expect(find.text('Log estimate'), findsNothing);
+    expect(saved.single.food.name, 'Grilled chicken strips');
+    expect(saved.single.food.calories, 150);
+    expect(saved.single.food.source, 'meal_photo_estimate');
+    expect(find.text('Grilled chicken strips'), findsNothing);
   });
 
-  testWidgets(
-      'photo fallback searches printed matcha and excludes scene matches',
+  testWidgets('photo fallback auto-logs the printed matcha and customizations',
       (tester) async {
     final queries = <String>[];
+    final saved = <FoodLogSelection>[];
     await openPhoto(
         tester,
         FoodCaptureScreen(
@@ -123,18 +128,21 @@ void main() {
               'water bottle'
             ]),
           ),
+          onSaveEstimate: (selection) async => saved.add(selection),
           searchPublicFoods: (query) async {
             queries.add(query);
             return [
-              for (final (code, name) in [
-                ('1', 'Structured water'),
-                ('2', 'Almond milk matcha latte')
+              for (final (code, name, calories) in [
+                ('1', 'Structured water', 0),
+                ('2', 'Oat milk matcha latte', 63),
+                ('3', 'Matcha', 83),
+                ('4', 'Almond milk matcha latte', 45),
               ])
                 {
                   'code': code,
                   'product_name': name,
                   'nutriments': {
-                    'energy-kcal_100g': 45,
+                    'energy-kcal_100g': calories,
                     'proteins_100g': 2,
                     'fat_100g': 1,
                     'carbohydrates_100g': 7,
@@ -146,8 +154,36 @@ void main() {
     await tester.tap(find.text('Analyze photo'));
     await tester.pumpAndSettle();
     expect(queries, ['matcha almond milk']);
-    expect(find.textContaining('No Whipped Cream'), findsOneWidget);
-    expect(find.text('Almond milk matcha latte'), findsOneWidget);
-    expect(find.text('Structured water'), findsNothing);
+    expect(saved.single.food.name, 'Matcha · Almond Milk · No Whipped Cream');
+    expect(saved.single.food.calories, 45);
+    expect(find.textContaining('Similar products'), findsNothing);
+    expect(find.text('Almond milk matcha latte'), findsNothing);
+  });
+
+  testWidgets('an unrelated match leaves the meal log unchanged',
+      (tester) async {
+    final saved = <FoodLogSelection>[];
+    await openPhoto(
+        tester,
+        FoodCaptureScreen(
+          photoService: _TestPhotos(estimateAvailable: false),
+          onSaveEstimate: (selection) async => saved.add(selection),
+          searchPublicFoods: (_) async => [
+            {
+              'code': '12345678',
+              'product_name': 'Structured water',
+              'nutriments': {
+                'energy-kcal_100g': 150,
+                'proteins_100g': 29,
+                'fat_100g': 3,
+                'carbohydrates_100g': 1,
+              },
+            }
+          ],
+        ));
+    await tester.tap(find.text('Analyze photo'));
+    await tester.pumpAndSettle();
+    expect(saved, isEmpty);
+    expect(find.textContaining('Could not estimate nutrition'), findsOneWidget);
   });
 }
