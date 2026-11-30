@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 
 void main() {
@@ -49,8 +50,7 @@ void main() {
     expect(await FoodPhotoService().estimate(evidence, ''), isNull);
   });
 
-  test('measurement captures a photo and passes its span to the model',
-      () async {
+  test('the captured photo reaches the model for portion estimation', () async {
     const channel = MethodChannel('macrotime/food_vision');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -58,37 +58,37 @@ void main() {
     final photo = Uint8List.fromList([1, 2, 3]);
     messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
-        case 'supportsMeasurement':
-          return true;
-        case 'measureMeal':
-          return {'photo': photo, 'spanCm': 8.6};
         case 'inspect':
           expect(call.arguments['photo'], photo);
           expect(call.arguments['classify'], true);
           return {
-            'lines': ['Iced matcha']
+            'lines': ['V-Iced American'],
           };
         case 'estimate':
-          expect(call.arguments['spanCm'], 8.6);
           expect(call.arguments['photo'], photo);
-          expect(call.arguments['labelItem'], 'Iced matcha');
+          expect(call.arguments['spanCm'], isNull);
+          expect(call.arguments['labelItem'], 'Venti Iced Americano');
+          expect(call.arguments['context'],
+              'Iced Americano Venti from Havana Savannah');
           return {
-            'name': 'Iced matcha',
-            'portion': '1 cup',
-            'calories': 120,
-            'protein': 2,
-            'carbs': 18,
-            'fat': 4,
+            'name': 'Iced Americano',
+            'portion': '1 venti cup',
+            'calories': 20,
+            'protein': 1,
+            'carbs': 3,
+            'fat': 0,
           };
         default:
           throw MissingPluginException();
       }
     });
     final service = FoodPhotoService();
-    expect(await service.supportsMeasurement(), isTrue);
-    final photoEvidence = (await service.measure())!;
-    final estimate = await service.estimate(photoEvidence, '');
-    expect(estimate?.food.name, 'Iced matcha');
+    final evidence =
+        await service.inspect(XFile.fromData(photo), classify: true);
+    final estimate = await service.estimate(
+        evidence, 'Ived Americano Venti from Havana Savannah');
+    expect(estimate?.food.name, 'Iced Americano');
+    expect(estimate?.portion, '1 venti cup');
   });
 
   test('reads a label per serving and preserves printed portions', () {

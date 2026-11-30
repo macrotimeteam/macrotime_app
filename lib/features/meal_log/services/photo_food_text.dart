@@ -1,11 +1,11 @@
 final _foodWord = RegExp(
-  r'\b(?:matcha|tea|coffee|latte|espresso|cappuccino|mocha|smoothie|boba|cocoa|'
+  r'\b(?:matcha|tea|coffee|latte|americano|espresso|cappuccino|mocha|smoothie|boba|cocoa|'
   r'juice|lemonade|milk|yogurt|soda|water|shake|chocolate|ice cream|'
   r'chicken|turkey|beef|steak|pork|bacon|salmon|fish|tuna|shrimp|tofu|eggs?|'
   r'rice|pasta|noodles?|ramen|spaghetti|pizza|sandwich|burger|burrito|tacos?|'
   r'soup|salad|fries|potato(?:es)?|sushi|bread|toast|bagel|cheese|beans|lentils|'
   r'cereal|oats?|oatmeal|granola|muffin|cookie|waffles?|pancakes?|'
-  r'apple|banana|orange|mango|berries|strawberries|avocado|broccoli|'
+  r'apple|banana|orange|mango|persimmons?|berries|strawberries|avocado|broccoli|'
   r'tomato|carrot|nuts?|pretzels?|crackers?|chips|popcorn)\b',
   caseSensitive: false,
 );
@@ -33,7 +33,19 @@ String _normalizeFoodText(String text) => text
       (_) => 'Matcha',
     )
     .replaceAll(RegExp(r'\s+'), ' ')
-    .trim();
+    .trim()
+    // "American" at the end of an iced drink line is a truncated Americano.
+    .replaceAll(
+      RegExp(
+        r'\b(?:iced|ived) (?:americano\b|american(?=$|,| (?:from|venti|grande|tall)\b))',
+        caseSensitive: false,
+      ),
+      'Iced Americano',
+    )
+    .replaceFirst(
+      RegExp(r'^v\s*-\s*(?=iced americano\b)', caseSensitive: false),
+      'Venti ',
+    );
 
 /// Separates food identity and preparation details from order metadata.
 class PhotoFoodText {

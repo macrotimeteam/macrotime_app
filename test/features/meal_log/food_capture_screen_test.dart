@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -159,6 +158,75 @@ void main() {
     expect(find.textContaining('Similar products'), findsNothing);
     expect(find.text('Almond milk matcha latte'), findsNothing);
   });
+
+  testWidgets('a persimmon photo uses the visible fruit as one portion',
+      (tester) async {
+    final saved = <FoodLogSelection>[];
+    await openPhoto(
+      tester,
+      FoodCaptureScreen(
+        photoService: _TestPhotos(
+          estimateAvailable: false,
+          photo: const PhotoEvidence([], [
+            'food',
+            'fruit',
+            'persimmon',
+            'structure',
+            'furniture',
+            'cabinet',
+          ]),
+        ),
+        onSaveEstimate: (selection) async => saved.add(selection),
+        searchPublicFoods: (_) async => throw StateError('Lookup not needed'),
+      ),
+    );
+    await tester.tap(find.text('Analyze photo'));
+    await tester.pumpAndSettle();
+    expect(saved.single.food.name, 'Persimmon');
+    expect(saved.single.portion, '1 fruit (about 168 g)');
+    expect(saved.single.food.calories, 118);
+  });
+
+  for (final (description, lines) in [
+    ('', ['Order Name: ORDERE', 'Lobby (ToGo)', '2:24 PM', 'V-Iced American']),
+    ('Ived Americano Venti from Havana Savannah', <String>[]),
+  ]) {
+    final source = description.isEmpty ? 'the cup sticker' : 'the description';
+    testWidgets('identifies a venti iced Americano from $source',
+        (tester) async {
+      final saved = <FoodLogSelection>[];
+      await openPhoto(
+        tester,
+        FoodCaptureScreen(
+          photoService: _TestPhotos(
+            estimateAvailable: false,
+            photo: PhotoEvidence(
+              lines,
+              const [
+                'structure',
+                'wood_processed',
+                'liquid',
+                'frozen',
+                'ice',
+                'water',
+              ],
+            ),
+          ),
+          onSaveEstimate: (selection) async => saved.add(selection),
+          searchPublicFoods: (_) async => throw StateError('Lookup not needed'),
+        ),
+      );
+      if (description.isNotEmpty) {
+        await tester.enterText(find.byType(TextField), description);
+      }
+
+      await tester.tap(find.text('Analyze photo'));
+      await tester.pumpAndSettle();
+      expect(saved.single.food.name, 'Iced Americano');
+      expect(saved.single.portion, '1 venti cup (about 24 fl oz)');
+      expect(saved.single.food.source, 'meal_photo_estimate');
+    });
+  }
 
   testWidgets('an unrelated match leaves the meal log unchanged',
       (tester) async {

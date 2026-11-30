@@ -12,7 +12,6 @@ class FoodPhotoCamera extends StatefulWidget {
     required this.busy,
     required this.onPhoto,
     required this.onGallery,
-    this.onMeasure,
     this.alternative,
   });
 
@@ -21,7 +20,6 @@ class FoodPhotoCamera extends StatefulWidget {
   final bool busy;
   final Future<void> Function(XFile) onPhoto;
   final VoidCallback onGallery;
-  final Future<void> Function()? onMeasure;
   final Widget? alternative;
 
   @override
@@ -33,7 +31,6 @@ class _FoodPhotoCameraState extends State<FoodPhotoCamera>
   CameraController? _camera;
   bool _opening = false;
   bool _capturing = false;
-  bool _measuring = false;
   bool _torch = false;
   bool _inForeground = true;
   bool _cameraFailed = false;
@@ -64,7 +61,7 @@ class _FoodPhotoCameraState extends State<FoodPhotoCamera>
   }
 
   Future<void> _openCamera() async {
-    if (_opening || _measuring || _camera != null || !_inForeground) return;
+    if (_opening || _camera != null || !_inForeground) return;
     _opening = true;
     CameraController? next;
     try {
@@ -125,31 +122,6 @@ class _FoodPhotoCameraState extends State<FoodPhotoCamera>
     }
   }
 
-  Future<void> _measure() async {
-    final camera = _camera;
-    if (camera == null || widget.busy || _capturing || _measuring) return;
-    setState(() {
-      _measuring = true;
-      _camera = null;
-      _torch = false;
-    });
-    try {
-      await camera.dispose();
-      if (mounted) await widget.onMeasure?.call();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open the measuring camera.')),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _measuring = false);
-        unawaited(_openCamera());
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final camera = _camera;
@@ -187,28 +159,17 @@ class _FoodPhotoCameraState extends State<FoodPhotoCamera>
                     widget.toolbar,
                     IconButton.filledTonal(
                       tooltip: 'Choose a photo',
-                      onPressed: widget.busy || _capturing || _measuring
-                          ? null
-                          : widget.onGallery,
+                      onPressed:
+                          widget.busy || _capturing ? null : widget.onGallery,
                       icon: const Icon(Icons.photo_library_outlined),
                     ),
-                    if (widget.onMeasure != null)
-                      IconButton.filledTonal(
-                        tooltip: 'Measure portion',
-                        onPressed: camera == null || widget.busy || _capturing
-                            ? null
-                            : _measure,
-                        icon: const Icon(Icons.straighten),
-                      ),
-                    if (camera != null)
-                      IconButton.filledTonal(
-                        tooltip: 'Toggle flashlight',
-                        onPressed:
-                            widget.busy || _capturing ? null : _toggleTorch,
-                        icon: Icon(_torch
-                            ? Icons.flashlight_on
-                            : Icons.flashlight_off),
-                      ),
+                    IconButton.filledTonal(
+                      tooltip: 'Toggle flashlight',
+                      onPressed:
+                          widget.busy || _capturing ? null : _toggleTorch,
+                      icon: Icon(
+                          _torch ? Icons.flashlight_on : Icons.flashlight_off),
+                    ),
                   ],
                 ),
               ),
@@ -221,7 +182,7 @@ class _FoodPhotoCameraState extends State<FoodPhotoCamera>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.busy || _capturing || _measuring)
+                    if (widget.busy || _capturing)
                       const CircularProgressIndicator(color: Colors.white)
                     else if (camera != null)
                       IconButton(

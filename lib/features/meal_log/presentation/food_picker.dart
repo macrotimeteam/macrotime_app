@@ -37,6 +37,9 @@ class FoodPicker extends StatefulWidget {
     this.searchPublicFoods,
     this.findBarcode,
     this.onSaveDirect,
+    this.startInQuickAdd = false,
+    this.destinationControl,
+    this.onLogMultiple,
   });
 
   final FoodRepository repository;
@@ -45,6 +48,9 @@ class FoodPicker extends StatefulWidget {
   final Future<void> Function(FoodLogSelection)? onSaveDirect;
   final Future<Map<String, dynamic>?> Function(String)? findBarcode;
   final int? hour;
+  final bool startInQuickAdd;
+  final Widget? destinationControl;
+  final Future<bool?> Function()? onLogMultiple;
   final double? calories;
   final double? calorieGoal;
   final Future<List<Map<String, dynamic>>> Function(String)? searchPublicFoods;
@@ -58,7 +64,7 @@ class _FoodPickerState extends State<FoodPicker> {
   final _libraryFilter = TextEditingController();
   final _database = OpenFoodFactsService();
   final _converter = OpenFoodFactsConverter();
-  _Mode _mode = _Mode.search;
+  late _Mode _mode = widget.startInQuickAdd ? _Mode.quick : _Mode.search;
   List<FoodRecord> _saved = [];
   List<FoodRecord> _public = [];
   Timer? _debounce;
@@ -208,12 +214,15 @@ class _FoodPickerState extends State<FoodPicker> {
     }
   }
 
-  Future<void> _log(FoodLogSelection? selection) async {
+  Future<void> _log(FoodLogSelection? selection) =>
+      _completeEntry(() => widget.onLog(selection));
+
+  Future<void> _completeEntry(Future<bool?> Function() save) async {
     if (_openingEntry) return;
     setState(() => _openingEntry = true);
     FocusScope.of(context).unfocus();
     try {
-      final saved = await widget.onLog(selection);
+      final saved = await save();
       if (mounted && saved == true) Navigator.pop(context, true);
     } finally {
       if (mounted) setState(() => _openingEntry = false);
@@ -309,7 +318,9 @@ class _FoodPickerState extends State<FoodPicker> {
           backgroundColor: AppColors.ivory,
           title: const Text('Add food'),
           actions: [
-            if (time != null)
+            if (widget.destinationControl case final control?)
+              IgnorePointer(ignoring: _openingEntry, child: control)
+            else if (time != null)
               Chip(
                   avatar: const Icon(Icons.schedule, size: 16),
                   label:
@@ -317,9 +328,13 @@ class _FoodPickerState extends State<FoodPicker> {
             PopupMenuButton<bool>(
               tooltip: 'Other ways to add food',
               enabled: !_openingEntry,
-              onSelected: (_) => _log(null),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: true, child: Text('Enter manually')),
+              onSelected: (manual) =>
+                  manual ? _log(null) : _completeEntry(widget.onLogMultiple!),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: true, child: Text('Enter manually')),
+                if (widget.onLogMultiple != null)
+                  const PopupMenuItem(
+                      value: false, child: Text('Log Multiple Meals')),
               ],
             ),
           ],

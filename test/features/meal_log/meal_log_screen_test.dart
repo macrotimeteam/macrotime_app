@@ -144,11 +144,34 @@ void main() {
     await scroll(tester, find.text('Save meal'), 200);
   }
 
+  testWidgets('Quick Add opens Add food and saves to the chosen hour',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+
+    await tap(tester, find.byTooltip('Quick add food'));
+    expect(find.text('Add food'), findsOneWidget);
+    expect(find.text('Known nutrition'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('Change log time'));
+    await tap(tester, find.widgetWithText(SimpleDialogOption, '9 AM'));
+    await tester.enterText(find.widgetWithText(TextField, 'Energy'), '90');
+    await tap(tester, find.text('Review entry'));
+    await scroll(tester, find.text('Save meal'), 200);
+    await tap(tester, find.text('Save meal'));
+
+    final entries = await repository.loadForDate(day);
+    expect(entries.single.hour, 9);
+    expect(entries.single.category, MealCategory.breakfast);
+    expect(entries.single.nutritionPerServing.calories, 90);
+  });
+
   testWidgets('batch logging saves two meals together', (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
 
     await tap(tester, find.byTooltip('Quick add food'));
+    await tap(tester, find.byTooltip('Other ways to add food'));
     await tap(tester, find.text('Log Multiple Meals'));
     expect(find.byType(BatchMealLogScreen), findsOneWidget);
     expect(find.text('Add another meal', skipOffstage: false), findsOneWidget);
@@ -288,7 +311,6 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       return switch (call.method) {
-        'supportsMeasurement' => false,
         'inspect' => {
             'lines': ['Iced matcha', 'Almond Milk']
           },
@@ -310,6 +332,7 @@ void main() {
     await tap(tester, addAt(19));
     await tester.tap(find.text('AI Photo'));
     await tester.pump();
+    expect(find.byTooltip('Measure portion'), findsNothing);
     await tester.tap(find.text('Describe'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose from photo library'));

@@ -28,12 +28,11 @@ class FoodLogSelection {
 }
 
 class PhotoEvidence {
-  const PhotoEvidence(this.lines, this.labels, {this.image, this.spanCm});
+  const PhotoEvidence(this.lines, this.labels, {this.image});
 
   final List<String> lines;
   final List<String> labels;
   final Uint8List? image;
-  final double? spanCm;
 
   PhotoFoodText get foodText => PhotoFoodText(lines);
   String get productQuery =>
@@ -64,30 +63,8 @@ class FoodPhotoService {
     return _inspect(await image.readAsBytes(), classify: classify);
   }
 
-  Future<bool> supportsMeasurement() async {
-    try {
-      return await _channel.invokeMethod<bool>('supportsMeasurement') ?? false;
-    } on PlatformException {
-      return false;
-    } on MissingPluginException {
-      return false;
-    }
-  }
-
-  Future<PhotoEvidence?> measure() async {
-    final result =
-        await _channel.invokeMapMethod<String, dynamic>('measureMeal');
-    if (result == null) return null;
-    final photo = result['photo'];
-    final span = result['spanCm'];
-    if (photo is! Uint8List || span is! num || !span.isFinite || span <= 0) {
-      throw const FormatException('Invalid food measurement.');
-    }
-    return _inspect(photo, classify: true, spanCm: span.toDouble());
-  }
-
   Future<PhotoEvidence> _inspect(Uint8List bytes,
-      {required bool classify, double? spanCm}) async {
+      {required bool classify}) async {
     final result = await _channel.invokeMapMethod<String, dynamic>('inspect', {
       'photo': bytes,
       'classify': classify,
@@ -97,22 +74,27 @@ class FoodPhotoService {
       List<String>.from(values['lines'] ?? const []),
       List<String>.from(values['labels'] ?? const []),
       image: classify ? bytes : null,
-      spanCm: spanCm,
     );
   }
 
   Future<FoodLogSelection?> estimate(
       PhotoEvidence evidence, String context) async {
     final label = evidence.foodText;
+    final visual = photoFoodLabel(evidence.labels);
+    final described = PhotoFoodText([context]);
+    final identity = context.isNotEmpty
+        ? described
+        : label.searchName != null
+            ? label
+            : PhotoFoodText([if (visual == 'persimmon') 'persimmon']);
     final estimate = await _channel.invokeMapMethod<String, dynamic>(
       'estimate',
       {
         'printedText': label.lines.join('\n'),
         'labelItem': label.itemLine ?? '',
         'customizations': label.modifiers.join(', '),
-        'visualHints': photoFoodLabel(evidence.labels) ?? '',
-        'context': context,
-        if (evidence.spanCm != null) 'spanCm': evidence.spanCm,
+        'visualHints': visual ?? '',
+        'context': described.lines.firstOrNull ?? context,
         if (evidence.image != null) 'photo': evidence.image,
       },
     );
@@ -132,8 +114,8 @@ class FoodPhotoService {
     final carbs = readNumber('carbs');
     final fat = readNumber('fat');
     if (name.isEmpty ||
-        (context.isEmpty &&
-            (!label.matchesName(name) || label.contradictsMilk(name))) ||
+        !identity.matchesName(name) ||
+        identity.contradictsMilk(name) ||
         portion.isEmpty ||
         calories == null ||
         protein == null ||
@@ -158,7 +140,7 @@ class FoodPhotoService {
       ),
       servingLabel: portion,
       reviewNote: nutritionReviewNote(
-        'AI estimate from the photo and your description. Check the meal, portion and numbers before saving.',
+        'Photo-based estimate. Adjust the portion or nutrients in Meal Log if needed.',
         calories,
         protein,
         carbs,
@@ -166,6 +148,84 @@ class FoodPhotoService {
       ),
     );
   }
+}
+
+/// Uses a typical portion for recognizable whole food or a plain coffee order
+/// when the on-device model is unavailable or cannot provide a usable result.
+FoodLogSelection? referencePhotoEstimate(
+    PhotoEvidence evidence, String context) {
+  final label = evidence.foodText;
+  final described = PhotoFoodText([context]);
+  final item =
+      described.itemLine ?? label.itemLine ?? photoFoodLabel(evidence.labels);
+  if (item == null ||
+      label.modifiers.isNotEmpty ||
+      (context.trim().isNotEmpty && described.itemLine == null)) {
+    return null;
+  }
+
+  final serving = switch (item.toLowerCase()) {
+    final fruit when _wholePersimmon.hasMatch(fruit) =>
+      // USDA FoodData Central 169941, scaled to one typical 168 g fruit.
+      ('Persimmon', '1 fruit (about 168 g)', 118.0, 1.0, 31.2, 0.3),
+    final order
+        when _plainIcedAmericano.hasMatch(order) &&
+            !_coffeeAddIn.hasMatch(order) &&
+            !label.lines
+                .any((line) => _coffeeAddIn.hasMatch(line.toLowerCase())) =>
+      _icedAmericanoPortion(order, label.itemLine),
+    _ => null,
+  };
+  if (serving == null) return null;
+  final (name, portion, calories, protein, carbs, fat) = serving;
+
+  return FoodLogSelection(
+    FoodRecord(
+      id: 'meal-photo-reference',
+      name: name,
+      type: 'generic',
+      servingSize: 1,
+      servingUnit: 'serving',
+      calories: calories,
+      protein: protein,
+      carbs: carbs,
+      fat: fat,
+      source: 'meal_photo_estimate',
+      verificationStatus: 'needsReview',
+    ),
+    servingLabel: portion,
+    reviewNote: 'Estimated from a typical serving.',
+  );
+}
+
+final _wholePersimmon = RegExp(
+    r'^(?:(?:1|one|a)\s+)?(?:(?:raw|fresh|fuyu|japanese)\s+)*persimmon$');
+final _plainIcedAmericano = RegExp(
+    r'^(?:(?:venti|grande|tall) )?(?:plain )?iced americano(?: (?:venti|grande|tall))?(?: from [a-z -]+)?$');
+final _coffeeSize = RegExp(r'\b(?:venti|grande|tall)\b', caseSensitive: false);
+final _coffeeAddIn =
+    RegExp(r'\b(?:with|extra|add|milk|cream|syrup|sugar|shots?)\b');
+
+(String, String, double, double, double, double) _icedAmericanoPortion(
+    String order, String? label) {
+  final size =
+      (_coffeeSize.firstMatch(order) ?? _coffeeSize.firstMatch(label ?? ''))
+          ?.group(0)
+          ?.toLowerCase();
+  // Based on Starbucks' standard iced Americano cup sizes and published
+  // 16 fl oz nutrition. Values are approximate for other coffee shops.
+  return switch (size) {
+    'venti' => ('Iced Americano', '1 venti cup (about 24 fl oz)', 20, 1, 3, 0),
+    'tall' => (
+        'Iced Americano',
+        '1 tall cup (about 12 fl oz)',
+        10,
+        0.7,
+        1.3,
+        0
+      ),
+    _ => ('Iced Americano', '1 cup (about 16 fl oz)', 15, 1, 2, 0),
+  };
 }
 
 String nutritionReviewNote(

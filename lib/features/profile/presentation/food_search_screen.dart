@@ -16,13 +16,19 @@ class FoodSearchScreen extends StatefulWidget {
       this.onSaveDirect,
       this.hour,
       this.calories,
-      this.calorieGoal});
+      this.calorieGoal,
+      this.startInQuickAdd = false,
+      this.destinationControl,
+      this.onLogMultiple});
 
   final Future<bool?> Function(FoodLogSelection?)? onLogFood;
   final Future<void> Function(FoodLogSelection)? onSaveDirect;
   final int? hour;
   final double? calories;
   final double? calorieGoal;
+  final bool startInQuickAdd;
+  final Widget? destinationControl;
+  final Future<bool?> Function()? onLogMultiple;
 
   @override
   State<FoodSearchScreen> createState() => _FoodSearchScreenState();
@@ -203,6 +209,9 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
         hour: widget.hour,
         calories: widget.calories,
         calorieGoal: widget.calorieGoal,
+        startInQuickAdd: widget.startInQuickAdd,
+        destinationControl: widget.destinationControl,
+        onLogMultiple: widget.onLogMultiple,
       );
     }
     return Scaffold(

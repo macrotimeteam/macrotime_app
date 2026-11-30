@@ -129,114 +129,127 @@ class _MealLogScreenState extends State<MealLogScreen> {
     }
   }
 
-  Future<void> _quickAdd() async {
-    final action = await showModalBottomSheet<bool>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.schedule),
-              title: const Text('Add food'),
-              onTap: () => Navigator.pop(context, false),
-            ),
-            ListTile(
-              leading: const Icon(Icons.playlist_add),
-              title: const Text('Log Multiple Meals'),
-              onTap: () => Navigator.pop(context, true),
-            ),
-          ],
-        ),
-      ),
+  Future<void> _quickAdd() {
+    final hour = TimeOfDay.now().hour;
+    return _searchFood(
+      _categoryAt(hour),
+      _chosenMealView == true ? null : hour,
+      quickAdd: true,
     );
-    if (!mounted || action == null) return;
-    if (action) {
-      await _openBatchLog();
-      return;
-    }
-    if (_chosenMealView == true) {
-      final category = await showDialog<MealCategory>(
-        context: context,
-        builder: (context) => SimpleDialog(
-          title: const Text('Choose a meal'),
-          children: [
-            for (final meal in _mealOrder)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(context, meal),
-                child: Text(categoryLabel(meal)),
-              ),
-          ],
-        ),
-      );
-      if (mounted && category != null) await _searchFood(category);
-      return;
-    }
-    final hour = await showDialog<int>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Choose an hour'),
-        children: [
-          for (var hour = 0; hour < 24; hour++)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(context, hour),
-              child: Text(_hourLabel(context, hour)),
-            ),
-        ],
-      ),
-    );
-    if (mounted && hour != null) await _addAt(hour);
   }
 
-  Future<void> _addAt(int hour) {
-    final category = switch (hour) {
-      < 11 => MealCategory.breakfast,
-      < 14 => MealCategory.lunch,
-      < 17 => MealCategory.snack,
-      _ => MealCategory.dinner,
-    };
-    return _searchFood(category, hour);
-  }
+  MealCategory _categoryAt(int hour) => switch (hour) {
+        < 11 => MealCategory.breakfast,
+        < 14 => MealCategory.lunch,
+        < 17 => MealCategory.snack,
+        _ => MealCategory.dinner,
+      };
 
-  Future<void> _searchFood(MealCategory category, [int? hour]) async {
+  Future<void> _addAt(int hour) => _searchFood(_categoryAt(hour), hour);
+
+  Future<void> _searchFood(MealCategory category, int? hour,
+      {bool quickAdd = false}) async {
     final repository = _repository;
     if (repository == null) return;
     final date = _date;
     String? photoEntryId;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (searchContext) => FoodSearchScreen(
-          hour: hour,
-          calories: _summary?.calories,
-          calorieGoal: _goals?.calories ?? 2200,
-          repository: LocalFoodRepository(),
-          onSaveDirect: (selection) async {
-            final estimate = selection.food.source == 'meal_photo_estimate';
-            final entry = MealEntry(
-              id: createMealEntryId(),
-              date: date,
-              category: category,
-              hour: hour,
-              foodName: selection.food.name,
-              servingLabel:
-                  estimate ? '${selection.portion} (est.)' : selection.portion,
-              servings: 1,
-              nutritionPerServing: selection.nutrition!,
-            );
-            await repository.add(entry);
-            if (estimate) photoEntryId = entry.id;
-          },
-          onLogFood: (FoodLogSelection? selection) =>
-              Navigator.of(searchContext).push<bool>(
-            MaterialPageRoute(
-              builder: (_) => MealEntryForm(
+        builder: (_) => StatefulBuilder(
+          builder: (searchContext, updatePicker) => FoodSearchScreen(
+            hour: hour,
+            startInQuickAdd: quickAdd,
+            destinationControl: quickAdd
+                ? ActionChip(
+                    tooltip: hour == null ? 'Change meal' : 'Change log time',
+                    avatar: Icon(
+                        hour == null ? Icons.restaurant : Icons.schedule,
+                        size: 16),
+                    label: Text(hour == null
+                        ? categoryLabel(category)
+                        : _hourLabel(searchContext, hour!)),
+                    onPressed: () async {
+                      if (hour == null) {
+                        final chosen = await showDialog<MealCategory>(
+                          context: searchContext,
+                          builder: (context) => SimpleDialog(
+                            title: const Text('Choose a meal'),
+                            children: [
+                              for (final meal in _mealOrder)
+                                SimpleDialogOption(
+                                  onPressed: () => Navigator.pop(context, meal),
+                                  child: Text(categoryLabel(meal)),
+                                ),
+                            ],
+                          ),
+                        );
+                        if (chosen != null && searchContext.mounted) {
+                          updatePicker(() => category = chosen);
+                        }
+                      } else {
+                        final chosen = await showDialog<int>(
+                          context: searchContext,
+                          builder: (context) => SimpleDialog(
+                            title: const Text('Choose an hour'),
+                            children: [
+                              for (var hour = 0; hour < 24; hour++)
+                                SimpleDialogOption(
+                                  onPressed: () => Navigator.pop(context, hour),
+                                  child: Text(_hourLabel(context, hour)),
+                                ),
+                            ],
+                          ),
+                        );
+                        if (chosen != null && searchContext.mounted) {
+                          updatePicker(() {
+                            hour = chosen;
+                            category = _categoryAt(chosen);
+                          });
+                        }
+                      }
+                    },
+                  )
+                : null,
+            onLogMultiple: quickAdd
+                ? () => Navigator.of(searchContext).push<bool>(
+                      MaterialPageRoute(
+                        builder: (_) => BatchMealLogScreen(
+                            date: date, repository: repository),
+                      ),
+                    )
+                : null,
+            calories: _summary?.calories,
+            calorieGoal: _goals?.calories ?? 2200,
+            repository: LocalFoodRepository(),
+            onSaveDirect: (selection) async {
+              final estimate = selection.food.source == 'meal_photo_estimate';
+              final entry = MealEntry(
+                id: createMealEntryId(),
                 date: date,
                 category: category,
                 hour: hour,
-                food: selection?.food,
-                suggestedServingLabel: selection?.servingLabel,
-                reviewNote: selection?.reviewNote,
-                onSave: repository.add,
+                foodName: selection.food.name,
+                servingLabel: estimate
+                    ? '${selection.portion} (est.)'
+                    : selection.portion,
+                servings: 1,
+                nutritionPerServing: selection.nutrition!,
+              );
+              await repository.add(entry);
+              if (estimate) photoEntryId = entry.id;
+            },
+            onLogFood: (FoodLogSelection? selection) =>
+                Navigator.of(searchContext).push<bool>(
+              MaterialPageRoute(
+                builder: (_) => MealEntryForm(
+                  date: date,
+                  category: category,
+                  hour: hour,
+                  food: selection?.food,
+                  suggestedServingLabel: selection?.servingLabel,
+                  reviewNote: selection?.reviewNote,
+                  onSave: repository.add,
+                ),
               ),
             ),
           ),
@@ -345,21 +358,6 @@ class _MealLogScreenState extends State<MealLogScreen> {
           _loading = false;
         });
       }
-    }
-  }
-
-  Future<void> _openBatchLog() async {
-    final repository = _repository;
-    if (repository == null) return;
-
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => BatchMealLogScreen(date: _date, repository: repository),
-      ),
-    );
-
-    if (saved == true && mounted) {
-      await _load();
     }
   }
 
@@ -650,7 +648,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                                 entries: entriesByMeal[meal] ?? const [],
                                 loggedPhotoId: _loggedPhotoId,
                                 loggedPhotoKey: _loggedPhotoKey,
-                                onAdd: () => _searchFood(meal),
+                                onAdd: () => _searchFood(meal, null),
                                 onEdit: _edit,
                                 onDelete: _delete,
                               ),

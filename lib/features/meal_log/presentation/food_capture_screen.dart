@@ -52,7 +52,6 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   List<FoodRecord> _matches = [];
   bool _busy = false;
   bool _describe = false;
-  bool _canMeasure = false;
   late bool _packageCamera;
   bool _shootFront = true;
   String? _message;
@@ -65,7 +64,6 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   void initState() {
     super.initState();
     _packageCamera = widget.package && widget.barcode == null;
-    if (_canReadPhotos && !_isPackage) _loadMeasurementSupport();
     if (widget.barcode != null) {
       final match = _barcodeMatch;
       _description.text = match?.name ?? '';
@@ -75,11 +73,6 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               ? 'Could not look up this barcode. You can still scan the package.'
               : 'No barcode match found. Scan the package or search by name.';
     }
-  }
-
-  Future<void> _loadMeasurementSupport() async {
-    final supported = await _photos.supportsMeasurement();
-    if (mounted && supported) setState(() => _canMeasure = true);
   }
 
   Future<void> _run(Future<void> Function() action, String failure) async {
@@ -100,15 +93,12 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   Future<void> _takePhoto({
     bool front = false,
     XFile? image,
-    bool measure = false,
   }) =>
       _run(() async {
-        final evidence = measure
-            ? await _photos.measure()
-            : image == null
-                ? await _photos.capture(
-                    classify: !_isPackage, source: ImageSource.gallery)
-                : await _photos.inspect(image, classify: !_isPackage);
+        final evidence = image == null
+            ? await _photos.capture(
+                classify: !_isPackage, source: ImageSource.gallery)
+            : await _photos.inspect(image, classify: !_isPackage);
         if (!mounted || evidence == null) return;
         if (!_isPackage) {
           _meal = evidence;
@@ -216,6 +206,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
       // A database estimate is still possible if the on-device model is unavailable.
     }
     if (!mounted) return;
+    selection ??= referencePhotoEstimate(meal, description);
     selection ??= await _estimateFromMatches(meal, description);
     if (!mounted || selection == null) return;
     _estimatedMeal = selection;
@@ -245,7 +236,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     final query = usePrintedName
         ? printed.searchQuery
         : description.isNotEmpty
-            ? description
+            ? describedFood.lines.firstOrNull ?? description
             : visual;
     final queryWords = query == null
         ? const <String>{}
@@ -523,7 +514,6 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
         busy: _busy,
         onPhoto: (photo) => _takePhoto(image: photo),
         onGallery: _takePhoto,
-        onMeasure: _canMeasure ? () => _takePhoto(measure: true) : null,
         alternative: _message == null
             ? null
             : DecoratedBox(
@@ -553,7 +543,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               Text('Meal photo', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 6),
               const Text(
-                  'Use a photo estimate when a label or database match is unavailable.'),
+                  'The photo scanner estimates the food and portion. Add details if you know them.'),
               const SizedBox(height: 12),
               Row(
                 spacing: 8,
@@ -577,11 +567,6 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                   ),
                 ],
               ),
-              if (_meal?.spanCm case final span?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text('Measured about ${span.round()} cm across'),
-                ),
               const SizedBox(height: 18),
               TextField(
                 controller: _description,

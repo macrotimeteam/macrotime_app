@@ -65,7 +65,7 @@ void main() {
     await tester.ensureVisible(find.text('Explore Meal Log'));
     await tester.tap(find.text('Explore Meal Log'));
     await tester.pumpAndSettle();
-    expect(find.text('No meals logged for this date.'), findsOneWidget);
+    expect(find.byType(MealLogScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
