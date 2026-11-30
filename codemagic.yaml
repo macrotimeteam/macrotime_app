@@ -25,3 +25,15 @@ workflows:
             ''|*[!0-9]*) echo 'Enter a whole build number.'; exit 1 ;;
           esac
           exec python3 scripts/verify_testflight.py --version "$TESTFLIGHT_VERSION" --build "$build" --wait-seconds 360
+
+  preflight-testflight:
+    name: TestFlight audience preflight
+    instance_type: mac_mini_m2
+    max_build_duration: 10
+    integrations:
+      app_store_connect: MacroTime Codemagic
+    environment:
+      xcode: "27.0"
+    scripts:
+      - name: Verify owner-only TestFlight settings
+        script: python3 scripts/verify_testflight.py --preflight
