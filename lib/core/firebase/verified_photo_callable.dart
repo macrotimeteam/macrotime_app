@@ -1,7 +1,6 @@
 import 'package:cloud_functions/cloud_functions.dart';
-import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart';
+import 'package:macro_time/core/firebase/firebase_bootstrap.dart';
 import 'package:macro_time/firebase_options.dart';
 
 class VerifiedPhotoCallable {
@@ -27,15 +26,10 @@ class VerifiedPhotoCallable {
     return result.data;
   }
 
-  static Future<FirebaseApp> _prepare() async {
-    final app = Firebase.apps.isEmpty
-        ? await Firebase.initializeApp(
-            options: DefaultFirebaseOptions.currentPlatform)
-        : Firebase.app();
-    await FirebaseAppCheck.instanceFor(app: app).activate(
-      appleProvider:
-          kDebugMode ? AppleProvider.debug : AppleProvider.deviceCheck,
-    );
-    return app;
-  }
+  static Future<FirebaseApp> _prepare() => initializeFirebase(
+        options: DefaultFirebaseOptions.currentPlatform,
+        initializeApp: (options) async => Firebase.apps.isEmpty
+            ? Firebase.initializeApp(options: options)
+            : Firebase.app(),
+      );
 }
