@@ -19,6 +19,7 @@ class TestBackgroundPlans implements BackgroundCoachPlans {
   final jobs = StreamController<CoachPlanJob?>.broadcast();
   final requests = <Map<String, Object?>>[];
   final notifications = <String>[];
+  final retired = <String>[];
 
   @override
   Stream<CoachPlanJob?> watch() => jobs.stream;
@@ -28,7 +29,10 @@ class TestBackgroundPlans implements BackgroundCoachPlans {
       requests.add(request);
 
   @override
-  Future<void> retire(String requestId) async {}
+  Future<void> retire(String requestId) async {
+    retired.add(requestId);
+    jobs.add(null);
+  }
 
   @override
   Future<CoachPlanNotification> registerNotification(String requestId,
@@ -54,6 +58,35 @@ class TestBackgroundPlans implements BackgroundCoachPlans {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+
+  testWidgets(
+      'reset retires an accepted plan and clears the pending conversation',
+      (tester) async {
+    final h = ToolHarness();
+    final plans = TestBackgroundPlans();
+    final coach = CoachController(h.client,
+        turnService: h.coach.turnService, backgroundPlans: plans);
+    addTearDown(h.coach.dispose);
+    addTearDown(coach.dispose);
+    addTearDown(plans.jobs.close);
+
+    await tester
+        .pumpWidget(host(AiCoachScreen(controller: coach), disable: true));
+    expect(coach.send('Plan my meals today'), isTrue);
+    await tester.pump();
+    await tester.tap(find.text('Plan Freely'));
+    await tester.pump();
+    final request = plans.requests.single;
+    expect(coach.planAccepted, isTrue);
+    expect(await coach.resetChat(), isTrue);
+    await tester.pumpAndSettle();
+    expect(coach.messages, isEmpty);
+    expect(plans.retired, [request['requestId']]);
+    plans.jobs.add(plans.job(request, CoachPlanPhase.queued));
+    await tester.pump();
+    expect(coach.messages, isEmpty);
+    expect(coach.busy, isFalse);
+  });
 
   testWidgets('Plan Freely keeps running when the user leaves Coach',
       (tester) async {

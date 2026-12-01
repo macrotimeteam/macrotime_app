@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/features/meal_log/services/food_search_ranking.dart';
 import 'package:macro_time/features/profile/data/food_data_central.dart';
+import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 
 enum _Preference {
-  allergies('Allergies'),
-  diets('Dietary preferences'),
-  likes('Foods I like'),
-  dislikes('Foods I dislike');
+  allergies('Allergies', Icons.health_and_safety_outlined),
+  diets('Dietary preferences', Icons.spa_outlined),
+  likes('Foods I like', Icons.favorite_border),
+  dislikes('Foods I dislike', Icons.hide_source_outlined);
 
-  const _Preference(this.label);
+  const _Preference(this.label, this.icon);
   final String label;
+  final IconData icon;
+
+  bool get tracksNone => this == allergies || this == diets;
 }
 
 class FoodPreferencesScreen extends StatefulWidget {
@@ -55,74 +60,44 @@ class _FoodPreferencesScreenState extends State<FoodPreferencesScreen> {
     }
   }
 
-  Future<void> _choose(_Preference type) async {
-    final name = await showModalBottomSheet<String>(
-      isScrollControlled: true,
-      showDragHandle: true,
-      context: context,
-      builder: (_) => _PreferenceSearch(type: type, selected: _items[type]!),
-    );
-    if (name == null || !mounted) return;
+  bool _established(_Preference type) => switch (type) {
+        _Preference.allergies => _allergiesEstablished,
+        _Preference.diets => _dietEstablished,
+        _ => false,
+      };
+
+  Future<void> _edit(_Preference type) async {
+    final selection = await Navigator.of(context)
+        .push<({List<String> items, bool established})>(MaterialPageRoute(
+      builder: (_) => _PreferenceEditor(
+        type: type,
+        selected: _items[type]!,
+        established: _established(type),
+      ),
+    ));
+    if (!mounted || selection == null) return;
     setState(() {
-      _items[type]!.add(name);
-      if (type == _Preference.allergies) _allergiesEstablished = true;
-      if (type == _Preference.diets) _dietEstablished = true;
+      _items[type] = selection.items;
+      if (type == _Preference.allergies) {
+        _allergiesEstablished = selection.established;
+      } else if (type == _Preference.diets) {
+        _dietEstablished = selection.established;
+      }
     });
   }
 
-  Widget _section(_Preference type) {
+  Widget _row(_Preference type) {
     final values = _items[type]!;
-    final checked = switch (type) {
-      _Preference.allergies => _allergiesEstablished,
-      _Preference.diets => _dietEstablished,
-      _ => false,
-    };
-    final tracksNone =
-        type == _Preference.allergies || type == _Preference.diets;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(type.label, style: Theme.of(context).textTheme.titleMedium),
-          if (values.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 6, runSpacing: 4, children: [
-                for (final value in values)
-                  InputChip(
-                    label: Text(value, overflow: TextOverflow.ellipsis),
-                    deleteButtonTooltipMessage: 'Remove $value',
-                    onDeleted: _saving
-                        ? null
-                        : () => setState(() => values.remove(value)),
-                  ),
-              ]),
-            )
-          else if (tracksNone)
-            Text(checked ? 'None' : 'Unanswered'),
-          Wrap(spacing: 8, children: [
-            TextButton.icon(
-              icon: const Icon(Icons.add),
-              label: const Text('Add'),
-              onPressed: _saving ? null : () => _choose(type),
-            ),
-            if (tracksNone && values.isEmpty)
-              TextButton(
-                onPressed: _saving
-                    ? null
-                    : () => setState(() {
-                          if (type == _Preference.allergies) {
-                            _allergiesEstablished = !_allergiesEstablished;
-                          } else {
-                            _dietEstablished = !_dietEstablished;
-                          }
-                        }),
-                child: Text(checked ? 'Mark unanswered' : 'Mark none'),
-              ),
-          ]),
-        ]),
-      ),
+    final remaining = values.length - 2;
+    final summary = values.isEmpty
+        ? (type.tracksNone && !_established(type) ? 'Unanswered' : 'None')
+        : values.take(2).join(', ') + (remaining > 0 ? ' +$remaining' : '');
+    return ListTile(
+      leading: Icon(type.icon, color: AppColors.pine),
+      title: Text(type.label),
+      subtitle: Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: _saving ? null : () => _edit(type),
     );
   }
 
@@ -132,7 +107,19 @@ class _FoodPreferencesScreenState extends State<FoodPreferencesScreen> {
         appBar: AppBar(title: const Text('Food preferences')),
         body: ListView(
           padding: const EdgeInsets.all(20),
-          children: [for (final type in _Preference.values) _section(type)],
+          children: [
+            Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: Column(children: [
+                for (final type in _Preference.values) ...[
+                  if (type != _Preference.values.first)
+                    const Divider(height: 1),
+                  _row(type),
+                ],
+              ]),
+            ),
+          ],
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
@@ -146,18 +133,29 @@ class _FoodPreferencesScreenState extends State<FoodPreferencesScreen> {
       );
 }
 
-class _PreferenceSearch extends StatefulWidget {
-  const _PreferenceSearch({required this.type, required this.selected});
+class _PreferenceEditor extends StatefulWidget {
+  const _PreferenceEditor({
+    required this.type,
+    required this.selected,
+    required this.established,
+  });
+
   final _Preference type;
   final List<String> selected;
+  final bool established;
 
   @override
-  State<_PreferenceSearch> createState() => _PreferenceSearchState();
+  State<_PreferenceEditor> createState() => _PreferenceEditorState();
 }
 
-class _PreferenceSearchState extends State<_PreferenceSearch> {
+class _PreferenceEditorState extends State<_PreferenceEditor> {
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+  late final _selected = [...widget.selected];
+  late bool _established = widget.established;
   String _query = '';
-  List<String> _foods = const [];
+  FoodDataCentral? _catalog;
+  List<FoodRecord> _additionalFoods = const [];
 
   static const _allergens = [
     'Milk',
@@ -190,55 +188,101 @@ class _PreferenceSearchState extends State<_PreferenceSearch> {
   Future<void> _load() async {
     try {
       final foods = await FoodDataCentral.load();
-      if (mounted)
-        setState(() => _foods = [for (final food in foods.foods) food.name]);
+      if (!mounted) return;
+      setState(() => _catalog = foods);
+      final additional = await FoodDataCentral.loadSearchFoods();
+      if (mounted) setState(() => _additionalFoods = additional);
     } catch (_) {
       // A preference can always be recorded by name.
     }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _scroll.dispose();
+    super.dispose();
   }
 
   void _add(String value) {
     final text = UserFoodProfile.cleanList([value]).firstOrNull;
     if (text != null &&
         text.length <= 120 &&
-        !widget.selected
-            .any((item) => item.toLowerCase() == text.toLowerCase())) {
-      Navigator.of(context).pop(text);
+        !_selected.any((item) => item.toLowerCase() == text.toLowerCase())) {
+      setState(() {
+        _selected.add(text);
+        _established = true;
+        _search.clear();
+        _query = '';
+      });
+      if (_scroll.hasClients) _scroll.jumpTo(0);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final q = _query.trim().toLowerCase();
-    final selected =
-        widget.selected.map((value) => value.toLowerCase()).toSet();
+    final selected = _selected.map((value) => value.toLowerCase()).toSet();
     final suggestions = switch (widget.type) {
       _Preference.allergies => _allergens,
       _Preference.diets => _diets,
       _ => const <String>[],
     };
-    final names = <String>{...suggestions, if (q.isNotEmpty) ..._foods};
+    final catalog = _catalog;
+    final foods = catalog == null
+        ? const <String>[]
+        : q.isEmpty
+            ? catalog.recommended.map((food) => food.name)
+            : rankFoodSearch(q, catalog.foods, const {},
+                    recommended: catalog.recommendedIds,
+                    additional: _additionalFoods)
+                .map((food) => food.name);
+    final names = <String>{
+      for (final name in suggestions)
+        if (q.isEmpty || matchesFoodName(q, name)) name,
+      if (q.isNotEmpty || suggestions.isEmpty) ...foods,
+    };
     final matches = names
         .where((name) =>
-            !selected.contains(name.toLowerCase()) &&
-            name.toLowerCase().contains(q))
+            name.length <= 120 && !selected.contains(name.toLowerCase()))
         .take(12);
     final canAdd = q.isNotEmpty && !selected.contains(q);
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-            20, 0, 20, MediaQuery.viewInsetsOf(context).bottom + 16),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 380),
-          child: Column(children: [
-            Text(widget.type.label,
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.type.label)),
+      body: SafeArea(
+        child: ListView(
+          controller: _scroll,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+          children: [
+            if (_selected.isNotEmpty) ...[
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final value in _selected)
+                  InputChip(
+                    label: Text(value, overflow: TextOverflow.ellipsis),
+                    deleteButtonTooltipMessage: 'Remove $value',
+                    onDeleted: () => setState(() => _selected.remove(value)),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+            ] else if (widget.type.tracksNone)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(widget.type == _Preference.allergies
+                    ? 'No known food allergies'
+                    : 'No dietary restrictions'),
+                value: _established,
+                onChanged: (value) => setState(() => _established = value),
+              ),
             TextField(
-              autofocus: true,
+              controller: _search,
               maxLength: 120,
               onChanged: (value) => setState(() => _query = value),
-              onSubmitted: _add,
+              onSubmitted: (value) {
+                final exact = matches.where(
+                    (item) => item.toLowerCase() == value.trim().toLowerCase());
+                _add(exact.firstOrNull ?? value);
+              },
               decoration: const InputDecoration(
                 labelText: 'Search or enter a name',
                 prefixIcon: Icon(Icons.search),
@@ -246,25 +290,30 @@ class _PreferenceSearchState extends State<_PreferenceSearch> {
                 border: OutlineInputBorder(),
               ),
             ),
-            Expanded(
-              child: ListView(
-                children: [
-                  for (final name in matches)
-                    ListTile(
-                        title: Text(name),
-                        trailing: const Icon(Icons.add),
-                        onTap: () => _add(name)),
-                  if (canAdd &&
-                      !matches.any((value) => value.toLowerCase() == q))
-                    ListTile(
-                      title: Text('Add “${_query.trim()}”'),
-                      trailing: const Icon(Icons.add),
-                      onTap: () => _add(_query),
-                    ),
-                ],
+            const SizedBox(height: 8),
+            for (final name in matches)
+              ListTile(
+                title: Text(name),
+                trailing: const Icon(Icons.add),
+                onTap: () => _add(name),
               ),
-            ),
-          ]),
+            if (canAdd && !matches.any((value) => value.toLowerCase() == q))
+              ListTile(
+                title: Text('Add “${_query.trim()}”'),
+                trailing: const Icon(Icons.add),
+                onTap: () => _add(_query),
+              ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+          child: FilledButton(
+            onPressed: () => Navigator.of(context)
+                .pop((items: _selected, established: _established)),
+            child: const Text('Done'),
+          ),
         ),
       ),
     );

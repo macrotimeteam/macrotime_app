@@ -1,3 +1,5 @@
+import 'package:macro_time/features/ai_coach/data/coach_chat_repository.dart';
+import 'package:macro_time/features/ai_coach/presentation/coach_chat_history_screen.dart';
 import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
@@ -15,6 +17,8 @@ import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
+
+enum _ChatMenu { newChat, history, reset }
 
 class AiCoachScreen extends StatefulWidget {
   const AiCoachScreen(
@@ -36,7 +40,6 @@ class AiCoachScreen extends StatefulWidget {
 class _AiCoachScreenState extends State<AiCoachScreen> {
   late final CoachController _coach;
   late final CoachMealLog _mealLog;
-  String? _savedPlanId;
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _inputFocus = FocusNode();
@@ -44,6 +47,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   String? _latestPlan;
   int _scrollEpoch = 0;
   bool _saving = false;
+  bool _resetting = false;
   bool _askingNotifications = false;
   bool _wasPlanningInBackground = false;
   bool _dismissedDuringDrag = false;
@@ -94,13 +98,14 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
         CoachController(FirebaseCoachClient(),
             turnService: FirebaseCoachTurnService(),
             backgroundPlans: FirebaseBackgroundCoachPlans(),
+            chatRepository: CoachChatRepository(),
             mealLog: _mealLog);
     _coach.addListener(_updated);
   }
 
   Future<void> _savePlan() async {
     final plan = _coach.currentPlan;
-    if (plan == null || _saving || plan.id == _savedPlanId) return;
+    if (plan == null || _saving || plan.id == _coach.savedPlanId) return;
     final destination = widget.reviewedPlanDestination ??
         (widget.controller == null ? _mealLog : null);
     if (destination == null) {
@@ -113,7 +118,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     try {
       await destination.saveReviewedPlan(plan);
       if (mounted) {
-        setState(() => _savedPlanId = plan.id);
+        _coach.markPlanSaved(plan.id);
         final dates = plan.meals
             .where((meal) => meal.loggedEntryId == null)
             .map((meal) => meal.date ?? DateTime.now())
@@ -172,6 +177,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
 
   void _positionConversation(int epoch, {String? planId, int layouts = 3}) {
     if (!mounted || !_scroll.hasClients || epoch != _scrollEpoch) return;
+    if (_coach.messages.isEmpty) {
+      _scroll.jumpTo(0);
+      return;
+    }
     final anchor = planId == null ? null : _planKeys[planId]?.currentContext;
     if (anchor != null) {
       Scrollable.ensureVisible(anchor);
@@ -189,8 +198,77 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   }
 
   void _send() {
-    if (_coach.send(_input.text)) {
+    if (!_resetting && _coach.send(_input.text)) {
       _input.clear();
+    }
+  }
+
+  void _clearDraftInput() {
+    _input.clear();
+    _latestPlan = null;
+    _planKeys.clear();
+  }
+
+  Future<void> _chatAction(_ChatMenu action) async {
+    if (_resetting) return;
+    if (action == _ChatMenu.reset) {
+      await _resetChat();
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    if (action == _ChatMenu.history) {
+      final opened = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => CoachChatHistoryScreen(coach: _coach),
+      ));
+      if (mounted && opened == true) _clearDraftInput();
+      return;
+    }
+    if (_coach.backgroundPlanning && !await confirmLeavingPlan(context)) return;
+    if (!mounted) return;
+    setState(() => _resetting = true);
+    final opened = await _coach.newChat();
+    if (!mounted) return;
+    setState(() {
+      _resetting = false;
+      if (opened) _clearDraftInput();
+    });
+    if (!opened) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not start a new chat. Try again.')),
+      );
+    }
+  }
+
+  Future<void> _resetChat() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset chat?'),
+        content: const Text(
+            'This clears the conversation and its unsaved meal plan.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Reset chat')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _resetting = true);
+    final reset = await _coach.resetChat();
+    if (!mounted) return;
+    setState(() {
+      _resetting = false;
+      if (reset) _clearDraftInput();
+    });
+    if (!reset) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not reset chat. Try again.')),
+      );
     }
   }
 
@@ -258,21 +336,75 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     super.dispose();
   }
 
+  Widget _chatMenu() => PopupMenuButton<_ChatMenu>(
+        tooltip: 'Chat options',
+        icon: const Icon(Icons.more_horiz),
+        enabled: _coach.historyReady && !_resetting,
+        onSelected: _chatAction,
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: _ChatMenu.newChat,
+            enabled: _coach.canResetChat && !_saving,
+            child: const ListTile(
+                leading: Icon(Icons.add_comment_outlined),
+                title: Text('New chat')),
+          ),
+          const PopupMenuItem(
+            value: _ChatMenu.history,
+            child: ListTile(
+                leading: Icon(Icons.history), title: Text('Chat history')),
+          ),
+          if (_coach.messages.isNotEmpty)
+            PopupMenuItem(
+              value: _ChatMenu.reset,
+              enabled: _coach.canResetChat && !_saving,
+              child: const ListTile(
+                  leading: Icon(Icons.restart_alt), title: Text('Reset chat')),
+            ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
         child: Column(children: [
-      Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          child: Row(children: [
-            const Icon(Icons.auto_awesome, color: AppColors.pine),
-            const SizedBox(width: 12),
-            Expanded(
+      Stack(
+        alignment: Alignment.centerRight,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            child: Row(children: [
+              const Icon(Icons.auto_awesome, color: AppColors.pine),
+              const SizedBox(width: 12),
+              Expanded(
                 child: Semantics(
-                    header: true,
-                    child: const Text('AI Coach',
-                        style: AppFonts.sectionHeading))),
-          ])),
+                  header: true,
+                  child: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text('AI Coach', style: AppFonts.sectionHeading),
+                  ),
+                ),
+              ),
+              if (_coach.chatRepository != null || _coach.messages.isNotEmpty)
+                const SizedBox(width: 44),
+            ]),
+          ),
+          if (_coach.chatRepository != null)
+            Positioned(right: 16, child: _chatMenu())
+          else if (_coach.messages.isNotEmpty)
+            Positioned(
+              right: 16,
+              child: IconButton(
+                tooltip: 'Reset chat',
+                onPressed: _coach.canResetChat && !_saving && !_resetting
+                    ? _resetChat
+                    : null,
+                icon: const Icon(Icons.restart_alt),
+              ),
+            ),
+        ],
+      ),
       Expanded(
           child: Listener(
               behavior: HitTestBehavior.translucent,
@@ -316,12 +448,13 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                       ? message.text
                                       : null,
                                   onMealSelected: _coach.focusMeal,
-                                  showActions: message.plan!.id == _coach.currentPlan?.id &&
+                                  showActions: message.plan!.id ==
+                                          _coach.currentPlan?.id &&
                                       message.plan!.meals.any(
                                           (meal) => meal.loggedEntryId == null),
                                   onSave: _coach.busy ||
                                           _saving ||
-                                          message.plan!.id == _savedPlanId
+                                          message.plan!.id == _coach.savedPlanId
                                       ? null
                                       : _savePlan)
                               : Align(
@@ -338,83 +471,76 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                               : Colors.white,
                                           borderRadius:
                                               BorderRadius.circular(18)),
-                                      child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            if (message.text.isNotEmpty)
-                                              if (message.role ==
-                                                  CoachRole.assistant)
-                                                CoachResponseText(message.text)
-                                              else
-                                                SelectableText(message.text,
-                                                    style: AppFonts.body
-                                                        .copyWith(
-                                                            color:
-                                                                Colors.white)),
-                                            if (_coach.planningChoice
-                                                    ?.messageId ==
-                                                message.id) ...[
-                                              const SizedBox(height: 12),
-                                              Wrap(
-                                                  spacing: 8,
-                                                  runSpacing: 8,
-                                                  children: [
-                                                    if (_coach.planningChoice!
-                                                            .kind ==
-                                                        PlanningChoiceKind.mode)
-                                                      OutlinedButton(
-                                                          onPressed: () => _coach
-                                                              .selectPlanningMode(
-                                                                  PlanningMode
-                                                                      .kitchen),
-                                                          child: const Text(
-                                                              'Use Kitchen Only')),
-                                                    FilledButton(
-                                                        onPressed: () => _coach
-                                                            .selectPlanningMode(
-                                                                PlanningMode
-                                                                    .free),
-                                                        child: const Text(
-                                                            'Plan Freely')),
-                                                    if (_coach.planningChoice!
-                                                            .kind ==
-                                                        PlanningChoiceKind
-                                                            .emptyKitchen)
-                                                      TextButton(
-                                                          onPressed: _coach
-                                                              .cancelPlanningChoice,
-                                                          child: const Text(
-                                                              'Cancel')),
-                                                  ]),
-                                            ],
-                                            if (message.state ==
-                                                CoachMessageState.pending)
-                                              if (_coach.backgroundPlanning)
-                                                _backgroundPlanStatus()
-                                              else if (_coach.planning ||
-                                                  _coach.turnService != null)
-                                                PlanningStatus(
-                                                    kind: _coach.turnService !=
-                                                            null
-                                                        ? _coach.progressKind
-                                                        : CoachProgressKind
-                                                            .generation,
-                                                    scheduling:
-                                                        _coach.scheduling,
-                                                    adjusting: _coach.adjusting,
-                                                    recovery:
-                                                        _coach.planningRecovery)
-                                              else
-                                                AnimatedCoachStatus(
-                                                    message.text.isEmpty
-                                                        ? _coach.status
-                                                        : 'Receiving answer…'),
-                                            if (message.role ==
-                                                    CoachRole.assistant &&
-                                                message.state ==
-                                                    CoachMessageState.failed)
-                                              const Text('Response incomplete'),
-                                          ])))),
+                                      child:
+                                          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                        if (message.text.isNotEmpty)
+                                          if (message.role ==
+                                              CoachRole.assistant)
+                                            CoachResponseText(message.text)
+                                          else
+                                            SelectableText(message.text,
+                                                style: AppFonts.body.copyWith(
+                                                    color: Colors.white)),
+                                        if (_coach.planningChoice?.messageId ==
+                                            message.id) ...[
+                                          const SizedBox(height: 12),
+                                          Wrap(
+                                              spacing: 8,
+                                              runSpacing: 8,
+                                              children: [
+                                                if (_coach
+                                                        .planningChoice!.kind ==
+                                                    PlanningChoiceKind.mode)
+                                                  OutlinedButton(
+                                                      onPressed: () => _coach
+                                                          .selectPlanningMode(
+                                                              PlanningMode
+                                                                  .kitchen),
+                                                      child: const Text(
+                                                          'Use Kitchen Only')),
+                                                FilledButton(
+                                                    onPressed: () => _coach
+                                                        .selectPlanningMode(
+                                                            PlanningMode.free),
+                                                    child: const Text(
+                                                        'Plan Freely')),
+                                                if (_coach
+                                                        .planningChoice!.kind ==
+                                                    PlanningChoiceKind
+                                                        .emptyKitchen)
+                                                  TextButton(
+                                                      onPressed: _coach
+                                                          .cancelPlanningChoice,
+                                                      child:
+                                                          const Text('Cancel')),
+                                              ]),
+                                        ],
+                                        if (message.state ==
+                                            CoachMessageState.pending)
+                                          if (_coach.backgroundPlanning)
+                                            _backgroundPlanStatus()
+                                          else if (_coach.planning ||
+                                              _coach.turnService != null)
+                                            PlanningStatus(
+                                                kind: _coach.turnService != null
+                                                    ? _coach.progressKind
+                                                    : CoachProgressKind
+                                                        .generation,
+                                                scheduling: _coach.scheduling,
+                                                adjusting: _coach.adjusting,
+                                                recovery:
+                                                    _coach.planningRecovery)
+                                          else
+                                            AnimatedCoachStatus(
+                                                message.text.isEmpty
+                                                    ? _coach.status
+                                                    : 'Receiving answer…'),
+                                        if (message.role ==
+                                                CoachRole.assistant &&
+                                            message.state ==
+                                                CoachMessageState.failed)
+                                          const Text('Response incomplete'),
+                                      ])))),
                       for (final meal in message.loggedMeals)
                         MealPreviewCard(
                             meal: meal,
@@ -476,7 +602,10 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
             const SizedBox(width: 8),
             IconButton.filled(
                 tooltip: 'Send message',
-                onPressed: _coach.busy || _coach.error != null ? null : _send,
+                onPressed:
+                    !_coach.historyReady || _coach.busy || _coach.error != null
+                        ? null
+                        : _send,
                 icon: const Icon(Icons.arrow_upward)),
           ])),
     ]));

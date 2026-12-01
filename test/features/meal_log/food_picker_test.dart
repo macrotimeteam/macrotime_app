@@ -28,6 +28,7 @@ void main() {
   setUpAll(loadAppFonts);
   setUpAll(() async {
     await FoodDataCentral.load();
+    await FoodDataCentral.loadSearchFoods();
   });
 
   late InMemoryFoodRepository repository;
@@ -155,6 +156,32 @@ void main() {
     await tester.scrollUntilVisible(find.text('Chicken Thighs'), 200,
         scrollable: results);
     expect(find.text('Chicken Thighs'), findsOneWidget);
+  });
+
+  testWidgets('partial words rank the USDA match on each keystroke',
+      (tester) async {
+    final searches = <String>[];
+    await showPicker(tester, (query) async {
+      searches.add(query);
+      return [product('123', 'Organic Chicken Br')];
+    });
+    final field = find.byType(TextField);
+    String firstFood() =>
+        (tester.widget<ListTile>(find.byType(ListTile).first).title as Text)
+            .data!;
+    for (final query in ['chick', 'chicken ', 'chicken b', 'chicken br']) {
+      await tester.enterText(field, query);
+      await tester.pump();
+      expect(firstFood(), 'Chicken Breast');
+    }
+    expect(searches, isEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(searches, ['chicken br']);
+    expect(firstFood(), 'Chicken Breast');
+    await tester.enterText(field, 'edama');
+    await tester.pump();
+    expect(firstFood().toLowerCase(), contains('edamame'));
   });
 
   testWidgets('an idle query looks up more foods without closing the keyboard',

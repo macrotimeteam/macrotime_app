@@ -87,6 +87,17 @@ test("the callable acknowledges one durable job, which can finish after the clie
   assert.equal(h.view(), undefined);
 });
 
+test("resetting Coach retires a queued plan and ignores a late worker event", async () => {
+  const h = jobHarness(async () => assert.fail("a retired plan should not run"));
+  const request = { auth: h.auth, data };
+  await h.jobs.start(request);
+  await h.jobs.retire({ auth: h.auth, data: { requestId: data.requestId } });
+  await h.jobs.work(h.event);
+  assert.equal(h.view(), undefined);
+  assert.equal(h.privateJob().phase, "retired");
+  assert.equal(h.documents.has("ai_usage/owner/coach_plan_queue/plan-1"), false);
+});
+
 test("a provider timeout queues a retry and completion can notify after a late opt-in", async () => {
   let attempts = 0;
   const h = jobHarness(async () => {

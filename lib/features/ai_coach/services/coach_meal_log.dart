@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
 import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
@@ -8,8 +9,10 @@ import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/repositories/default_meal_log_repository.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
+import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
+import 'package:macro_time/features/profile/models/kitchen_equipment_preferences.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 
 class CoachMealLog implements ReviewedMealPlanDestination {
@@ -50,6 +53,16 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     } catch (_) {
       // The server still has preferences remembered through Coach.
     }
+    final equipment = await LocalProfileRepository()
+        .getKitchenEquipment(LocalProfileRepository.localUserId);
+    final shifts = await DailyTrackingRepository.instance.loadShifts();
+    final dateKeys = dates.map(calendarDate).toSet();
+    final workShifts = [
+      for (final shift in shifts)
+        if (dateKeys.contains(calendarDate(shift.date)) ||
+            dateKeys.contains(calendarDate(shift.endDate)))
+          shift.toCoachJson(),
+    ];
     return (
       entries: {for (final entry in entries) entry.id: entry},
       context: {
@@ -69,6 +82,8 @@ class CoachMealLog implements ReviewedMealPlanDestination {
                 .toList(),
           },
         'currentTime': _clock(now.hour, now.minute),
+        if (workShifts.isNotEmpty) 'workShifts': workShifts,
+        if (equipment != null) 'localKitchenEquipment': equipment.toMap(),
         if (request['backgroundTurn'] == true)
           'localVersions': [
             for (final entry in entries)
@@ -101,6 +116,21 @@ class CoachMealLog implements ReviewedMealPlanDestination {
 
   String _clock(int hour, int minute) =>
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  Future<void> applyKitchenEquipment(KitchenEquipmentPreferences? previous,
+      KitchenEquipmentPreferences next) async {
+    final repository = LocalProfileRepository();
+    const userId = LocalProfileRepository.localUserId;
+    final current = await repository.getKitchenEquipment(userId);
+    if (listEquals(current?.tools, next.tools)) return;
+    if (!listEquals(current?.tools, previous?.tools)) {
+      throw StateError('Cooking tools changed while Coach was working.');
+    }
+    await repository.saveKitchenEquipment(
+        userId,
+        KitchenEquipmentPreferences(
+            tools: next.tools, onlyAvailable: current?.onlyAvailable ?? false));
+  }
 
   Future<void> apply(
       Map<String, dynamic> changes, Map<String, MealEntry> expected,

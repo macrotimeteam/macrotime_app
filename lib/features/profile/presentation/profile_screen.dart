@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
-import 'package:macro_time/features/profile/data/local_food_repository.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 import 'package:macro_time/features/profile/presentation/food_preferences_screen.dart';
-import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
+import 'package:macro_time/features/profile/presentation/kitchen_equipment_screen.dart';
 import 'package:macro_time/features/profile/presentation/goal_setup_screen.dart';
 import 'package:macro_time/features/profile/presentation/nutrition_goals_card.dart';
+import 'package:macro_time/features/profile/presentation/weight_log_screen.dart';
+import 'package:macro_time/features/profile/presentation/work_schedule_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -19,7 +20,6 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _repository = LocalProfileRepository();
-  static final _foodRepository = LocalFoodRepository();
   static const _userId = LocalProfileRepository.localUserId;
   late Future<NutritionGoals?> _goals =
       _repository.getConfirmedNutritionGoals(_userId);
@@ -128,6 +128,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     margin: EdgeInsets.zero,
                     child: Column(children: [
                       ListTile(
+                        leading: const Icon(Icons.monitor_weight_outlined,
+                            color: AppColors.pine),
+                        title: const Text('Weight Log'),
+                        subtitle: const Text('Record your daily weight'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                                builder: (_) => const WeightLogScreen())),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.work_outline,
+                            color: AppColors.pine),
+                        title: const Text('Work Schedule'),
+                        subtitle: const Text('Set work hours and meal breaks'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                                builder: (_) => const WorkScheduleScreen())),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
                         leading: const Icon(Icons.restaurant_outlined,
                             color: AppColors.pine),
                         title: const Text('Food Preferences'),
@@ -138,15 +160,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       const Divider(height: 1),
                       ListTile(
-                        leading:
-                            const Icon(Icons.search, color: AppColors.pine),
-                        title: const Text('Search Food Database'),
+                        leading: const Icon(Icons.soup_kitchen_outlined,
+                            color: AppColors.pine),
+                        title: const Text('Cooking tools'),
+                        subtitle: const Text('Equipment AI Coach can use'),
                         trailing: const Icon(Icons.chevron_right),
-                        onTap: () =>
-                            Navigator.of(context).push<void>(MaterialPageRoute(
-                          builder: (_) =>
-                              FoodSearchScreen(repository: _foodRepository),
-                        )),
+                        onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                                builder: (_) =>
+                                    const KitchenEquipmentScreen())),
                       ),
                     ]),
                   ),

@@ -69,6 +69,7 @@ class _FoodPickerState extends State<FoodPicker> {
   List<FoodRecord> _public = [];
   Map<String, int> _publicPopularity = {};
   FoodDataCentral? _referenceFoods;
+  List<FoodRecord> _additionalFoods = const [];
   Timer? _debounce;
   Timer? _onlineDebounce;
   DateTime? _lastOnlineSearch;
@@ -101,7 +102,10 @@ class _FoodPickerState extends State<FoodPicker> {
   Future<void> _loadReferenceFoods() async {
     try {
       final catalog = await FoodDataCentral.load();
-      if (mounted) setState(() => _referenceFoods = catalog);
+      if (!mounted) return;
+      setState(() => _referenceFoods = catalog);
+      final additional = await FoodDataCentral.loadSearchFoods();
+      if (mounted) setState(() => _additionalFoods = additional);
     } catch (_) {
       // Saved foods and live search still work when the asset cannot load.
     }
@@ -144,18 +148,20 @@ class _FoodPickerState extends State<FoodPicker> {
     _localRequest++;
     _debounce?.cancel();
     setState(() {
-      _loadingSaved = true;
+      if (_mode == _Mode.library) _loadingSaved = true;
       if (_mode == _Mode.search && value.trim() != _submitted) {
         _onlineRequest++;
         _searching = false;
         _onlineFailed = false;
         _submitted = null;
-        _public = [];
-        _publicPopularity = {};
       }
     });
-    _debounce = Timer(const Duration(milliseconds: 180), _searchSaved);
-    if (_mode == _Mode.search) _scheduleOnlineSearch();
+    if (_mode == _Mode.search) {
+      unawaited(_searchSaved());
+      _scheduleOnlineSearch();
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 180), _searchSaved);
+    }
   }
 
   void _scheduleOnlineSearch() {
@@ -185,7 +191,6 @@ class _FoodPickerState extends State<FoodPicker> {
       _submitted = query;
       _searching = true;
       _onlineFailed = false;
-      _public = [];
     });
     try {
       final search = widget.searchPublicFoods ?? _database.searchProducts;
@@ -496,7 +501,9 @@ class _FoodPickerState extends State<FoodPicker> {
                   ...local,
                   ..._public,
                 ],
-                _publicPopularity)
+                _publicPopularity,
+                recommended: _referenceFoods?.recommendedIds ?? const {},
+                additional: _additionalFoods)
             : _referenceFoods?.recommended ?? const <FoodRecord>[];
     final showSearchFirst = widget.quickAdd && !library;
     final searchBar = Material(
@@ -563,7 +570,6 @@ class _FoodPickerState extends State<FoodPicker> {
                 ),
               if (_loadingSaved || (!library && _searching))
                 const LinearProgressIndicator(),
-              for (final food in matches) _foodTile(food),
               if (_savedFailed)
                 Align(
                   alignment: Alignment.centerLeft,
@@ -581,6 +587,7 @@ class _FoodPickerState extends State<FoodPicker> {
                     label: const Text('Could not look up more foods. Retry'),
                   ),
                 ),
+              for (final food in matches) _foodTile(food),
               if (matches.isEmpty &&
                   !_loadingSaved &&
                   !_savedFailed &&

@@ -105,12 +105,13 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
     if (typeof requestId !== "string" || !idPattern.test(requestId)) {
       throw new HttpsError("invalid-argument", "Invalid meal plan request.");
     }
-    const { db, job, view } = refs(uid);
+    const { db, job, view, event } = refs(uid, requestId);
     await db.runTransaction(async transaction => {
       const state = (await transaction.get(job)).data();
-      if (state?.requestId !== requestId || state.phase !== "ready") return;
+      if (state?.requestId !== requestId || state.phase === "retired") return;
       transaction.set(job, { requestId, fingerprint: state.fingerprint, phase: "retired" });
       transaction.delete(view);
+      if (active(state)) transaction.delete(event);
     });
     return {};
   }

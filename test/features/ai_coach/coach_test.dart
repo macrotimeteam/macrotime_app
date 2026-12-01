@@ -49,6 +49,36 @@ class ConversationFixture extends CoachController {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  testWidgets(
+      'Reset chat clears the conversation and the next request starts fresh',
+      (tester) async {
+    final client = FakeClient();
+    final coach = CoachController(client);
+    addTearDown(coach.dispose);
+    await tester.pumpWidget(MaterialApp(
+        theme: AppTheme.light,
+        home: Scaffold(body: AiCoachScreen(controller: coach))));
+    coach.send('Ask about lentils');
+    await tester.pump();
+    client.streams.single
+        .add(const CoachEvent(CoachEventKind.answer, 'Lentils have fiber.'));
+    await tester.pumpAndSettle();
+    unawaited(client.streams.single.close());
+    expect(find.text('Lentils have fiber.'), findsOneWidget);
+    await tester.tap(find.byTooltip('Reset chat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset chat'));
+    await tester.pumpAndSettle();
+    expect(coach.messages, isEmpty);
+    expect(find.text('Lentils have fiber.'), findsNothing);
+    coach.send('Ask about oats');
+    await tester.pump();
+    expect(client.histories.last, isEmpty);
+    coach.cancel();
+    unawaited(client.streams.last.close());
+    await tester.pumpAndSettle();
+  });
+
   for (final messageCount in [0, 1, 2, 24]) {
     final longConversation = messageCount == 24;
     testWidgets(

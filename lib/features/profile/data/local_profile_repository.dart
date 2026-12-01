@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/user_food_profile.dart';
+import '../models/kitchen_equipment_preferences.dart';
 import '../models/nutrition_goals.dart';
 import '../models/nutrition_goal_assessment.dart';
 import 'profile_repository.dart';
@@ -47,6 +48,25 @@ class LocalProfileRepository implements ProfileRepository {
 
     if (!saved) {
       throw Exception('Could not save food profile');
+    }
+  }
+
+  Future<KitchenEquipmentPreferences?> getKitchenEquipment(
+      String userId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('macrotime_kitchen_equipment_$userId');
+    return saved == null
+        ? null
+        : KitchenEquipmentPreferences.fromMap(
+            jsonDecode(saved) as Map<String, dynamic>);
+  }
+
+  Future<void> saveKitchenEquipment(
+      String userId, KitchenEquipmentPreferences equipment) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString(
+        'macrotime_kitchen_equipment_$userId', jsonEncode(equipment.toMap()))) {
+      throw StateError('Could not save cooking equipment');
     }
   }
 

@@ -7,6 +7,7 @@ import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
+import 'package:macro_time/features/profile/models/kitchen_equipment_preferences.dart';
 
 abstract interface class CoachTurnService {
   Future<CoachTurnResult> run(
@@ -35,14 +36,21 @@ class CoachTurnResult {
       this.plan,
       this.loggedMeals = const [],
       this.localChanges,
+      this.kitchenEquipmentUpdate,
+      this.restaurantOrderLogged = false,
       this.focusMealIds = const []});
   final String message;
   final CoachTurnKind kind;
   final bool planChanged;
+  final bool restaurantOrderLogged;
   final MealPlanPreview? plan;
   final List<String> focusMealIds;
   final List<MealPreview> loggedMeals;
   final Map<String, dynamic>? localChanges;
+  final ({
+    KitchenEquipmentPreferences? previous,
+    KitchenEquipmentPreferences next
+  })? kitchenEquipmentUpdate;
 
   factory CoachTurnResult.parse(
       Object? raw, Map<String, Object?> request, MealPlanPreview? current) {
@@ -132,8 +140,28 @@ class CoachTurnResult {
             (root['kind'] != 'complete' || request['localMeals'] == null))) {
       throw const FormatException('Unexpected Meal Log changes');
     }
+    ({
+      KitchenEquipmentPreferences? previous,
+      KitchenEquipmentPreferences next
+    })? equipmentUpdate;
+    if (root['kitchenEquipmentUpdate'] case final raw?) {
+      if (!receipts.any((receipt) => receipt['tool'] == 'update_preferences')) {
+        throw const FormatException('Cooking tool update without a receipt');
+      }
+      final row = planObject(raw);
+      equipmentUpdate = (
+        previous: row['previous'] == null
+            ? null
+            : KitchenEquipmentPreferences.fromMap(planObject(row['previous'])),
+        next: KitchenEquipmentPreferences.fromMap(planObject(row['next'])),
+      );
+    }
     return CoachTurnResult(
         message: planText(root['message'], 8000),
+        kitchenEquipmentUpdate: equipmentUpdate,
+        restaurantOrderLogged: receipts.isNotEmpty &&
+            receipts
+                .every((receipt) => receipt['tool'] == 'log_restaurant_food'),
         kind: CoachTurnKind.values.byName(root['kind'] as String),
         planChanged: changed,
         plan: plan,

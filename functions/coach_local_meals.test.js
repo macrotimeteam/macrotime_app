@@ -36,7 +36,7 @@ function harness(steps, webResult = onlineBurger) {
     },
     restaurantLookup: async (restaurant, item) => {
       restaurantCalls.push([restaurant, item]);
-      return webResult;
+      return typeof webResult === "function" ? webResult(item) : webResult;
     },
     foodDatabase: { search: async () => [{ fdcId: 1, name: "Chicken", per100g: nutrition }] },
     store: { cached: async () => null, context: async () => ({ goals, inventory: [], profile: null }),
@@ -145,7 +145,7 @@ test("the exact breakfast report logs grounded nutrition in the breakfast slot",
 
 test("Gemini web lookup accepts a source-grounded item from a restaurant outside the app", async () => {
   const name = "Sesame Rice Bowl";
-  const json = JSON.stringify({ name, serving: "1 bowl", sourceHost: "example.com", nutrition });
+  const json = JSON.stringify({ name, serving: "1 bowl", sourceHost: "example.com", sourceType: "official", nutrition });
   const reference = "https://www.example.com/menu/nutrition";
   const lookup = createRestaurantLookup({ callGemini: async options => {
     assert.equal(options.googleSearch, true);
@@ -160,6 +160,37 @@ test("Gemini web lookup accepts a source-grounded item from a restaurant outside
   assert.deepEqual(result.nutrition, nutrition);
   const ungrounded = createRestaurantLookup({ callGemini: async () => ({ text: json }) });
   assert.equal(await ungrounded("Harbor Cafe", name, 20000), null);
+});
+
+test("Gemini may ground an exact customized menu estimate in a third-party nutrition database", async () => {
+  const item = "Animal Style Fries";
+  const url = "https://foods.example.com/nutrition/animal-style-fries";
+  const json = JSON.stringify({ name: item, serving: "1 serving", sourceHost: "foods.example.com",
+    sourceType: "estimate", nutrition: { calories: 740, protein: 18, carbs: 55, fat: 42 } });
+  const lookup = createRestaurantLookup({ callGemini: async options => {
+    assert.match(options.systemInstruction, /mark it estimate/);
+    return { text: json, grounding: {
+      groundingChunks: [{ web: { uri: url } }],
+      groundingSupports: [{ groundingChunkIndices: [0] }],
+    } };
+  } });
+  const side = await lookup("In-N-Out", item, 20000);
+  assert.equal(side.source.estimated, true);
+  const order = harness([orderIntent("In-N-Out", ["Double-Double", item], "lunch")],
+    name => name === item ? side : onlineBurger);
+  const result = await order.run({ message: "double double with animal fries",
+    localMeals: [row("planned-lunch", { slot: "lunch", planned: true, time: "12:30" })] });
+  assert.deepEqual(result.localChanges.upserts.map(meal => meal.nutrition.calories), [610, 740]);
+  assert.match(result.message, /Animal Style Fries is estimated/);
+  assert.equal(result.loggedMeals[1].source.estimated, true);
+});
+test("a missing side does not prevent the sourced items from logging", async () => {
+  const api = harness([orderIntent("In-N-Out", ["Double-Double", "Animal Style Fries"], "lunch")],
+    name => name === "Double-Double" ? onlineBurger : null);
+  const result = await api.run({ message: "double double with animal fries" });
+  assert.equal(result.kind, "complete");
+  assert.equal(result.localChanges.upserts.length, 1);
+  assert.match(result.message, /Logged In-N-Out Double-Double.*couldn't find sourced nutrition for Animal Style Fries/);
 });
 
 test("plain today planning checks and acknowledges Meal Log before asking for a planning mode", async () => {

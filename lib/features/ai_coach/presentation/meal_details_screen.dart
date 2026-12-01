@@ -144,7 +144,10 @@ class _MealDetailsScreenState extends State<MealDetailsScreen> {
                 Text(entry == null || !adjustable
                     ? 'Serving: $portion'
                     : 'One serving: $serving'),
-                if (source != null) Text('Nutrition source: ${source.name}'),
+                if (source != null)
+                  Text(source.estimated
+                      ? 'Estimated nutrition from ${source.name}'
+                      : 'Nutrition source: ${source.name}'),
                 if (adjustable) ...[
                   const SizedBox(height: 12),
                   Form(

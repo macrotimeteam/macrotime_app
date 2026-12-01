@@ -43,6 +43,7 @@ flutter:
   assets:
     - assets/fonts/inter/LICENSE.txt
     - assets/food_data_central.json
+    - assets/food_search_sr_legacy.json
 
   fonts:
     - family: Inter

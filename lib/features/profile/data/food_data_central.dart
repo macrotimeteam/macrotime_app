@@ -15,8 +15,43 @@ class FoodDataCentral {
 
   static Future<FoodDataCentral> load() async => _loaded ??= await _read();
 
+  static List<FoodRecord>? _searchFoods;
+  static Future<List<FoodRecord>>? _searchFoodLoad;
+
+  // The remaining SR Legacy records with all four per-100 g values.
+  static Future<List<FoodRecord>> loadSearchFoods() async {
+    try {
+      return _searchFoods ??= await (_searchFoodLoad ??= _readSearchFoods());
+    } finally {
+      _searchFoodLoad = null;
+    }
+  }
+
+  static Future<List<FoodRecord>> _readSearchFoods() async {
+    final rows = jsonDecode(
+            await rootBundle.loadString('assets/food_search_sr_legacy.json'))
+        as List;
+    return List.unmodifiable([
+      for (final row in rows)
+        FoodRecord(
+          id: 'fdc_${row[0]}',
+          name: row[1] as String,
+          type: 'generic',
+          source: 'usda_food_data_central',
+          servingSize: 100,
+          servingUnit: 'g',
+          calories: (row[2] as num).toDouble(),
+          protein: (row[3] as num).toDouble(),
+          carbs: (row[4] as num).toDouble(),
+          fat: (row[5] as num).toDouble(),
+        ),
+    ]);
+  }
+
   final List<FoodRecord> foods;
   final List<FoodRecord> recommended;
+  late final Set<String> recommendedIds =
+      Set.unmodifiable(recommended.map((food) => food.id));
   final Map<String, double> wholeFruitGrams;
   final Map<String, Map<String, FoodServingMeasure>> servingMeasures;
 

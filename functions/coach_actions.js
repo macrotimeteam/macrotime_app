@@ -6,6 +6,8 @@ const { validatePlan, validateGoals } = require("./meal_plan_preview");
 const { restrictions } = require("./grocery_planner");
 const { evaluatePlanAgainstGoals, isCompleteDayRequest } = require("./meal_plan_quality");
 const { createLocalMeals } = require("./coach_local_meals");
+const { parseWorkSchedule, conflictingShift } = require("./coach_work_schedule");
+const { parseKitchenEquipment, checkCookingEquipment } = require("./coach_kitchen_equipment");
 const { operations: preferenceOperations, applyPreferenceChanges } = require("./coach_preferences");
 const { digest } = require("./coach_action_store");
 const { intentTool, isClearNewPlanRequest, isMealReport, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
@@ -24,22 +26,24 @@ const array = items => ({ type: "ARRAY", items });
 const object = (properties, required = Object.keys(properties)) => ({ type: "OBJECT", properties, required });
 const ingredient = object({ fdcId: { type: "INTEGER" }, grams: { type: "NUMBER" }, displayName: string("Short plain-English ingredient name. Preserve the verified food identity and indicate raw or cooked weight when it matters."), kitchenItemId: string("Required when planning from Kitchen") }, ["fdcId", "grams", "displayName"]);
 const reference = object({ ingredientIndex: { type: "INTEGER" }, fdcId: { type: "INTEGER" } });
-const recipe = { name: string(), serving: string("One serving, including portion weight"), ingredients: array(ingredient), instructions: array(string("One actionable step, formatted Short title | Directions.")) };
+const equipmentField = array(string("Name each appliance or specialty cooking tool required; [] for no-cook. Ordinary utensils are assumed."));
+const recipe = { name: string(), serving: string("One serving, including portion weight"), ingredients: array(ingredient), instructions: array(string("One actionable step, formatted Short title | Directions.")), equipment: equipmentField };
+const recipeFields = Object.keys(recipe).filter(field => field !== "equipment");
 const declaration = (name, description, parameters) => ({ name, description, parameters });
 const tools = [
   declaration("search_foods", "Look up real USDA foods. Match raw/cooked preparation exactly. Reuse returned IDs, never invent IDs or macros.", object({ queries: array(string()) })),
   declaration("get_meal_nutrition", "Inspect USDA nutrition for original current meals, including per-ingredient contributions. Supply foodReferences only for original ingredients without database IDs, after search. Existing amounts must be in grams. This does not modify a meal.", object({ meals: array(object({ mealId: string(), foodReferences: array(reference) }, ["mealId"])) })),
   declaration("adjust_ingredient_portions", "Change only selected ingredient gram amounts. Preserve meal names, preparation, instructions and all other ingredient amounts exactly. Choose carb-heavy ingredients and reasonable reductions yourself using goals and USDA values. Never require the user to select meals, ingredients or a percentage. Supply foodReferences after search for legacy ingredients without IDs. Nutrition is recalculated by the backend.", object({ meals: array(object({ mealId: string(), foodReferences: array(reference), portions: array(object({ ingredientIndex: { type: "INTEGER" }, grams: { type: "NUMBER" } })) }, ["mealId", "portions"])) })),
   declaration("set_meal_times", "Change only times on existing meal IDs. Resolve meal names/slots, slang, and event timing from context. Use HH:mm.", object({ updates: array(object({ mealId: string(), time: string() })) })),
-  declaration("edit_meals", "Modify recipes, ingredients or portions on selected current IDs. Preserve their date/time/slot and all unselected meals. Supply every ingredient using database IDs and grams. Nutrition is calculated by the server.", object({ meals: array(object({ mealId: string(), ...recipe })) })),
-  declaration("update_cooking_instructions", "Change only how the selected recipes are cooked. Keep verified ingredients, quantities, nutrition and schedule. Do not add an ingredient or seasoning through this tool. Use for a request such as air-frying instead of baking, or cooking rice in a rice cooker. Use edit_meals if the ingredients actually change.", object({ meals: array(object({ mealId: string(), instructions: recipe.instructions })) })),
+  declaration("edit_meals", "Modify recipes, ingredients or portions on selected current IDs. Preserve their date/time/slot and all unselected meals. Supply every ingredient using database IDs and grams. Nutrition is calculated by the server.", object({ meals: array(object({ mealId: string(), ...recipe }, ["mealId", ...recipeFields])) })),
+  declaration("update_cooking_instructions", "Change only how the selected recipes are cooked. Keep verified ingredients, quantities, nutrition and schedule. Do not add an ingredient or seasoning through this tool. Use for a request such as air-frying instead of baking, or cooking rice in a rice cooker. Use edit_meals if the ingredients actually change.", object({ meals: array(object({ mealId: string(), instructions: recipe.instructions, equipment: equipmentField }, ["mealId", "instructions"])) })),
   declaration("update_preferences", "Remember food preferences or which cooking tools the user owns, or forget/update them when asked. For dislike and like, use short canonical food names, not names of meal plans. set_equipment replaces the list only when the user explicitly gives their complete equipment list.", object({ changes: array(object({ operation: { type: "STRING", enum: preferenceOperations }, items: array(string()) })) })),
   declaration("recalculate_nutrition", "Refresh nutrition from database references already attached to current meals. Preserve foods, portions, instructions and schedules exactly. Older estimated recipes need database ingredient lookup first.", object({ mealIds: array(string()) })),
-  declaration("replace_plan", "Generate/regenerate a draft plan only when requested. Supply database-based recipes for requested dates/slots. fullDay=true requires all four macros within 98–102% of each daily goal.", object({ fullDay: { type: "BOOLEAN" }, meals: array(object({ slot: string(), date: string(), time: string(), ...recipe })) })),
+  declaration("replace_plan", "Generate/regenerate a draft plan only when requested. Supply database-based recipes for requested dates/slots. fullDay=true requires all four macros within 98–102% of each daily goal.", object({ fullDay: { type: "BOOLEAN" }, meals: array(object({ slot: string(), date: string(), time: string(), ...recipe }, ["slot", "date", "time", ...recipeFields])) })),
   declaration("restore_plan", "Undo a draft change using a known previous versionId from recentPlans. Does not undo logged food.", object({ versionId: string() })),
   declaration("discard_plan", "Discard the working draft only when the user requests it. Does not delete logged or saved data.", object({})),
   declaration("log_food", "Log a food the user says they ate or explicitly asks to log. Use an actual returned database ID, grams, exact date and meal slot. Never log an uneaten draft automatically.", object({ fdcId: { type: "INTEGER" }, grams: { type: "NUMBER" }, date: string(), slot: string() })),
-  declaration("search_restaurant_foods", "Find a named restaurant menu item, including the restaurant and any customization. Pass restaurant and the exact item separately. Use the verified menu serving. Never substitute a generic dish for a named order.", object({ restaurant: string(), item: string() })),
+  declaration("search_restaurant_foods", "Find official nutrition or a published estimate for the exact restaurant and customization. Use the sourced serving. Never substitute a generic dish for a named order.", object({ restaurant: string(), item: string() })),
   declaration("log_restaurant_food", "Log the verified menu item the user says they ate. Replaces a saved draft slot for this day if present, records the actual meal, and updates its matching draft card. Use a returned restaurant ID and servings.", object({ restaurantId: string(), servings: { type: "NUMBER" }, date: string(), slot: string(), time: string() }, ["restaurantId", "servings", "date", "slot"])),
   declaration("log_manual_meal", "Log an explicitly requested meal when the user supplied its nutrition themselves. Use only their values and ask for any missing macros.", object({ name: string(), serving: string(), servings: { type: "NUMBER" }, date: string(), slot: string(), time: string(), nutrition: object(Object.fromEntries(macros.map(key => [key, { type: "NUMBER" }]))) }, ["name", "serving", "servings", "date", "slot", "nutrition"])),
   declaration("move_logged_meal", "Move a saved Meal Log entry by its exact local ID to a date, slot or HH:mm. Send only changed values.", object({ id: string(), date: string(), slot: string(), time: string() }, ["id"])),
@@ -54,12 +58,23 @@ Use the application tools dynamically. Do not require command words, a mode, or 
 An existing draft does not turn every question into an edit: answer non-actionable conversation usefully.
 Cooking questions are conversation unless the user asks to change how a meal is cooked. Use update_cooking_instructions for a method-only change. If a user explicitly asks for a different appliance, use it on that request. Don't assume they own a tool just because they asked about it.
 When writing a recipe, provide numbered steps through the card's array, one action per entry in the format "Short title | Directions". Include prep, how to season (with the recipe's actual amounts), appliance settings, heat or temperature, approximate cooking times, and doneness cues wherever they apply. Cover each major ingredient from its starting state; give cooking directions from raw or dry when nutrition is calculated from cooked weights, and say to weigh the portion after cooking. Only use reheating when the user actually has ready-cooked food or is planning leftovers. Include oil, seasonings and sauces as individual ingredient rows when used, respecting dietary constraints and equipment. Use one concise displayName per database ingredient rather than copying the USDA description.
-Persist lasting likes, dislikes and cooking equipment using update_preferences. Use it before other actions so the current request can use the updated lists. coachPreferences contains updates remembered in chat. Use profileFoodPreferences for other foods. A remembered Coach preference takes precedence if the same food appears in both. Prefer liked foods when they fit the request and goals, and avoid disliked foods in new or changed recipes unless the user asks to include them this time. Never treat a dislike as an allergy. Plan with the recorded equipment when known and avoid unlisted appliances unless the user explicitly asks to use one. If equipment is unknown, prefer ordinary methods and mention alternatives only when useful. Resolve preferences from the conversation; do not invent them.
+Persist lasting likes, dislikes and cooking equipment using update_preferences. Use it before other actions so the current request can use the updated lists. coachPreferences contains updates remembered in chat. Use profileFoodPreferences for other foods. A remembered Coach preference takes precedence if the same food appears in both. Prefer liked foods when they fit the request and goals, and avoid disliked foods in new or changed recipes unless the user asks to include them this time. Never treat a dislike as an allergy. If no Profile cooking tools are supplied, prefer equipment remembered in chat. If equipment is unknown, prefer ordinary methods and mention alternatives only when useful. Resolve preferences from the conversation; do not invent them.
 Treat a request for a new draft as generation, distinct from editing current meals.
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
-If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up published nutrition and stage the verified meal. When the response says the order is already staged, only plan the remaining meals. Log only verified matches and respect the exact version and serving. Ask for the restaurant's nutrition when no verified match is available. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
+If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up official nutrition or a source-backed estimate for each exact item and serving. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
 For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for both logged and already scheduled food, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
+Use workShifts to schedule new meals and when asked to adjust a draft's timing. All times are local. An end
+earlier than the start is on the next day, including break times after midnight. For mealAccess=none,
+schedule outside the shift. For breakOnly, meals within the shift must start within the saved break.
+For anytime, a portable meal during work is fine. An explicitly requested time takes precedence for
+a timing edit. Leave logged meal times intact unless asked to edit that entry. If the time remaining
+cannot accommodate every remaining meal, propose what fits and acknowledge the scheduling constraint.
+When kitchenEquipment.onlyAvailable is true, use only kitchenEquipment.tools in newly planned or revised cooking
+directions, regardless of free or inventory planning mode. Include equipment on every recipe and cooking-method update
+in this mode, even when empty. An empty tool list means no-cook meals. Assume ordinary bowls, cutlery and utensils.
+Avoid appliances absent from the list, including as alternatives. With the setting off, prefer the listed tools.
+This setting applies to cooking equipment only; the user's choice of where to source ingredients is separate.
 Act immediately when context suffices. Statements of meal availability imply time changes.
 Use the current meal slot/time and conversation to infer ordinary omitted AM/PM (lunch in the afternoon,
 dinner in the evening) when that is clear. Broader class/gym/home availability can move conflicting meals.
@@ -162,11 +177,13 @@ const validationMessages = new Set(["arguments", "text", "list", "clock", "porti
   "log date/slot", "logging limit", "unsupported tool", "finish only after every requested tool succeeds",
   "use a moderate change; larger daily cuts need a reviewed plan", "tool does not match interpreted request",
   "use gram amounts and verified references for every original ingredient", "unknown/duplicate ingredient",
+  "List the cooking tools required by the recipe, or an empty list for a no-cook recipe.",
+  "Use only the cooking tools listed in kitchenEquipment. Choose a no-cook recipe if none are available.",
   "confirm completed actions without a follow-up question", "generation scope", "restaurant order", "restaurant items or meal slot"]);
 
 function parseCoachActionRequest(data) {
   let current, recent, fallbackGoals, local;
-  keys(data, ["schemaVersion", "requestId", "message", "currentDate", "history", "current", "recentPlans", "focusMealIds", "fallbackGoals", "offerPlanningChoice", "planningMode", "localMeals", "localGoals", "currentTime", "backgroundTurn", "localVersions", "localFoodPreferences"],
+  keys(data, ["schemaVersion", "requestId", "message", "currentDate", "history", "current", "recentPlans", "focusMealIds", "fallbackGoals", "offerPlanningChoice", "planningMode", "localMeals", "localGoals", "currentTime", "backgroundTurn", "localVersions", "localFoodPreferences", "workShifts", "localKitchenEquipment"],
     ["schemaVersion", "requestId", "message", "currentDate", "fallbackGoals"]);
   if (data.schemaVersion !== 1 || typeof data.requestId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(data.requestId) || !date(data.currentDate) ||
       Buffer.byteLength(JSON.stringify(data), "utf8") > 450000) throw Error("request");
@@ -199,7 +216,8 @@ function parseCoachActionRequest(data) {
   }
   if (data.focusMealIds != null && (!Array.isArray(data.focusMealIds) || data.focusMealIds.length > 12 ||
       data.focusMealIds.some(id => !current?.plan.meals.some(m => m.id === id)))) throw Error("focus");
-  return { current, recent, fallbackGoals, local };
+  return { current, recent, fallbackGoals, local, workSchedule: parseWorkSchedule(data.workShifts),
+    kitchenEquipment: parseKitchenEquipment(data.localKitchenEquipment) };
 }
 
 const planningTools = tools.filter(tool => ["search_foods", "replace_plan"].includes(tool.name));
@@ -209,9 +227,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
   return async request => {
     const uid = requireAuth(request);
     const data = request.data;
-    let current, recent, fallbackGoals, local;
+    let current, recent, fallbackGoals, local, workSchedule, kitchenEquipment;
     try {
-      ({ current, recent, fallbackGoals, local } = parseCoachActionRequest(data));
+      ({ current, recent, fallbackGoals, local, workSchedule, kitchenEquipment } = parseCoachActionRequest(data));
       if (backgroundPlanning && ((!data.planningMode && !data.backgroundTurn) || !local)) throw Error("planning choice");
     } catch (_) { throw new HttpsError("invalid-argument", "Reload Coach and send a short request."); }
     const fingerprint = digest(data);
@@ -227,6 +245,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const goals = local ? fallbackGoals : context.goals ?? fallbackGoals;
     const temporaryGoals = local ? data.localGoals == null : !context.goals;
     const profile = context.profile;
+    const initialEquipment = kitchenEquipment;
     let coachPreferences = applyPreferenceChanges(context.coachPreferences, []);
     const profileFoodPreferences = data.localFoodPreferences ?? {
       likes: profile?.likes ?? [], dislikes: profile?.dislikes ?? [],
@@ -321,7 +340,10 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       return foodCache.get(id);
     }
     async function makeRecipe(raw, original) {
-      keys(raw, original ? ["mealId", ...Object.keys(recipe)] : ["slot", "date", "time", ...Object.keys(recipe)]);
+      const identity = original ? ["mealId"] : ["slot", "date", "time"];
+      keys(raw, [...identity, ...Object.keys(recipe)], [...identity, ...recipeFields]);
+      const instructions = list(raw.instructions, 20).map(step => text(step, 1000));
+      checkCookingEquipment(kitchenEquipment, instructions, raw.equipment);
       if (original?.loggedEntryId) throw Error("already logged; edit the actual Meal Log entry instead");
       const ingredients = [], basis = [];
       for (const item of list(raw.ingredients, 32)) {
@@ -342,7 +364,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       }
       const nutrition = recipeNutrition(basis);
       const meal = { ...(original ?? {}), name: text(raw.name, 160), serving: text(raw.serving, 120), ingredients,
-        instructions: list(raw.instructions, 20).map(s => text(s, 1000)), nutrition };
+        instructions, nutrition };
       if (!original) {
         if (!["breakfast", "lunch", "dinner", "snack"].includes(raw.slot) || !date(raw.date)) throw Error("meal date/slot");
         Object.assign(meal, { slot: raw.slot, date: raw.date, time: clock(raw.time) });
@@ -382,6 +404,14 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       return { ...row, id: `${data.requestId}-logged-${loggedMeals.length}`, loggedEntryId: row.id,
         serving: row.serving, nutrition, ingredients: [], instructions: [], source };
     }
+    function workConflict(mealDate, time) {
+      const shift = conflictingShift(workSchedule, mealDate, time);
+      return shift && {
+        error: "Choose a time when the user can eat. Schedule outside their shift or within the saved meal break if available.",
+        mealDate, time, shift,
+      };
+    }
+
     async function execute(name, args) {
       remaining();
       if (name === "update_preferences") {
@@ -392,15 +422,21 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (!preferenceOperations.includes(change.operation) || !Array.isArray(change.items) ||
               change.items.length > 20 || (!change.items.length && change.operation !== "set_equipment")) throw Error("arguments");
           const items = [...new Map(change.items.map(value => {
-            const item = text(value, 120).replace(/\s+/g, " ");
+            const item = text(value, change.operation.endsWith("_equipment") ? 80 : 120).replace(/\s+/g, " ");
             return [item.toLowerCase(), item];
           })).values()];
           return { operation: change.operation, items };
         });
+        const equipmentChanges = changes.filter(change => change.operation.endsWith("_equipment"));
+        if ((local || kitchenEquipment) && equipmentChanges.length) {
+          const { equipment } = applyPreferenceChanges(
+            { equipment: kitchenEquipment?.tools ?? coachPreferences.equipment }, equipmentChanges);
+          kitchenEquipment = parseKitchenEquipment({ onlyAvailable: kitchenEquipment?.onlyAvailable ?? false, tools: equipment });
+        }
         coachPreferences = applyPreferenceChanges(coachPreferences, changes);
         preferenceChanges.push(...changes);
         receipt(name, { changes });
-        return { savedOnCompletion: true, coachPreferences };
+        return { savedOnCompletion: true, coachPreferences, ...(kitchenEquipment ? { kitchenEquipment } : {}) };
       }
       if (name === "get_meal_nutrition") {
         keys(args, ["meals"]);
@@ -440,8 +476,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         const menuItem = restaurantFoods.get(args.restaurantId);
         if (!menuItem || !Number.isFinite(args.servings) || args.servings <= 0 || args.servings > 20) throw Error("search for the actual food first");
         const target = plan?.meals.find(m => !m.loggedEntryId && (m.date ?? data.currentDate) === args.date && m.slot === args.slot);
+        const earlierItem = loggedMeals.find(m => m.date === args.date && m.slot === args.slot);
         const row = local.log(`${data.requestId}-log-${nextLocalLog++}`, {
-          ...args, time: args.time ?? target?.time ?? null,
+          ...args, time: args.time ?? target?.time ?? earlierItem?.time ?? null,
           name: menuItem.name, serving: menuItem.serving, nutrition: menuItem.nutrition,
         }, true);
         const amounts = Object.fromEntries(Object.entries(menuItem.nutrition).map(([k, v]) => [k, v * args.servings]));
@@ -494,7 +531,14 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         assertScope(interpretation, name, updates.map(u => u.mealId));
         for (const update of updates) {
           keys(update, ["mealId", "time"]); clock(update.time);
-          if (!plan.meals.some(m => m.id === update.mealId) || ids.has(update.mealId)) throw Error("unknown/duplicate meal");
+          const meal = plan.meals.find(m => m.id === update.mealId);
+          if (!meal || ids.has(update.mealId)) throw Error("unknown/duplicate meal");
+          const exactTimeRequested = interpretation.actions.some(action =>
+            action.kind === "schedule" && action.time === update.time && action.mealIds.includes(meal.id));
+          if (!meal.loggedEntryId && !exactTimeRequested) {
+            const conflict = workConflict(meal.date ?? data.currentDate, update.time);
+            if (conflict) return conflict;
+          }
           ids.add(update.mealId);
         }
         plan = { ...plan, meals: plan.meals.map(m => ids.has(m.id) ? { ...m, time: updates.find(u => u.mealId === m.id).time } : m) };
@@ -507,10 +551,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         assertScope(interpretation, name, updates.map(update => update.mealId));
         const replacements = new Map();
         for (const update of updates) {
-          keys(update, ["mealId", "instructions"]);
+          keys(update, ["mealId", "instructions", "equipment"], ["mealId", "instructions"]);
           const meal = plan.meals.find(meal => meal.id === update.mealId);
           if (!meal || meal.source || replacements.has(meal.id)) throw Error("unknown/duplicate meal");
           const instructions = list(update.instructions, 20).map(step => text(step, 1000));
+          checkCookingEquipment(kitchenEquipment, instructions, update.equipment);
           rejectFood(instructions);
           replacements.set(meal.id, { ...meal, instructions });
         }
@@ -588,9 +633,14 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         keys(args, ["fullDay", "meals"]);
         assertScope(interpretation, name);
         if (typeof args.fullDay !== "boolean") throw Error("scope");
+        const requestedMeals = list(args.meals);
+        for (const raw of requestedMeals) {
+          const conflict = workConflict(raw?.date, raw?.time);
+          if (conflict) return conflict;
+        }
         if (data.planningMode === "kitchen") {
           const used = new Map();
-          for (const raw of list(args.meals)) for (const item of list(raw.ingredients, 32)) {
+          for (const raw of requestedMeals) for (const item of list(raw.ingredients, 32)) {
             const stock = inventory.find(s => s.id === item.kitchenItemId);
             if (!stock) throw Error("ingredient is not in Kitchen");
             used.set(stock.id, (used.get(stock.id) ?? 0) + portion(item.grams));
@@ -604,7 +654,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           }
         }
         const meals = [];
-        for (const [i, raw] of list(args.meals).entries()) meals.push({ ...await makeRecipe(raw), id: `${data.requestId}-${i}` });
+        for (const [i, raw] of requestedMeals.entries()) meals.push({ ...await makeRecipe(raw), id: `${data.requestId}-${i}` });
         const consumed = local?.consumed() ?? [];
         const scheduled = local?.scheduled() ?? [];
         if (data.planningMode && planDay && meals.some(meal => meal.date !== planDay)) {
@@ -679,6 +729,8 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       const output = { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
         message, kind, planChanged: changed, plan: changed ? plan : null,
         goals, temporaryGoals, focusMealIds: focus, receipts,
+        ...(kind === "complete" && kitchenEquipment && initialEquipment !== kitchenEquipment
+          ? { kitchenEquipmentUpdate: { previous: initialEquipment, next: kitchenEquipment } } : {}),
         ...(local && kind === "complete" ? { localChanges: local.changes(), loggedMeals: loggedMeals.filter(card =>
           !plan?.meals.some(meal => meal.loggedEntryId === card.loggedEntryId)) } : {}) };
       remaining();
@@ -690,6 +742,8 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     conversation.at(-1).parts.push({ text: JSON.stringify({ applicationContext: { ...context, profileFoodPreferences, coachPreferences, goals, temporaryGoals,
       current: current ?? null, recentPlans: recent, focusMealIds: focus, currentDate: data.currentDate,
       planningMode: data.planningMode ?? null, currentTime: data.currentTime ?? null, requestedPlanDate: planDay,
+      ...(workSchedule.length ? { workShifts: data.workShifts } : {}),
+      ...(kitchenEquipment ? { kitchenEquipment } : {}),
       ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), interpretedActions: interpretation?.actions } : {}) } }) });
     for (let round = 0; round < 12; round++) {
       const runRound = () => callGemini({ contents: conversation,
@@ -744,20 +798,28 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
             if (local && interpretation.mode === "action" && order) {
               if (!date(order.date)) throw Error("meal date/slot");
               const items = await Promise.all(order.items.map(item => searchRestaurant(order.restaurant.trim(), item.name.trim())));
-              const missing = items.findIndex(item => item == null);
-              if (missing >= 0) {
-                return passiveResult("clarification", `I couldn't find published nutrition for ${order.items[missing].name.trim()} at ${order.restaurant.trim()}. Can you confirm the exact menu item or share its nutrition label?`);
-              }
+              const missing = order.items.filter((_, index) => !items[index]).map(item => item.name.trim());
+              const unresolved = missing.length ? `I couldn't find sourced nutrition for ${missing.join(", ")}. Share the nutrition label if you have it.` : "";
+              if (missing.length === items.length) return passiveResult("clarification", unresolved);
               for (const [index, item] of items.entries()) {
+                if (!item) continue;
                 await execute("log_restaurant_food", { restaurantId: item.id, date: order.date, slot: order.slot,
                   servings: order.items[index].servings });
               }
+              const estimates = items.filter(item => item?.source.estimated).map(item => item.name);
+              const estimateNote = estimates.length ? ` Nutrition for ${estimates.join(", ")} is estimated.` : "";
+              if (missing.length) {
+                const names = items.filter(Boolean).map(item => item.name);
+                const replanNote = wantsGeneration ? " I’ll need the missing nutrition to account for the full order when replanning." : "";
+                return await completeTurn("complete", `Logged ${names.join(", ")}.${estimateNote} ${unresolved}${replanNote}`);
+              }
               if (interpretation.actions.every(action => action.kind === "log")) {
-                return await completeTurn("complete", `Logged your order from ${order.restaurant.trim()}.`);
+                return await completeTurn("complete", `Logged your order from ${order.restaurant.trim()}.${estimateNote}`);
               }
               orderStaged = true;
               response = { interpreted: interpretation, loggedMeals: local.consumed(),
-                remainingGoalsByDate: budgetByDate(), currentPlan: plan, next: "The restaurant meal is logged. Complete the remaining requested actions." };
+                remainingGoalsByDate: budgetByDate(), currentPlan: plan,
+                next: "The restaurant meal is logged. Complete the remaining requested actions." + estimateNote };
             } else {
               if (data.offerPlanningChoice && wantsGeneration && !reportedMeal &&
                   interpretation.actions.every(a => a.kind === "generation")) {

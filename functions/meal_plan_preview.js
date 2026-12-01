@@ -49,9 +49,11 @@ function validatePlan(raw) {
     for (const key of optional) if (source[key] != null) nutrition[key] = number(source[key]);
     const readOnlySource = meal.source == null ? null : object(meal.source);
     if (readOnlySource && (!/^https:\/\//.test(text(readOnlySource.url, 400)) || !text(readOnlySource.name, 120) ||
+        (readOnlySource.estimated != null && typeof readOnlySource.estimated !== "boolean") ||
         !text(meal.loggedEntryId, 200) || meal.ingredients?.length !== 0 || meal.instructions?.length !== 0)) throw Error("meal source");
     return {
-      ...(readOnlySource ? { source: { name: readOnlySource.name, url: readOnlySource.url }, loggedEntryId: meal.loggedEntryId } : {}),
+      ...(readOnlySource ? { source: { name: readOnlySource.name, url: readOnlySource.url,
+        ...(readOnlySource.estimated ? { estimated: true } : {}) }, loggedEntryId: meal.loggedEntryId } : {}),
       name: text(meal.name, 160), slot, date: meal.date == null ? null : date(meal.date),
       time, serving: text(meal.serving, 120),
       ingredients: (readOnlySource ? [] : list(meal.ingredients, 32)).map((rawIngredient) => {

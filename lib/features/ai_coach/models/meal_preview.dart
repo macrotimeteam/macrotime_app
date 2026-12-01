@@ -77,7 +77,15 @@ class MealPreview {
           (map['instructions'] as List).isNotEmpty) {
         throw const FormatException('Invalid logged food source');
       }
-      source = (name: planText(info['name'], 120), url: url);
+      final estimated = info['estimated'];
+      if (estimated != null && estimated is! bool) {
+        throw const FormatException('Invalid restaurant estimate');
+      }
+      source = (
+        name: planText(info['name'], 120),
+        url: url,
+        estimated: estimated == true
+      );
       loggedEntryId = planText(map['loggedEntryId'], 200);
       ingredients = const [];
       instructions = const [];
@@ -98,12 +106,16 @@ class MealPreview {
   late final List<PreviewIngredient> ingredients;
   late final List<String> instructions;
   late final MealNutrition nutrition;
-  late final ({String name, Uri url})? source;
+  late final ({String name, Uri url, bool estimated})? source;
   late final String? loggedEntryId;
   Map<String, Object?> toJson() => {
         'name': name,
         if (source case final origin?)
-          'source': {'name': origin.name, 'url': origin.url.toString()},
+          'source': {
+            'name': origin.name,
+            'url': origin.url.toString(),
+            if (origin.estimated) 'estimated': true,
+          },
         if (loggedEntryId != null) 'loggedEntryId': loggedEntryId,
         'slot': slot,
         'date': date == null ? null : calendarDate(date!),

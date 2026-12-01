@@ -398,3 +398,74 @@ test("planning keeps display names apart from USDA references and nutrition", as
   });
   assert.equal(output.plan.meals[0].nutrition.calories, 247.5);
 });
+
+test("Coach retries meal generation inside an overnight shift around the saved break", async () => {
+  const shifts = [{ date: "2026-11-09", start: "22:00", end: "06:00", mealAccess: "breakOnly",
+    breakStart: "03:00", breakEnd: "03:30" }];
+  const lateMeal = time => ({ ...newMeal([{ fdcId: 123, grams: 100 }]), slot: "snack", time });
+  const api = backend([call("search_foods", { queries: ["chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [lateMeal("03:30")] }),
+    call("replace_plan", { fullDay: false, meals: [lateMeal("03:05")] }), finish()]);
+  const request = input("Plan a snack today");
+  Object.assign(request.data, { current: null, planningMode: "free", workShifts: shifts });
+  const result = await api.handler(request);
+  assert.equal(result.kind, "complete");
+  assert.equal(result.plan.meals[0].time, "03:05");
+  assert.deepEqual(JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext.workShifts, shifts);
+  assert.match(JSON.stringify(api.modelCalls[3].contents), /Choose a time when the user can eat/);
+});
+
+test("Coach keeps meals outside a no-meal shift and rejects malformed break times", async () => {
+  const shift = { date: "2026-11-10", start: "09:00", end: "17:00", mealAccess: "none" };
+  const api = backend([call("set_meal_times", { updates: [{ mealId: "meal-1", time: "14:00" }] }),
+    call("set_meal_times", { updates: [{ mealId: "meal-1", time: "17:00" }] }), finish()]);
+  const request = input("Move lunch around my shift");
+  request.data.current.plan.meals[1].date = shift.date;
+  request.data.workShifts = [shift];
+  const result = await api.handler(request);
+  assert.equal(result.plan.meals[1].time, "17:00");
+
+  request.data.workShifts = [{ ...shift, mealAccess: "breakOnly", breakStart: "16:00", breakEnd: "17:30" }];
+  await assert.rejects(api.handler(request), { code: "invalid-argument" });
+});
+
+test("strict cooking tools catch an oven instruction disguised as an air-fryer recipe", async () => {
+  const permitted = ["Air fryer", "Rice cooker"];
+  const base = { ...newMeal([{ fdcId: 123, grams: 100 }]), equipment: ["Air fryer"] };
+  const oven = { ...base, instructions: ["Preheat the oven to 400°F."] };
+  const airFryer = { ...base, instructions: ["Air fry | Cook in the air fryer at 400°F."] };
+  const api = backend([call("search_foods", { queries: ["chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [oven] }),
+    call("replace_plan", { fullDay: false, meals: [airFryer] }), finish()]);
+  const request = input("Plan lunch today");
+  Object.assign(request.data, { current: null, planningMode: "free",
+    localKitchenEquipment: { tools: permitted, onlyAvailable: true } });
+  const result = await api.handler(request);
+  const context = JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext;
+  assert.deepEqual(context.kitchenEquipment.tools, permitted);
+  assert.match(JSON.stringify(api.modelCalls[3].contents), /Use only the cooking tools/);
+  assert.deepEqual(result.plan.meals[0].instructions, airFryer.instructions);
+});
+
+test("an empty strict tool list permits a no-cook meal", async () => {
+  const base = { ...newMeal([{ fdcId: 123, grams: 100 }]), equipment: [] };
+  const api = backend([call("search_foods", { queries: ["cooked chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [{ ...base, instructions: ["Slice the cooked chicken and serve cold."] }] }),
+    finish()]);
+  const request = input("Plan lunch today");
+  Object.assign(request.data, { current: null, planningMode: "free",
+    localKitchenEquipment: { tools: [], onlyAvailable: true } });
+  const result = await api.handler(request);
+  assert.equal(result.kind, "complete");
+});
+
+test("Coach equipment updates preserve the strict setting and return the changed list for Profile", async () => {
+  const previous = { tools: ["Air fryer"], onlyAvailable: true };
+  const api = backend([call("update_preferences", { changes: [{ operation: "add_equipment", items: ["Rice cooker"] }] }),
+    finish("I added a rice cooker to your tools.")],
+  { intentOverride: { mode: "action", actions: [{ kind: "preferences" }] } });
+  const result = await api.handler({ ...input("I bought a rice cooker"),
+    data: { ...input("I bought a rice cooker").data, localKitchenEquipment: previous } });
+  assert.deepEqual(result.kitchenEquipmentUpdate, { previous,
+    next: { tools: ["Air fryer", "Rice cooker"], onlyAvailable: true } });
+});

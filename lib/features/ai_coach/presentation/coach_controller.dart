@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:macro_time/features/ai_coach/data/coach_chat_repository.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,7 @@ class CoachController extends ChangeNotifier {
       {this.contextProvider,
       this.turnService,
       this.backgroundPlans,
+      this.chatRepository,
       this.mealLog,
       this.mealPlanService,
       this.mealPlanAdjustmentService,
@@ -45,10 +47,13 @@ class CoachController extends ChangeNotifier {
       this.planAttemptTimeout = const Duration(seconds: 40),
       this.planTimeout = const Duration(seconds: 125),
       this.timeout = const Duration(seconds: 45)}) {
-    _planJobs =
-        backgroundPlans?.watch().listen(_observePlanJob, onError: (Object _) {
-      // Firestore reconnects automatically. Preserve the pending job meanwhile.
-    });
+    if (chatRepository == null) {
+      _watchPlans();
+    } else {
+      _historyReady = false;
+      addListener(_recordChat);
+      unawaited(_loadChats());
+    }
   }
   final CoachClient client;
 
@@ -59,7 +64,138 @@ class CoachController extends ChangeNotifier {
   final BackgroundCoachPlans? backgroundPlans;
   StreamSubscription<CoachPlanJob?>? _planJobs;
   CoachPlanJob? _latestPlanJob;
-  String? _backgroundId, _seenPlanJob, _finishingBackgroundId;
+  String? _backgroundId, _seenPlanJob, _finishingBackgroundId, _resettingJob;
+  String? _lastResetJob;
+  final CoachChatRepository? chatRepository;
+  final _chats = <String, CoachChat>{};
+  String? _activeChatId, _restoringChatJob, _handledJobId, _savedPlanId;
+  bool _historyReady = true;
+  bool historyUnavailable = false;
+  Future<void> _chatWrites = Future.value();
+  CoachChatHistory? _lastQueuedHistory;
+
+  bool get historyReady => _historyReady;
+  String? get activeChatId => _activeChatId;
+  String? get savedPlanId => _savedPlanId;
+  List<CoachChat> get chats => _chats.values.toList()
+    ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+  Future<void> _loadChats() async {
+    try {
+      final history = await chatRepository!.load();
+      if (_disposed) return;
+      _chats.addEntries(history.chats.map((chat) => MapEntry(chat.id, chat)));
+      _handledJobId = history.handledJobId;
+      _lastQueuedHistory = history;
+      if (_chats[history.activeId] case final active?) _activateChat(active);
+    } catch (_) {
+      if (!_disposed) historyUnavailable = true;
+    } finally {
+      if (!_disposed) {
+        _historyReady = true;
+        _watchPlans();
+        notifyListeners();
+      }
+    }
+  }
+
+  void _watchPlans() {
+    _planJobs =
+        backgroundPlans?.watch().listen(_observePlanJob, onError: (Object _) {
+      // The subscription reconnects automatically.
+    });
+  }
+
+  void _recordChat() {
+    if (chatRepository == null || !_historyReady || historyUnavailable) return;
+    final pendingId = planAccepted ? _backgroundId : null;
+    if (_messages.isNotEmpty &&
+        (!busy || pendingId != null) &&
+        _messages.any((m) => m.role == CoachRole.user)) {
+      final id =
+          _activeChatId ??= 'chat-${DateTime.now().microsecondsSinceEpoch}';
+      final previous = _chats[id];
+      final snapshot = List<CoachMessage>.unmodifiable(_messages
+          .where((message) => !_dismissedTurnIds.contains(message.id)));
+      final choice = planningChoice?.kind.name;
+      if (previous == null ||
+          !listEquals(previous.messages, snapshot) ||
+          !listEquals(previous.recentPlans, _recentPlans) ||
+          previous.savedPlanId != _savedPlanId ||
+          previous.planningChoice != choice ||
+          previous.pendingJobId != pendingId) {
+        _chats[id] = CoachChat(
+          id: id,
+          updatedAt: DateTime.now(),
+          messages: snapshot,
+          recentPlans: List.unmodifiable(_recentPlans),
+          savedPlanId: _savedPlanId,
+          pendingJobId: pendingId,
+          planningChoice: choice,
+          planningPrompt: choice == null ? null : _lastPrompt,
+        );
+      }
+    }
+    final next =
+        (activeId: _activeChatId, handledJobId: _handledJobId, chats: chats);
+    final queued = _lastQueuedHistory;
+    if (queued?.activeId == next.activeId &&
+        queued?.handledJobId == next.handledJobId &&
+        listEquals(queued?.chats, next.chats)) return;
+    _lastQueuedHistory = next;
+    _chatWrites = _chatWrites.then((_) async {
+      try {
+        await chatRepository!.save(next);
+      } catch (_) {
+        if (_disposed) return;
+        _lastQueuedHistory = null;
+      }
+    });
+  }
+
+  Future<void> flushChatHistory() => _chatWrites;
+
+  void markPlanSaved(String planId) {
+    if (_currentPlan?.id != planId) return;
+    _savedPlanId = planId;
+    notifyListeners();
+  }
+
+  void _activateChat(CoachChat chat) {
+    _activeChatId = chat.id;
+    _savedPlanId = chat.savedPlanId;
+    _messages.addAll(chat.messages);
+    _recentPlans.addAll(chat.recentPlans);
+    for (final message in chat.messages) {
+      if (_id <= message.id) _id = message.id + 1;
+      if (message.plan != null) {
+        _currentPlan = message.plan;
+        _currentPlanMessageId = message.id;
+      }
+    }
+    if (_messages.lastOrNull?.state == CoachMessageState.failed &&
+        _messages.length >= 2) {
+      _dismissedTurnIds
+          .addAll(_messages.skip(_messages.length - 2).map((m) => m.id));
+    }
+    if (chat.planningChoice case final choice?) {
+      _toolTurn = true;
+      _lastPrompt = chat.planningPrompt;
+      final id = _newToolId();
+      _toolRequest = _makeToolRequest(_lastPrompt!, id);
+      planningChoice = PlanningChoice(
+          PlanningChoiceKind.values.byName(choice), _messages.last.id, id);
+    }
+    if (chat.pendingJobId case final jobId?) {
+      _restoringChatJob = jobId;
+      _backgroundId = jobId;
+      _planAccepted = true;
+      busy = true;
+      progressKind = CoachProgressKind.generation;
+      _startJobExpiry(const Duration(minutes: 11));
+    }
+  }
+
   Timer? _jobExpiry;
   bool _planAccepted = false;
   bool _notificationsEnabled = false;
@@ -97,14 +233,20 @@ class CoachController extends ChangeNotifier {
   }
 
   void _observePlanJob(CoachPlanJob? job, {bool recoverRunning = false}) {
-    if (_disposed) return;
+    if (_disposed ||
+        (job != null && (job.id == _lastResetJob || job.id == _handledJobId)) ||
+        (_resettingJob != null && (job == null || job.id == _resettingJob)))
+      return;
     _latestPlanJob = job;
     if (job == null) {
       if (_seenPlanJob != null || _backgroundId != null) _resetToolSession();
       _seenPlanJob = null;
       return;
     }
-    if (job.id != _backgroundId) {
+    if (_restoringChatJob == job.id) {
+      _restoringChatJob = null;
+      _restoreBackgroundTurn(job, reuseMessages: true);
+    } else if (job.id != _backgroundId) {
       // Restore the last turn on relaunch, but do not insert another device's
       // updates into an unrelated conversation that's already in progress.
       if (_seenPlanJob == job.id || (!recoverRunning && _messages.isNotEmpty)) {
@@ -130,6 +272,7 @@ class CoachController extends ChangeNotifier {
     if (_finishingBackgroundId == job.id) return;
     if (job.phase == CoachPlanPhase.failed) {
       _backgroundId = null;
+      if (chatRepository != null) _handledJobId = job.id;
       _fail(_request,
           job.failure ?? "Coach couldn't finish this meal plan. Try again.");
       return;
@@ -141,6 +284,7 @@ class CoachController extends ChangeNotifier {
   Future<void> _finishBackgroundTurn(CoachPlanJob job, int request) async {
     try {
       final result = job.readResult(_toolBase);
+      await _applyKitchenEquipment(result);
       if (result.localChanges case final changes?) {
         final target = mealLog;
         final versions = job.expectedVersions;
@@ -152,11 +296,15 @@ class CoachController extends ChangeNotifier {
       }
       if (_active(request)) {
         _backgroundId = null;
+        if (chatRepository != null) _handledJobId = job.id;
         _applyToolResult(result);
       }
-    } on StateError {
-      _fail(request,
-          'Meal Log changed while Coach was working. Send the request again to use the latest entries.');
+    } on StateError catch (error) {
+      _fail(
+          request,
+          error.message == 'Cooking tools changed while Coach was working.'
+              ? error.message.toString()
+              : 'Meal Log changed while Coach was working. Send the request again to use the latest entries.');
     } catch (_) {
       _fail(request, 'Coach could not apply the result. Please try again.');
     } finally {
@@ -179,7 +327,7 @@ class CoachController extends ChangeNotifier {
     });
   }
 
-  void _restoreBackgroundTurn(CoachPlanJob job) {
+  void _restoreBackgroundTurn(CoachPlanJob job, {bool reuseMessages = false}) {
     _jobExpiry?.cancel();
     _toolTurn = true;
     _backgroundId = job.id;
@@ -208,26 +356,29 @@ class CoachController extends ChangeNotifier {
         'planningMode': job.mode,
     };
     if (job.mode != 'turn') _toolRequest!.remove('offerPlanningChoice');
-    if (_messages.isNotEmpty &&
-        _messages.last.role == CoachRole.assistant &&
-        _messages.last.state == CoachMessageState.pending) {
-      _messages.removeLast();
-    }
-    _messages
-        .add(CoachMessage(id: _id++, role: CoachRole.user, text: job.message));
-    if (job.mode != 'turn') {
+    if (!reuseMessages ||
+        _messages.lastOrNull?.state != CoachMessageState.pending) {
+      if (_messages.isNotEmpty &&
+          _messages.last.role == CoachRole.assistant &&
+          _messages.last.state == CoachMessageState.pending) {
+        _messages.removeLast();
+      }
+      _messages.add(
+          CoachMessage(id: _id++, role: CoachRole.user, text: job.message));
+      if (job.mode != 'turn') {
+        _messages.add(CoachMessage(
+            id: _id++,
+            role: CoachRole.user,
+            text: job.mode == PlanningMode.free.name
+                ? 'Plan Freely'
+                : 'Use Kitchen Only'));
+      }
       _messages.add(CoachMessage(
           id: _id++,
-          role: CoachRole.user,
-          text: job.mode == PlanningMode.free.name
-              ? 'Plan Freely'
-              : 'Use Kitchen Only'));
+          role: CoachRole.assistant,
+          text: '',
+          state: CoachMessageState.pending));
     }
-    _messages.add(CoachMessage(
-        id: _id++,
-        role: CoachRole.assistant,
-        text: '',
-        state: CoachMessageState.pending));
     planningChoice = null;
     progressKind = job.mode == 'turn'
         ? _activityHint(job.message)
@@ -360,6 +511,7 @@ class CoachController extends ChangeNotifier {
   List<CoachMessage> _history = [];
 
   bool send(String input) {
+    if (!_historyReady) return false;
     final text = input.trim();
     if (turnService != null) return _sendToolTurn(text);
     final discard = RegExp(r'^(?:discard|cancel)(?: this| the| my)? plan[.!]?$',
@@ -539,6 +691,7 @@ class CoachController extends ChangeNotifier {
     progressKind =
         newPlan ? CoachProgressKind.generation : _activityHint(prompt);
     final requestId = _newToolId();
+    _restoringChatJob = null;
     _backgroundId = null;
     _toolRequest = _makeToolRequest(prompt, requestId);
     if (backgroundPlans != null &&
@@ -645,6 +798,8 @@ class CoachController extends ChangeNotifier {
       }
       final result = await turnService!.run(_toolRequest!, _toolBase);
       if (!_active(request)) return;
+      await _applyKitchenEquipment(result);
+      if (!_active(request)) return;
       if (result.localChanges case final changes?) {
         await mealLog!
             .apply(changes, _mealLogExpected!, details: _detailsFor(result));
@@ -673,6 +828,15 @@ class CoachController extends ChangeNotifier {
           failure is CoachFailure
               ? failure.message
               : 'Coach could not complete the request. Retry to check its result.');
+    }
+  }
+
+  Future<void> _applyKitchenEquipment(CoachTurnResult result) async {
+    if (result.kitchenEquipmentUpdate case final update?) {
+      final target = mealLog;
+      if (target == null)
+        throw const FormatException('Missing cooking tools context');
+      await target.applyKitchenEquipment(update.previous, update.next);
     }
   }
 
@@ -723,7 +887,9 @@ class CoachController extends ChangeNotifier {
     }
     _focusMealIds = List.of(result.focusMealIds);
     _replace(
-        result.kind == CoachTurnKind.complete && result.plan != null
+        result.kind == CoachTurnKind.complete &&
+                result.plan != null &&
+                !result.restaurantOrderLogged
             ? _planConfirmation(result, hadPlan)
             : result.message,
         CoachMessageState.complete,
@@ -734,13 +900,92 @@ class CoachController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _resetToolSession() {
+  bool get canResetChat =>
+      !_disposed &&
+      _historyReady &&
+      _resettingJob == null &&
+      (!busy || (planAccepted && _finishingBackgroundId == null));
+
+  Future<bool> resetChat() => _switchChat(null, discard: true);
+
+  Future<bool> newChat() => _switchChat(null);
+
+  Future<bool> openChat(String id) =>
+      id == _activeChatId ? Future.value(true) : _switchChat(id);
+
+  Future<bool> deleteChat(String id) async {
+    if (id == _activeChatId) return resetChat();
+    if (_chats.remove(id) == null) return false;
+    notifyListeners();
+    await _chatWrites;
+    return true;
+  }
+
+  Future<bool> _switchChat(String? nextId, {bool discard = false}) async {
+    if (!canResetChat || (nextId != null && !_chats.containsKey(nextId)))
+      return false;
+    final jobId = _backgroundId ?? _latestPlanJob?.id;
+    if (jobId != null &&
+        backgroundPlans != null &&
+        (chatRepository == null || busy || jobId != _handledJobId)) {
+      final request = _request;
+      _resettingJob = jobId;
+      try {
+        await backgroundPlans!.retire(jobId);
+      } catch (_) {
+        return false;
+      } finally {
+        _resettingJob = null;
+      }
+      if (_disposed || request != _request) return false;
+      _lastResetJob = jobId;
+      _handledJobId = jobId;
+    }
+    _latestPlanJob = null;
+    _seenPlanJob = null;
+    if (discard) {
+      _chats.remove(_activeChatId);
+    } else if (busy &&
+        _messages.lastOrNull?.state == CoachMessageState.pending) {
+      _replace('Meal planning stopped when you switched chats.',
+          CoachMessageState.failed);
+      busy = false;
+      _recordChat();
+    }
+    _resetToolSession(message: null, notify: false);
+    if (_chats[nextId] case final next?) _activateChat(next);
+    notifyListeners();
+    await _chatWrites;
+    return true;
+  }
+
+  void _resetToolSession(
+      {String? message = 'Your account changed. Start a new Coach request.',
+      bool notify = true}) {
+    _activeChatId = null;
+    _savedPlanId = null;
+    _restoringChatJob = null;
     _backgroundId = null;
     _planAccepted = false;
     _jobExpiry?.cancel();
     _timer?.cancel();
+    _subscription?.cancel();
+    _stopPlanningWork();
     ++_request;
     _messages.clear();
+    _history = [];
+    _mealLogExpected = null;
+    _pendingAdjustment = null;
+    _pendingFreePlanRequest = null;
+    _planning = false;
+    _planningRecovery = 0;
+    _adjustmentBase = null;
+    _adjustmentMessage = null;
+    _adjustmentClarification = null;
+    _localReply = null;
+    _notificationsEnabled = false;
+    _toolTurn = false;
+    progressKind = CoachProgressKind.conversation;
     _currentPlan = null;
     _currentPlanMessageId = null;
     _recentPlans.clear();
@@ -753,11 +998,11 @@ class CoachController extends ChangeNotifier {
     error = null;
     errorReason = null;
     busy = false;
-    _messages.add(CoachMessage(
-        id: _id++,
-        role: CoachRole.assistant,
-        text: const CoachSessionChanged().message));
-    notifyListeners();
+    if (message != null) {
+      _messages.add(
+          CoachMessage(id: _id++, role: CoachRole.assistant, text: message));
+    }
+    if (notify) notifyListeners();
   }
 
   bool selectPlanningMode(PlanningMode mode) {
