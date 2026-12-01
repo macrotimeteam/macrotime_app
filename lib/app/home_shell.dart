@@ -8,6 +8,7 @@ import 'package:macro_time/features/ai_coach/services/background_coach_plans.dar
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
+import 'package:macro_time/features/kitchen/services/kitchen_food_search.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
@@ -96,7 +97,9 @@ class _HomeShellState extends State<HomeShell> {
               savedPlanLocation: _savedPlanLocation),
           KitchenScreen(
               repository: account?.kitchen,
-              groceryRepository: account?.grocery),
+              groceryRepository: account?.grocery,
+              foodSearch: (query) =>
+                  searchFoodDatabase(query, savedFoods: account?.foods)),
           ProfileScreen(
             profile: account?.profile,
             tracking: account?.tracking,

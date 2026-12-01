@@ -114,6 +114,8 @@ void main() {
     expect(saved.single.nutrition?.calories, 75);
     expect(find.text('Open picker'), findsOneWidget);
     expect(find.text('Logged Chicken Strips'), findsOneWidget);
+    // Flutter checks debug overrides before tear-downs run, so reset here.
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('submitted search shows local and public chicken matches',

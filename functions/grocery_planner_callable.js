@@ -1,4 +1,5 @@
 const planner = require('./grocery_planner');
+const { readKitchenInventory } = require('./kitchen_inventory');
 
 module.exports = function groceryPlanner({getFirestore, requireAuth, enforceRateLimit, callGemini, parseJsonObject, HttpsError}) {
   return async (request) => {
@@ -29,10 +30,12 @@ module.exports = function groceryPlanner({getFirestore, requireAuth, enforceRate
     }
     const db = getFirestore();
     const user = db.collection('users').doc(uid); // Client cannot supply another owner.
-    const [profileDoc, goalsDoc, stock, savedRuns, ...logs] = await Promise.all([
+    const [profileDoc, goalsDoc, inventory, savedRuns, ...logs] = await Promise.all([
       user.collection('profile').doc('food_preferences').get(),
       user.collection('profile').doc('nutrition_goals').get(),
-      user.collection('kitchen').limit(201).get(),
+      readKitchenInventory(user).catch(() => {
+        throw new HttpsError('failed-precondition', 'Could not read your Kitchen. Review your inventory and try again.');
+      }),
       user.collection('grocery_lists').limit(20).get(),
       ...dates.map(date => user.collection('meal_logs').doc(date).get()),
     ]);
@@ -60,19 +63,10 @@ module.exports = function groceryPlanner({getFirestore, requireAuth, enforceRate
     if (adjustment && adjustment.pendingPlan.profileVersion !== JSON.stringify(profile)) {
       throw new HttpsError('failed-precondition', 'Your Food Profile changed. Generate a fresh plan.');
     }
-    if (stock.docs.length > 200) throw new HttpsError('failed-precondition', 'AI planning currently supports up to 200 Kitchen items.');
     const goals = goalsDoc.data();
     if (!goals || planner.macros.some(k => !Number.isFinite(goals[k]) || goals[k] < 0 || goals[k] > 100000)) {
       throw new HttpsError('failed-precondition', 'Review your nutrition goals before planning.');
     }
-    const inventory = stock.docs.map(d => {
-      const item = d.data();
-      const positive = v => Number.isFinite(v) && v > 0 && v <= 1000000 ? v : null;
-      return {id: d.id, name: String(item.name ?? '').slice(0,200),
-        weightGrams: positive(item.weightGrams), count: positive(item.count),
-        displayUnit: String(item.displayUnit ?? '').slice(0,30),
-        quantity: String(item.quantity ?? '').slice(0,200)};
-    }).filter(i => i.name);
     const budgets = {};
     const loggedFoods = {};
     dates.forEach((date, index) => {

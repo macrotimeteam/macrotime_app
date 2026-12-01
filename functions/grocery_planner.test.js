@@ -82,6 +82,21 @@ test('dedicated callable reads only authenticated owner context and never writes
   assert.match(prompts[0].systemInstruction, /"calories":1800/);
   assert.match(prompts[0].systemInstruction, /"weightGrams":null/);
   assert.equal(prompts[0].jsonResponse,true);
+  docs['users/alice/app_data/kitchen'] = {revision:'account-stock', chunks:1};
+  docs['users/alice/app_data/kitchen/chunks/0'] = {revision:'account-stock', value:JSON.stringify({
+    version:1, items:[
+      {id:'measured',name:'Oats',quantity:.5,unit:'kilograms'},
+      {id:'counted',name:'Bananas',quantity:3,unit:'count'},
+      {id:'liquid',name:'Milk',quantity:1,unit:'liters'},
+    ],
+  })};
+  const readsBefore = paths.length;
+  await handler({auth:{uid:'alice'},data:{uid:'bob',startDate:'2026-09-17',days:1}});
+  assert.match(prompts[1].systemInstruction, /"name":"Oats","quantity":"0.5 kg","displayUnit":"kg","weightGrams":500,"count":null/);
+  assert.match(prompts[1].systemInstruction, /"name":"Bananas","quantity":"3 count","displayUnit":"count","weightGrams":null,"count":3/);
+  assert.match(prompts[1].systemInstruction, /"name":"Milk","quantity":"1 L","displayUnit":"L","weightGrams":null,"count":null/);
+  assert.ok(!paths.slice(readsBefore).includes('users/alice/kitchen'));
+  assert.ok(paths.every(p=>p.startsWith('users/alice/')));
   modelText = '```json {"malformed":"**Meal 1**"';
   await assert.rejects(handler({auth:{uid:'alice'},data:{startDate:'2026-09-17',days:1}}),
     e => e.code === 'failed-precondition' && e.message === 'The meal proposal could not be checked. Please try again.');

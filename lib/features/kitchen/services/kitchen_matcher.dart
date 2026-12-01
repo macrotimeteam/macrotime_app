@@ -5,8 +5,14 @@ import 'package:macro_time/features/kitchen/models/kitchen_match.dart';
 ///
 /// A wrong match silently consumes the wrong food and corrupts macros, so the
 /// matcher prefers "unresolved" over guessing:
+/// * A requirement pinned to a Kitchen item ID (the AI Coach's
+///   `kitchenItemId`) → exact, for that item only.
 /// * Same FoodRecord ID → exact. Different FoodRecord IDs → never the same food.
-/// * Same identifying words and same preparation state → high.
+/// * Same identifying words and same preparation state → high. Brand words of
+///   a linked packaged product are not identifying, so a generic "Greek
+///   yogurt" can be met by a linked "Chobani Greek Yogurt".
+/// * When a specific brand is requested, any other (or unknown) brand is only
+///   a candidate.
 /// * One name contained in the other, or a state only one side states → low
 ///   (reported as a candidate, never counted as available).
 /// * Units only combine within one dimension (mass/volume/count).
@@ -25,6 +31,7 @@ class KitchenMatcher {
     ['smoked', 'cured'],
     ['powder', 'powdered'],
   ];
+  static const _cookedState = 1;
 
   /// Words that never identify a food. Nutritionally meaningful words such as
   /// boneless/skinless are deliberately NOT here.
@@ -54,13 +61,20 @@ class KitchenMatcher {
     IngredientRequirement requirement,
     Iterable<KitchenItem> inventory,
   ) {
-    final wanted = tokens(requirement.name);
-    final wantedState = stateOf(requirement.name);
+    final pinnedId = requirement.kitchenItemId;
+    if (pinnedId != null) {
+      for (final item in inventory) {
+        if (item.id == pinnedId) {
+          return _resolve(requirement, [item], MatchConfidence.exact, const []);
+        }
+      }
+      // The chosen item is gone (used up or removed): match by identity.
+    }
+
     final resolved = <(KitchenItem, MatchConfidence)>[];
     final candidates = <KitchenItem>[];
-
     for (final item in inventory) {
-      final confidence = _confidence(requirement, wanted, wantedState, item);
+      final confidence = confidenceFor(requirement, item);
       if (confidence.isResolved) {
         resolved.add((item, confidence));
       } else if (confidence == MatchConfidence.low) {
@@ -75,8 +89,16 @@ class KitchenMatcher {
             : candidates.isNotEmpty
                 ? MatchConfidence.low
                 : MatchConfidence.none;
-    final items = [for (final r in resolved) r.$1];
+    return _resolve(
+        requirement, [for (final r in resolved) r.$1], best, candidates);
+  }
 
+  KitchenMatch _resolve(
+    IngredientRequirement requirement,
+    List<KitchenItem> items,
+    MatchConfidence best,
+    List<KitchenItem> candidates,
+  ) {
     if (items.isEmpty) {
       return KitchenMatch(
         requirement: requirement,
@@ -140,10 +162,9 @@ class KitchenMatcher {
     return [for (final r in requirements) match(r, items)];
   }
 
-  MatchConfidence _confidence(
+  /// How confidently [item] is the food [requirement] asks for.
+  MatchConfidence confidenceFor(
     IngredientRequirement requirement,
-    Set<String> wanted,
-    int? wantedState,
     KitchenItem item,
   ) {
     final wantedId = requirement.foodRecordId;
@@ -151,15 +172,22 @@ class KitchenMatcher {
     if (wantedId != null && itemId != null) {
       return wantedId == itemId ? MatchConfidence.exact : MatchConfidence.none;
     }
-    final have = tokens(item.name);
+    final wanted = tokens(requirement.name, brand: requirement.brand);
+    final have = tokens(item.name, brand: item.brand);
     if (wanted.isEmpty || have.isEmpty) return MatchConfidence.none;
-    final itemState = stateOf(item.name);
+    final wantedState = stateOf(requirement.name);
+    final itemState = itemStateOf(item);
     if (wantedState != null && itemState != null && wantedState != itemState) {
       return MatchConfidence.none;
     }
     final sameWords =
         wanted.length == have.length && wanted.every(have.contains);
-    if (sameWords && wantedState == itemState) return MatchConfidence.high;
+    final wantedBrand = requirement.brand;
+    final brandConfirmed =
+        wantedBrand == null || _sameBrand(wantedBrand, item.brand);
+    if (sameWords && wantedState == itemState && brandConfirmed) {
+      return MatchConfidence.high;
+    }
     if (sameWords ||
         wanted.every(have.contains) ||
         have.every(wanted.contains)) {
@@ -168,11 +196,27 @@ class KitchenMatcher {
     return MatchConfidence.none;
   }
 
+  /// Preparation state stated in an item's name, or recorded on its linked
+  /// FoodRecord. A recorded "raw" is the default form of an ingredient, so it
+  /// only counts when the name says so.
+  static int? itemStateOf(KitchenItem item) =>
+      stateOf(item.name) ??
+      (item.preparationState == 'cooked' ? _cookedState : null);
+
+  static bool _sameBrand(String wanted, String? have) =>
+      have != null && _words(wanted).join(' ') == _words(have).join(' ');
+
   /// Normalized identifying words: lowercase, singular, no noise or states.
-  static Set<String> tokens(String value) => _words(value)
-      .where((word) => !_noise.contains(word))
-      .where((word) => !_states.any((group) => group.contains(word)))
-      .toSet();
+  /// Words of [brand] are removed too, so a linked packaged product is
+  /// identified by what it is rather than who made it.
+  static Set<String> tokens(String value, {String? brand}) {
+    final brandWords = brand == null ? const <String>{} : _words(brand).toSet();
+    return _words(value)
+        .where((word) => !_noise.contains(word))
+        .where((word) => !brandWords.contains(word))
+        .where((word) => !_states.any((group) => group.contains(word)))
+        .toSet();
+  }
 
   /// Index of the preparation state named in [value], or null when unstated.
   static int? stateOf(String value) {

@@ -9,7 +9,10 @@ class IngredientRequirement {
     this.amount,
     this.unit,
     this.foodRecordId,
-  }) : name = name.trim() {
+    String? brand,
+    this.kitchenItemId,
+  })  : name = name.trim(),
+        brand = brand == null || brand.trim().isEmpty ? null : brand.trim() {
     if (this.name.isEmpty) {
       throw ArgumentError('An ingredient needs a name.');
     }
@@ -28,6 +31,14 @@ class IngredientRequirement {
 
   /// Julian's canonical FoodRecord ID when the caller knows it.
   final String? foodRecordId;
+
+  /// Brand when a specific packaged product is wanted. Null means any brand
+  /// (a generic ingredient).
+  final String? brand;
+
+  /// A specific Kitchen item the caller already chose, e.g. the
+  /// `kitchenItemId` the AI Coach puts on Kitchen-mode ingredients.
+  final String? kitchenItemId;
 
   bool get hasAmount => amount != null;
 }

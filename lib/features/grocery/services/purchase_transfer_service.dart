@@ -4,10 +4,17 @@ import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
 import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 
 class TransferResult {
-  const TransferResult({required this.moved, required this.alreadyInKitchen});
+  const TransferResult({
+    required this.moved,
+    required this.alreadyInKitchen,
+    this.merged = 0,
+  });
 
-  /// Purchases newly added to the Kitchen.
+  /// Purchases newly put away (new rows plus [merged] ones).
   final int moved;
+
+  /// Of [moved], purchases added onto food already in the Kitchen.
+  final int merged;
 
   /// Purchases that were already in the Kitchen from an earlier attempt.
   final int alreadyInKitchen;
@@ -18,10 +25,13 @@ class TransferResult {
 /// Moves checked-off grocery items into the Kitchen with the quantity that was
 /// actually purchased.
 ///
-/// Duplicate-safe: each purchase becomes a Kitchen item with a deterministic ID
+/// A purchase of food already in the same storage area is added onto that
+/// row (so "Eggs" stays one row); anything else becomes a new row.
+///
+/// Duplicate-safe: each purchase has a deterministic receipt ID
 /// ([GroceryItem.kitchenItemId]). The Kitchen write happens first; the grocery
-/// rows are removed second. If the second step fails, retrying skips the items
-/// already in the Kitchen instead of adding them again.
+/// rows are removed second. If the second step fails, retrying skips the
+/// purchases already received instead of adding them again.
 class PurchaseTransferService {
   PurchaseTransferService({
     required KitchenRepository kitchen,
@@ -47,14 +57,15 @@ class PurchaseTransferService {
     if (purchased.isEmpty) {
       return const TransferResult(moved: 0, alreadyInKitchen: 0);
     }
-    final moved = await _kitchen.addAllIfAbsent([
+    final receipt = await _kitchen.receivePurchases([
       for (final item in purchased)
         item.toKitchenItem(area: areaFor?.call(item))
     ]);
     await _grocery.removeAll(purchased.map((item) => item.id));
     return TransferResult(
-      moved: moved,
-      alreadyInKitchen: purchased.length - moved,
+      moved: receipt.added + receipt.merged,
+      merged: receipt.merged,
+      alreadyInKitchen: receipt.alreadyReceived,
     );
   }
 }
