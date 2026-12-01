@@ -61,6 +61,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
   bool _loading = true;
   bool _busy = false;
   String? _error;
+  bool get _canEdit => !_loading && !_busy && _error == null;
   int _request = 0;
   int _loadedRevision = 0;
   bool _weekCollapsed = false;
@@ -166,6 +167,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
 
   Future<void> _searchFood(MealCategory category, int? hour,
       {int? quickAddMinute}) async {
+    if (!_canEdit) return;
     final quickAdd = quickAddMinute != null;
     var minute = quickAddMinute;
     final repository = _repository;
@@ -318,9 +320,12 @@ class _MealLogScreenState extends State<MealLogScreen> {
     setState(() {
       _loading = true;
       _error = null;
-      _entries = [];
-      _summary = null;
-      _weeklySummary = null;
+      // Keep the scroll extent while refreshing the day already on screen.
+      if (_summary?.date != date) {
+        _entries = [];
+        _summary = null;
+        _weeklySummary = null;
+      }
     });
     try {
       _repository ??=
@@ -382,6 +387,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
       DateTime(_date.year, _date.month, _date.day + days);
 
   Future<void> _openDetails(MealEntry entry) async {
+    if (!_canEdit) return;
     final repository = _repository;
     if (repository == null) return;
     final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
@@ -395,6 +401,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
   }
 
   Future<void> _edit(MealEntry entry) async {
+    if (!_canEdit) return;
     final repository = _repository;
     if (repository == null) return;
     final saved = await Navigator.of(context).push<bool>(
@@ -416,6 +423,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
 
   // Ask before deleting, and target the stable ID rather than the row position.
   Future<void> _delete(MealEntry entry) async {
+    if (!_canEdit) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -461,7 +469,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = !_loading && !_busy && _error == null;
+    final enabled = _canEdit;
     final localizations = MaterialLocalizations.of(context);
     final summary = _summary;
     final compact = MediaQuery.sizeOf(context).height < 560;
@@ -619,7 +627,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                       ? (24 + _entries.length) * 250.0
                       : null,
                   children: [
-                    if (_loading)
+                    if (_loading && summary == null)
                       const Padding(
                         padding: EdgeInsets.all(24),
                         child: Center(child: CircularProgressIndicator()),
@@ -636,7 +644,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                           ],
                         ),
                       ),
-                    if (enabled && groupByMeal)
+                    if (summary != null && groupByMeal)
                       for (final meal in _mealOrder)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -666,7 +674,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                             ],
                           ),
                         ),
-                    if (enabled && !groupByMeal)
+                    if (summary != null && !groupByMeal)
                       for (var hour = startHour; hour < 24; hour++)
                         _HourRow(
                           hour: hour,

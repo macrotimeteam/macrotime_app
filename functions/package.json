@@ -12,7 +12,8 @@
   },
   "dependencies": {
     "firebase-admin": "^12.7.0",
-    "firebase-functions": "^6.1.1"
+    "firebase-functions": "^6.1.1",
+    "javascript-lp-solver": "1.2.0"
   },
   "private": true
 }

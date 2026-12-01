@@ -32,7 +32,7 @@ const orderIntent = (restaurant, items, slot, ...actions) => call("interpret_req
   restaurantOrder: { restaurant, items: items.map(name => ({ name, servings: 1 })), date: day, slot },
 });
 
-function harness(steps, webResult = onlineBurger, { backgroundPlanning = false, per100g = nutrition } = {}) {
+function harness(steps, webResult = onlineBurger, { backgroundPlanning = false, per100g = nutrition, foods } = {}) {
   const modelCalls = [], commits = [], restaurantCalls = [];
   const handler = createCoachActions({ HttpsError, backgroundPlanning, requireAuth: () => "owner", enforceRateLimit: async () => {},
     callGemini: async args => {
@@ -43,7 +43,7 @@ function harness(steps, webResult = onlineBurger, { backgroundPlanning = false, 
       restaurantCalls.push([restaurant, item]);
       return typeof webResult === "function" ? webResult(item) : webResult;
     },
-    foodDatabase: { search: async () => [{ fdcId: 1, name: "Chicken", per100g }] },
+    foodDatabase: { search: async () => foods ?? [{ fdcId: 1, name: "Chicken", per100g }] },
     store: { cached: async () => null, context: async () => ({ goals, inventory: [], profile: null }),
       commit: async (...args) => { commits.push(args); return args[4]; } },
   });
@@ -168,10 +168,38 @@ test("new daily planning rejects macro overages, then improves the safe draft", 
     replace(400), replace(140)], onlineBurger, { backgroundPlanning: true });
   const logged = row("lunch", { slot: "lunch", nutrition: { calories: 1500, protein: 90, carbs: 140, fat: 78 } });
   const result = await api.run({ planningMode: "free", localMeals: [logged] });
-  assert.equal(result.plan.meals[0].nutrition.calories, 560);
+  assert.equal(result.plan.meals[0].nutrition.calories, 476);
+  assert.ok(result.plan.meals[0].nutrition.fat < 16.8);
   const rejected = api.modelCalls[2].contents.at(-1).parts[0].functionResponse.response;
   assert.deepEqual(rejected.daily[0].over, { calories: 900, protein: 60, carbs: 50 });
   assert.equal(rejected.daily[0].fixed.fat, 78);
+});
+
+test("a complete day with small gaps is fitted to all four targets using verified amounts", async () => {
+  const foods = [
+    { calories: 550, protein: 35, carbs: 70, fat: 17 },
+    { calories: 790, protein: 55, carbs: 85, fat: 24 },
+    { calories: 745, protein: 49, carbs: 76, fat: 28 },
+    { calories: 115, protein: 11, carbs: 19, fat: 1 },
+  ].map((per100g, i) => ({ name: `Ingredient ${i + 1}`, fdcId: i + 1, per100g }));
+  const meals = ["breakfast", "lunch", "dinner", "snack"].map((slot, i) => ({
+    date: day, slot, time: ["08:00", "12:00", "18:00", "20:00"][i],
+    name: slot, serving: "1 serving (100 g)",
+    ingredients: [{ fdcId: i + 1, grams: 99.55 }],
+    instructions: ["Prepare | Cook for 10 minutes and portion the amount listed."],
+  }));
+  const api = harness([call("search_foods", { queries: ["Ingredients"] }),
+    call("replace_plan", { fullDay: true, meals })], onlineBurger, { backgroundPlanning: true, foods });
+  const result = await api.run({ planningMode: "free" });
+  assert.equal(api.modelCalls.length, 2);
+  for (const [key, goal] of Object.entries(goals)) {
+    const total = result.plan.meals.reduce((sum, meal) => sum + meal.nutrition[key], 0);
+    assert.ok(Math.abs(total - goal) < 1e-6, `${key}: ${total} vs ${goal}`);
+  }
+  for (const [i, meal] of result.plan.meals.entries()) {
+    assert.ok(Math.abs(meal.ingredients[0].amount - 100) < 1e-6);
+    assert.deepEqual(meal.instructions, meals[i].instructions);
+  }
 });
 
 test("replanning after a restaurant lunch keeps both cards and uses its exact budget impact", async () => {
@@ -187,7 +215,7 @@ test("replanning after a restaurant lunch keeps both cards and uses its exact bu
       { role: "assistant", text: "What did you order at In-N-Out? Include any sides or drinks you had." },
     ],
     offerPlanningChoice: true, current: { versionId: "old", plan: { schemaVersion: 1, meals: [recipe] } } });
-  assert.deepEqual(output.plan.meals.map(m => [m.slot, m.nutrition.calories]), [["lunch", 610], ["lunch", 750], ["dinner", 400]]);
+  assert.deepEqual(output.plan.meals.map(m => [m.slot, m.nutrition.calories]), [["lunch", 610], ["lunch", 750], ["dinner", 340]]);
   assert.equal(output.plan.meals[0].loggedEntryId, output.localChanges.upserts[0].id);
   assert.equal(output.plan.meals[1].loggedEntryId, output.localChanges.upserts[1].id);
   const reply = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;
@@ -304,7 +332,7 @@ test("a Gemini ingredient estimate completes an order and its replan when there 
   });
   assert.deepEqual(result.localChanges.upserts.map(meal => [meal.name, meal.time]), [[side.name, "12:30"]]);
   assert.deepEqual(result.plan.meals.map(meal => [meal.slot, meal.nutrition.calories]),
-    [["lunch", 610], ["lunch", 630], ["dinner", 400]]);
+    [["lunch", 610], ["lunch", 630], ["dinner", 340]]);
   assert.match(result.message, /Animal Style Fries is estimated/);
   assert.equal(api.modelCalls[1].functionDeclarations.some(tool => tool.name === "search_restaurant_foods"), false);
   const tool = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;

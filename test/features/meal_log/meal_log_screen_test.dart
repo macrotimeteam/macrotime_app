@@ -798,6 +798,34 @@ void main() {
     expect(find.text('Add meal'), findsOneWidget);
   }, skip: !kIsWeb);
 
+  testWidgets('deleting a scrolled meal preserves the timeline position',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await repository.add(MealEntry(
+      id: 'dinner',
+      date: day,
+      category: MealCategory.dinner,
+      hour: 18,
+      foodName: 'Dinner to delete',
+      servingLabel: 'plate',
+      servings: 1,
+      nutritionPerServing:
+          NutritionValues(calories: 350, protein: 25, carbs: 40, fat: 10),
+    ));
+    await show(tester, repository);
+    await scroll(tester, find.text('Dinner to delete'), 200);
+    await foodAction(tester, 'Delete', entryId: 'dinner');
+    final position = tester.state<ScrollableState>(scrollable()).position;
+    final before = position.pixels;
+    expect(before, greaterThan(0));
+
+    await tap(tester, find.widgetWithText(TextButton, 'Delete').last);
+
+    expect(await repository.loadForDate(day), isEmpty);
+    expect(position.pixels, closeTo(before, 1));
+    expect(find.text('Dinner to delete'), findsNothing);
+  });
+
   testWidgets('failed deletion preserves row and can be retried',
       (tester) async {
     final storage = _ControlledStorage();

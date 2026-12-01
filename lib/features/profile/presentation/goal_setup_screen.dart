@@ -64,8 +64,8 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   List<_Question> get _questions => [
         for (final question in _Question.values)
           if (question != _Question.target ||
-              (_values[_Question.goal] != null &&
-                  _values[_Question.goal] != WeightGoal.maintain))
+              ((_values[_Question.goal] as WeightGoal?)?.usesTargetWeight ??
+                  false))
             question,
       ];
 
@@ -280,9 +280,9 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
         heightCm: _values[_Question.height] as double,
         weightKg: _values[_Question.weight] as double,
         goal: _values[_Question.goal] as WeightGoal,
-        targetKg: (_values[_Question.goal] == WeightGoal.maintain
-            ? _values[_Question.weight]
-            : _values[_Question.target]) as double,
+        targetKg: ((_values[_Question.goal] as WeightGoal).usesTargetWeight
+            ? _values[_Question.target]
+            : _values[_Question.weight]) as double,
         workoutsPerWeek: _values[_Question.workouts] as int,
         activity: _values[_Question.activity] as DailyActivity,
         metric: _metric,
@@ -323,10 +323,12 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   @override
   Widget build(BuildContext context) {
     NutritionGoals? estimate;
+    NutritionGoalAssessment? assessment;
     String? invalid;
     if (_review) {
       try {
-        estimate = _assessment.calculate();
+        assessment = _assessment;
+        estimate = assessment.calculate();
       } on ArgumentError catch (error) {
         invalid = error.message as String;
       }
@@ -366,11 +368,13 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
               const GoalChatBubble(
                   'Here are your estimated daily goals. Review your answers before saving.'),
               const SizedBox(height: 16),
-              if (estimate != null)
+              if (estimate != null) ...[
                 NutritionGoalsCard(
                     goals: estimate,
-                    caption: 'Starting targets based on your answers.')
-              else
+                    caption: 'Starting targets based on your answers.'),
+                const SizedBox(height: 12),
+                _calorieBreakdown(assessment!),
+              ] else
                 Text(invalid!,
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -394,14 +398,26 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
               Text('Question ${_index + 1} of ${_questions.length}',
                   style: Theme.of(context).textTheme.labelLarge),
               const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: (_index + 1) / _questions.length,
-                borderRadius: BorderRadius.circular(6),
+              TweenAnimationBuilder<double>(
+                tween: Tween<double>(
+                    begin: 0, end: (_index + 1) / _questions.length),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 320),
+                curve: Curves.easeOutCubic,
+                builder: (_, value, __) => LinearProgressIndicator(
+                  value: value,
+                  borderRadius: BorderRadius.circular(6),
+                ),
               ),
               const SizedBox(height: 18),
               if (_index > 0 &&
                   _values.containsKey(_questions[_index - 1])) ...[
-                GoalChatBubble(_label(_questions[_index - 1]), reply: true),
+                _popIn(
+                  ('answer', question),
+                  GoalChatBubble(_label(_questions[_index - 1]), reply: true),
+                  alignment: Alignment.topRight,
+                ),
                 const SizedBox(height: 14),
               ],
               const Row(children: [
@@ -410,12 +426,20 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
                 Text('AI Coach', style: AppFonts.body),
               ]),
               const SizedBox(height: 8),
-              GoalChatBubble(question.prompt),
-              const SizedBox(height: 5),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(2, 3, 12, 12),
-                child: Text(question.hint,
-                    style: Theme.of(context).textTheme.bodyMedium),
+              _popIn(
+                ('prompt', question),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    GoalChatBubble(question.prompt),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(2, 8, 12, 12),
+                      child: Text(question.hint,
+                          style: Theme.of(context).textTheme.bodyMedium),
+                    ),
+                  ],
+                ),
+                delay: _index > 0 ? 60 : 0,
               ),
               _input(question),
               const SizedBox(height: 12),
@@ -424,15 +448,24 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
                   key: ValueKey(question),
                   client: _coach,
                   topic: question.prompt,
-                  options: question == _Question.activity
-                      ? {
-                          for (final item in DailyActivity.values)
-                            item.name: item.label
-                        }
-                      : const {},
-                  onUseOption: question == _Question.activity
-                      ? (value) => _select(DailyActivity.values.byName(value))
-                      : null,
+                  options: switch (question) {
+                    _Question.activity => {
+                        for (final item in DailyActivity.values)
+                          item.name: item.label,
+                      },
+                    _Question.goal => {
+                        for (final item in WeightGoal.values)
+                          item.name: item.label,
+                      },
+                    _ => const {},
+                  },
+                  onUseOption: switch (question) {
+                    _Question.activity => (value) =>
+                        _select(DailyActivity.values.byName(value)),
+                    _Question.goal => (value) =>
+                        _select(WeightGoal.values.byName(value)),
+                    _ => null,
+                  },
                 )
               else
                 Align(
@@ -479,29 +512,85 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     );
   }
 
+  Widget _calorieBreakdown(NutritionGoalAssessment assessment) {
+    final format = MaterialLocalizations.of(context).formatDecimal;
+    final maintenance =
+        (assessment.estimatedMaintenanceCalories / 10).round() * 10;
+    final adjustment = assessment.goal.calorieAdjustment;
+    final action = adjustment < 0 ? 'subtracts' : 'adds';
+    final activity = assessment.activity.label;
+    return Text(
+      'Estimated maintenance for “$activity” is ${format(maintenance)} kcal/day.'
+      '${adjustment == 0 ? '' : ' Your goal $action ${format(adjustment.abs())} kcal/day.'}',
+      style: Theme.of(context).textTheme.bodyMedium,
+    );
+  }
+
+  Widget _popIn(Object id, Widget child,
+      {int delay = 0, Alignment alignment = Alignment.topLeft}) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    const entrance = 260;
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(id),
+      duration: Duration(milliseconds: delay + entrance),
+      tween: Tween<double>(begin: 0, end: 1),
+      child: child,
+      builder: (_, value, child) {
+        final progress =
+            ((value * (delay + entrance) - delay) / entrance).clamp(0.0, 1.0);
+        final rise = Curves.easeOut.transform(progress);
+        final pop = Curves.easeOutBack.transform(progress);
+        return Opacity(
+          opacity: rise,
+          child: Transform.translate(
+            offset: Offset(0, 9 * (1 - rise)),
+            child: Transform.scale(
+              scale: .95 + .05 * pop,
+              alignment: alignment,
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _input(_Question question) => switch (question) {
-        _Question.birthDate || _Question.workouts => _numberButton(question),
-        _Question.height || _Question.weight || _Question.target => Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('US units')),
-                  ButtonSegment(value: true, label: Text('Metric')),
-                ],
-                selected: {_metric},
-                onSelectionChanged: (value) => _setMetric(value.single),
-              ),
-              const SizedBox(height: 12),
-              _numberButton(question),
-            ],
+        _Question.birthDate ||
+        _Question.workouts =>
+          _popIn(question, _numberButton(question), delay: 135),
+        _Question.height || _Question.weight || _Question.target => _popIn(
+            question,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('US units')),
+                    ButtonSegment(value: true, label: Text('Metric')),
+                  ],
+                  selected: {_metric},
+                  onSelectionChanged: (value) => _setMetric(value.single),
+                ),
+                const SizedBox(height: 12),
+                _numberButton(question),
+              ],
+            ),
+            delay: 135,
           ),
         _Question.equation => _choices([
             (EnergyEquation.female, 'Female equation', null),
             (EnergyEquation.male, 'Male equation', null),
           ]),
         _Question.goal => _choices([
-            for (final goal in WeightGoal.values) (goal, goal.label, null),
+            for (final goal in WeightGoal.values)
+              (
+                goal,
+                goal.label,
+                goal == WeightGoal.recompose
+                    ? 'Start near maintenance with protein based on your weight to support strength training.'
+                    : null,
+              ),
           ]),
         _Question.activity => _choices([
             for (final activity in DailyActivity.values)
@@ -532,34 +621,39 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   Widget _choices(List<(Object, String, String?)> options) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final (value, label, description) in options)
+          for (final (index, (value, label, description)) in options.indexed)
             Padding(
               padding: const EdgeInsets.only(bottom: 7),
-              child: Semantics(
-                selected: _values[_question] == value,
-                child: OutlinedButton(
-                  style: _values[_question] == value
-                      ? OutlinedButton.styleFrom(
-                          backgroundColor: AppColors.pine,
-                          foregroundColor: Colors.white)
-                      : OutlinedButton.styleFrom(backgroundColor: Colors.white),
-                  onPressed: () => _select(value),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(label,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700)),
-                          if (description != null) Text(description),
-                        ],
+              child: _popIn(
+                value,
+                Semantics(
+                  selected: _values[_question] == value,
+                  child: OutlinedButton(
+                    style: _values[_question] == value
+                        ? OutlinedButton.styleFrom(
+                            backgroundColor: AppColors.pine,
+                            foregroundColor: Colors.white)
+                        : OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white),
+                    onPressed: () => _select(value),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(label,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700)),
+                            if (description != null) Text(description),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
+                delay: 135 + index * 55,
               ),
             ),
         ],

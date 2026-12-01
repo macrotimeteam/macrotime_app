@@ -5,6 +5,7 @@ import 'package:macro_time/features/ai_coach/models/coach_message.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/profile/models/nutrition_goal_assessment.dart';
 import 'package:macro_time/features/profile/presentation/goal_setup_chat.dart';
+import 'package:macro_time/features/profile/presentation/goal_setup_screen.dart';
 
 class _FakeCoach implements CoachClient {
   final history = <List<CoachMessage>>[];
@@ -35,6 +36,60 @@ void main() {
     );
     expect(assessment.validationError, contains('underweight'));
     expect(assessment.calculate, throwsArgumentError);
+  });
+
+  testWidgets('recomposition skips target weight and saves a weight-based goal',
+      (tester) async {
+    final saved = <NutritionGoalAssessment>[];
+    final losingWeight = NutritionGoalAssessment(
+      age: 26,
+      birthDate: DateTime(2000, 1, 8),
+      equation: EnergyEquation.male,
+      heightCm: 187.96,
+      weightKg: 81.964,
+      goal: WeightGoal.lose,
+      targetKg: 79.7,
+      workoutsPerWeek: 4,
+      activity: DailyActivity.lowActive,
+      metric: false,
+    );
+    expect(losingWeight.calculate().calories, 2830);
+    await tester.pumpWidget(MaterialApp(
+      home: GoalSetupScreen(
+        initial: losingWeight,
+        coach: _FakeCoach(),
+        save: (assessment) async => saved.add(assessment),
+      ),
+    ));
+    Future<void> continueSetup() async {
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+    }
+
+    for (var i = 0; i < 4; i++) {
+      await continueSetup();
+    }
+    final recompose = find.text('Lose fat and gain muscle');
+    await tester.ensureVisible(recompose);
+    await tester.tap(recompose);
+    await tester.pumpAndSettle();
+    await continueSetup();
+    expect(find.text('How many days do you usually work out each week?'),
+        findsOneWidget);
+    await continueSetup();
+    await continueSetup();
+    expect(find.textContaining('Estimated maintenance for “Lightly active”'),
+        findsOneWidget);
+    expect(find.text('Target weight'), findsNothing);
+    await tester.tap(find.text('Save goals'));
+    await tester.pumpAndSettle();
+
+    final restored = NutritionGoalAssessment.fromMap(saved.single.toMap());
+    expect(restored.goal, WeightGoal.recompose);
+    expect(restored.targetKg, restored.weightKg);
+    expect(restored.calculate().protein, 131);
+    expect(restored.calculate().calories,
+        (restored.estimatedMaintenanceCalories / 10).round() * 10);
   });
 
   testWidgets(

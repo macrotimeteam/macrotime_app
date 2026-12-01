@@ -19,11 +19,13 @@ enum DailyActivity {
 enum WeightGoal {
   maintain('Maintain weight', 0),
   lose('Lose weight', -250),
-  gain('Gain weight', 250);
+  gain('Gain weight', 250),
+  recompose('Lose fat and gain muscle', 0);
 
   const WeightGoal(this.label, this.calorieAdjustment);
   final String label;
   final int calorieAdjustment;
+  bool get usesTargetWeight => this == lose || this == gain;
 }
 
 class NutritionGoalAssessment {
@@ -114,8 +116,7 @@ class NutritionGoalAssessment {
     return null;
   }
 
-  NutritionGoals calculate() {
-    if (validationError case final error?) throw ArgumentError(error);
+  double get estimatedMaintenanceCalories {
     // National Academies 2023 Dietary Reference Intakes for Energy, Table 5-16.
     // https://www.nationalacademies.org/read/26818/chapter/7
     final (intercept, ageFactor, heightFactor, weightFactor) =
@@ -169,12 +170,17 @@ class NutritionGoalAssessment {
           12.56
         ),
     };
-    final maintenance = intercept -
+    return intercept -
         ageFactor * age +
         heightFactor * heightCm +
         weightFactor * weightKg;
+  }
+
+  NutritionGoals calculate() {
+    if (validationError case final error?) throw ArgumentError(error);
     final calories =
-        ((maintenance + goal.calorieAdjustment) / 10).round() * 10.0;
+        ((estimatedMaintenanceCalories + goal.calorieAdjustment) / 10).round() *
+            10.0;
     // Keep only estimates within the app's supported range. Applying a floor
     // could otherwise turn a requested energy deficit into a surplus.
     if (calories < 1200 || calories > 8000) {
@@ -182,7 +188,13 @@ class NutritionGoalAssessment {
           'This estimate is outside the range MacroTime can use. Review your answers or keep your current goals.');
     }
     // App starter split within the adult DRI ranges. Assign rounding to carbs.
-    final protein = (calories * .25 / 4).roundToDouble();
+    // A weight-based starting target for resistance training. Keep it within
+    // the adult macronutrient range at the extremes of the estimator.
+    // https://pubmed.ncbi.nlm.nih.gov/28698222/
+    final protein = (goal == WeightGoal.recompose
+            ? (weightKg * 1.6).clamp(calories * .10 / 4, calories * .35 / 4)
+            : calories * .25 / 4)
+        .roundToDouble();
     final fat = (calories * .30 / 9).roundToDouble();
     return NutritionGoals(
         calories: calories,
