@@ -68,6 +68,7 @@ class GroceryRepository {
     GroceryCategory category = GroceryCategory.other,
     GrocerySource source = GrocerySource.manual,
     String? foodRecordId,
+    String? brand,
     String? note,
   }) {
     final item = GroceryItem(
@@ -78,6 +79,7 @@ class GroceryRepository {
       category: category,
       source: source,
       foodRecordId: foodRecordId,
+      brand: brand,
       note: note,
     );
     return _mutate((items) => _merge(items, item, sum: true));
@@ -102,6 +104,7 @@ class GroceryRepository {
             category: categoryFor?.call(deficit) ?? GroceryCategory.other,
             source: GrocerySource.deficit,
             foodRecordId: deficit.requirement.foodRecordId,
+            brand: deficit.requirement.brand,
             note: deficit.note,
           ),
     ];
@@ -116,12 +119,14 @@ class GroceryRepository {
   String _merge(List<GroceryItem> items, GroceryItem item,
       {required bool sum}) {
     final key = KitchenMatcher.identityKey(item.name);
+    final brand = item.brand?.toLowerCase();
     final index = items.indexWhere((existing) =>
         !existing.isPurchased &&
         existing.unit.canConvertTo(item.unit) &&
         (item.foodRecordId != null && existing.foodRecordId != null
             ? existing.foodRecordId == item.foodRecordId
-            : KitchenMatcher.identityKey(existing.name) == key));
+            : KitchenMatcher.identityKey(existing.name) == key &&
+                existing.brand?.toLowerCase() == brand));
     if (index < 0) {
       items.add(item);
       return item.id;

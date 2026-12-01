@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/core/widgets/swipe_to_dismiss_keyboard.dart';
 import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/quick_add_food.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
@@ -544,7 +545,8 @@ class _FoodPickerState extends State<FoodPicker> {
       children: [
         if (showSearchFirst) searchBar,
         Expanded(
-          child: ListView(
+          child: SwipeDownToDismissKeyboard(
+              child: ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             children: [
@@ -598,7 +600,7 @@ class _FoodPickerState extends State<FoodPicker> {
                   child: Text('No foods found.'),
                 ),
             ],
-          ),
+          )),
         ),
         if (!showSearchFirst) searchBar,
       ],

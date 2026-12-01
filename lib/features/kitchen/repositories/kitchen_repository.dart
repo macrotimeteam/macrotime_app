@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_snapshot.dart';
+import 'package:macro_time/features/kitchen/services/kitchen_matcher.dart';
+import 'package:macro_time/features/kitchen/services/kitchen_remote_mirror.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 abstract interface class KitchenStore {
@@ -11,7 +13,8 @@ abstract interface class KitchenStore {
   Future<void> write(String value);
 }
 
-/// Device-local checkpoint storage, independent of the shared Firebase project.
+/// Device-local storage. The device copy is the source of truth; a signed-in
+/// copy is mirrored to Firestore for AI planning (see [KitchenRemoteMirror]).
 class PreferencesKitchenStore implements KitchenStore {
   PreferencesKitchenStore([this._key = 'macro_time.kitchen.inventory.v1']);
 
@@ -32,11 +35,63 @@ String newLocalId() {
       16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 }
 
-class KitchenRepository implements KitchenSnapshotProvider {
-  KitchenRepository(this._store);
+/// One amount to take from one Kitchen item, in any unit of the item's
+/// dimension.
+class KitchenConsumption {
+  KitchenConsumption({
+    required this.itemId,
+    required this.amount,
+    required this.unit,
+  }) {
+    if (!amount.isFinite || amount <= 0) {
+      throw ArgumentError('Amount used must be positive.');
+    }
+  }
 
-  static final shared = KitchenRepository(PreferencesKitchenStore());
+  final String itemId;
+  final double amount;
+  final KitchenUnit unit;
+}
+
+/// Result of putting purchases away.
+class PurchaseReceipt {
+  const PurchaseReceipt({
+    required this.added,
+    required this.merged,
+    required this.alreadyReceived,
+  });
+
+  /// New Kitchen rows.
+  final int added;
+
+  /// Purchases added onto an existing row for the same food.
+  final int merged;
+
+  /// Purchases already put away by an earlier (retried) attempt.
+  final int alreadyReceived;
+}
+
+/// In-memory form of the stored document.
+class _KitchenDocument {
+  _KitchenDocument(this.items, this.receipts);
+  final List<KitchenItem> items;
+
+  /// IDs of purchases and usages already applied, so retries are no-ops.
+  final List<String> receipts;
+}
+
+class KitchenRepository implements KitchenSnapshotProvider {
+  KitchenRepository(this._store, {KitchenRemoteMirror? mirror})
+      : _mirror = mirror;
+
+  static final shared = KitchenRepository(PreferencesKitchenStore(),
+      mirror: FirestoreKitchenMirror());
+
+  /// Most recent operation IDs remembered for duplicate protection.
+  static const maxReceipts = 300;
+
   final KitchenStore _store;
+  final KitchenRemoteMirror? _mirror;
   final _changes = StreamController<KitchenSnapshot>.broadcast();
   // Create futures only when an operation starts. A constructor-time future
   // can belong to a different async/test clock from the screen that reads it.
@@ -45,9 +100,9 @@ class KitchenRepository implements KitchenSnapshotProvider {
   @override
   Stream<KitchenSnapshot> get snapshots => _changes.stream;
 
-  Future<KitchenSnapshot> _read() async {
+  Future<_KitchenDocument> _read() async {
     final raw = await _store.read();
-    if (raw == null) return KitchenSnapshot([]);
+    if (raw == null) return _KitchenDocument([], []);
     final document = jsonDecode(raw) as Map<String, dynamic>;
     if (document['version'] != 1) {
       throw const FormatException('Unsupported Kitchen inventory version.');
@@ -58,7 +113,10 @@ class KitchenRepository implements KitchenSnapshotProvider {
     if (items.map((item) => item.id).toSet().length != items.length) {
       throw const FormatException('Duplicate Kitchen item IDs.');
     }
-    return KitchenSnapshot(items);
+    final receipts = [
+      for (final id in document['receipts'] as List? ?? const []) id as String
+    ];
+    return _KitchenDocument(items, receipts);
   }
 
   @override
@@ -67,19 +125,27 @@ class KitchenRepository implements KitchenSnapshotProvider {
     if (pending != null) {
       await pending;
     }
-    return _read();
+    return KitchenSnapshot((await _read()).items);
   }
 
   /// Serializes read-modify-write operations so fast taps cannot lose updates.
-  Future<void> _mutate(void Function(List<KitchenItem>) change) {
+  /// Nothing is written when [change] throws.
+  Future<T> _mutate<T>(T Function(_KitchenDocument) change) {
     final operation = (_queue ?? Future<void>.value()).then((_) async {
-      final items = (await _read()).items.toList();
-      change(items);
+      final document = await _read();
+      final result = change(document);
+      final receipts = document.receipts.length > maxReceipts
+          ? document.receipts.sublist(document.receipts.length - maxReceipts)
+          : document.receipts;
       await _store.write(jsonEncode({
         'version': 1,
-        'items': items.map((item) => item.toJson()).toList(),
+        'items': document.items.map((item) => item.toJson()).toList(),
+        if (receipts.isNotEmpty) 'receipts': receipts,
       }));
-      _changes.add(KitchenSnapshot(items));
+      _changes.add(KitchenSnapshot(document.items));
+      _remoteDirty = true;
+      unawaited(syncRemote());
+      return result;
     });
     _queue =
         operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
@@ -92,6 +158,9 @@ class KitchenRepository implements KitchenSnapshotProvider {
     required KitchenUnit unit,
     required StorageArea area,
     String? foodRecordId,
+    String? brand,
+    String? foodType,
+    String? preparationState,
   }) {
     final item = KitchenItem(
         id: newLocalId(),
@@ -99,37 +168,91 @@ class KitchenRepository implements KitchenSnapshotProvider {
         quantity: quantity,
         unit: unit,
         area: area,
-        foodRecordId: foodRecordId);
-    return _mutate((items) => items.add(item));
+        foodRecordId: foodRecordId,
+        brand: brand,
+        foodType: foodType,
+        preparationState: preparationState);
+    return _mutate((document) => document.items.add(item));
   }
 
-  Future<void> update(KitchenItem item) => _mutate((items) {
-        final index = items.indexWhere((existing) => existing.id == item.id);
+  Future<void> update(KitchenItem item) => _mutate((document) {
+        final index =
+            document.items.indexWhere((existing) => existing.id == item.id);
         if (index < 0) throw StateError('This item no longer exists.');
-        items[index] = item;
+        document.items[index] = item;
       });
 
-  Future<void> remove(String id) =>
-      _mutate((items) => items.removeWhere((item) => item.id == id));
+  Future<void> remove(String id) => _mutate(
+      (document) => document.items.removeWhere((item) => item.id == id));
 
   /// Adds [newItems] in one write, skipping any whose ID already exists.
-  ///
-  /// Grocery transfers use deterministic IDs, so retrying a transfer after a
-  /// partial failure can never duplicate purchased food. Returns how many
-  /// items were actually added.
-  Future<int> addAllIfAbsent(Iterable<KitchenItem> newItems) async {
-    var added = 0;
+  /// Returns how many items were actually added.
+  Future<int> addAllIfAbsent(Iterable<KitchenItem> newItems) {
     final pending = newItems.toList();
-    await _mutate((items) {
-      final ids = items.map((item) => item.id).toSet();
+    return _mutate((document) {
+      var added = 0;
+      final ids = document.items.map((item) => item.id).toSet();
       for (final item in pending) {
         if (ids.add(item.id)) {
-          items.add(item);
+          document.items.add(item);
           added++;
         }
       }
+      return added;
     });
-    return added;
+  }
+
+  /// Puts purchased food away in one write.
+  ///
+  /// Each purchase's [KitchenItem.id] is its receipt ID (Grocery uses
+  /// `grocery-<row id>`). A purchase is added onto an existing row for the
+  /// same food — same FoodRecord, or same name, brand and state when neither
+  /// is linked — in the same storage area and a convertible unit; otherwise
+  /// it becomes a new row. Already-received purchases are skipped, so a
+  /// retried transfer never adds food twice.
+  Future<PurchaseReceipt> receivePurchases(Iterable<KitchenItem> purchases) {
+    final pending = purchases.toList();
+    return _mutate((document) {
+      var added = 0, merged = 0, already = 0;
+      final receipts = document.receipts.toSet();
+      for (final purchase in pending) {
+        if (receipts.contains(purchase.id) ||
+            document.items.any((item) => item.id == purchase.id)) {
+          already++;
+          continue;
+        }
+        final index =
+            document.items.indexWhere((item) => _sameStock(item, purchase));
+        if (index < 0) {
+          document.items.add(purchase);
+          added++;
+        } else {
+          final existing = document.items[index];
+          final extra =
+              purchase.unit.convert(purchase.quantity, existing.unit)!;
+          document.items[index] = existing.copyWith(
+              quantity: roundQuantity(existing.quantity + extra));
+          merged++;
+        }
+        receipts.add(purchase.id);
+        document.receipts.add(purchase.id);
+      }
+      return PurchaseReceipt(
+          added: added, merged: merged, alreadyReceived: already);
+    });
+  }
+
+  static bool _sameStock(KitchenItem existing, KitchenItem incoming) {
+    if (existing.area != incoming.area ||
+        !incoming.unit.canConvertTo(existing.unit)) {
+      return false;
+    }
+    final a = existing.foodRecordId, b = incoming.foodRecordId;
+    if (a != null || b != null) return a == b;
+    return (existing.brand?.toLowerCase() ?? '') ==
+            (incoming.brand?.toLowerCase() ?? '') &&
+        KitchenMatcher.identityKey(existing.name) ==
+            KitchenMatcher.identityKey(incoming.name);
   }
 
   /// Uses part of an item (cooking, eating, a planned meal).
@@ -142,25 +265,93 @@ class KitchenRepository implements KitchenSnapshotProvider {
     if (!amount.isFinite || amount <= 0) {
       return Future.error(ArgumentError('Amount used must be positive.'));
     }
-    return _mutate((items) {
-      final index = items.indexWhere((item) => item.id == id);
-      if (index < 0) throw StateError('This item no longer exists.');
-      final item = items[index];
-      final used = unit.convert(amount, item.unit);
-      if (used == null) {
-        throw ArgumentError(
-            '${item.name} is tracked in ${item.unit.label}; use a matching unit.');
+    return _mutate((document) => _take(document.items,
+        KitchenConsumption(itemId: id, amount: amount, unit: unit)));
+  }
+
+  /// Applies several uses at once — all of them or none.
+  ///
+  /// [operationId] identifies the action (for example a logged meal). Running
+  /// the same operation again returns false without using anything, so a
+  /// retried or double-tapped "cook this" never removes food twice.
+  Future<bool> consumeAll(
+      String operationId, Iterable<KitchenConsumption> uses) {
+    final pending = uses.toList();
+    if (operationId.trim().isEmpty) {
+      return Future.error(ArgumentError('An operation ID is required.'));
+    }
+    final receipt = 'use-$operationId';
+    return _mutate((document) {
+      if (document.receipts.contains(receipt)) return false;
+      // Work on a copy so a rejected use leaves every item untouched.
+      final items = document.items.toList();
+      for (final use in pending) {
+        _take(items, use);
       }
-      final left = roundQuantity(item.quantity - used);
-      if (left < 0) {
-        throw ArgumentError('Only ${item.quantityLabel} of ${item.name} left.');
-      }
-      if (left == 0) {
-        items.removeAt(index);
-      } else {
-        items[index] = item.copyWith(quantity: left);
-      }
+      document.items
+        ..clear()
+        ..addAll(items);
+      document.receipts.add(receipt);
+      return true;
     });
+  }
+
+  static void _take(List<KitchenItem> items, KitchenConsumption use) {
+    final index = items.indexWhere((item) => item.id == use.itemId);
+    if (index < 0) throw StateError('This item no longer exists.');
+    final item = items[index];
+    final used = use.unit.convert(use.amount, item.unit);
+    if (used == null) {
+      throw ArgumentError(
+          '${item.name} is tracked in ${item.unit.label}; use a matching unit.');
+    }
+    final left = roundQuantity(item.quantity - used);
+    if (left < 0) {
+      throw ArgumentError('Only ${item.quantityLabel} of ${item.name} left.');
+    }
+    if (left == 0) {
+      items.removeAt(index);
+    } else {
+      items[index] = item.copyWith(quantity: left);
+    }
+  }
+
+  bool _remoteDirty = true;
+  Future<bool>? _syncing;
+  bool _resync = false;
+
+  /// Copies the current inventory to the signed-in user's Firestore Kitchen
+  /// so server-side AI planning sees what is on hand. Safe to call often:
+  /// does nothing when already in sync, without a mirror, or when signed out
+  /// or offline (it will try again after the next change or call).
+  Future<bool> syncRemote() {
+    final mirror = _mirror;
+    if (mirror == null) return Future.value(false);
+    final running = _syncing;
+    if (running != null) {
+      _resync = true;
+      return running;
+    }
+    if (!_remoteDirty) return Future.value(true);
+    return _syncing = () async {
+      var synced = false;
+      try {
+        do {
+          _resync = false;
+          _remoteDirty = false;
+          final pending = _queue;
+          if (pending != null) await pending;
+          synced = await mirror.replaceAll((await _read()).items);
+          if (!synced) _remoteDirty = true;
+        } while (_resync && synced);
+      } catch (_) {
+        _remoteDirty = true;
+        synced = false;
+      } finally {
+        _syncing = null;
+      }
+      return synced;
+    }();
   }
 
   Future<void> dispose() => _changes.close();

@@ -4,6 +4,7 @@ import 'package:macro_time/features/grocery/models/grocery_item.dart';
 import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_snapshot.dart';
+import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 
 /// Small Kitchen + Grocery summary for the Dashboard. Contains no widgets.
 class KitchenSummary {
@@ -39,6 +40,8 @@ class KitchenSummary {
   final int groceryPurchased;
 
   int get groceryRemaining => groceryTotal - groceryPurchased;
+  int get runningLowCount => runningLow.length;
+  bool get isEmpty => totalItems == 0 && groceryTotal == 0;
   double get groceryProgress =>
       groceryTotal == 0 ? 0 : groceryPurchased / groceryTotal;
 }
@@ -50,6 +53,10 @@ class KitchenSummaryService {
     required GroceryRepository grocery,
   })  : _kitchen = kitchen,
         _grocery = grocery;
+
+  /// The app's shared Kitchen and grocery list, for the Dashboard.
+  factory KitchenSummaryService.shared() => KitchenSummaryService(
+      kitchen: KitchenRepository.shared, grocery: GroceryRepository.shared);
 
   final KitchenSnapshotProvider _kitchen;
   final GroceryRepository _grocery;

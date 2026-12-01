@@ -7,6 +7,7 @@ import 'package:macro_time/features/ai_coach/services/background_coach_plans.dar
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
+import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 
@@ -33,6 +34,8 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _listenForPlanNotifications() async {
     try {
       await FirebaseCoachClient.initialize();
+      // AI planning reads the signed-in Kitchen copy; refresh it once ready.
+      unawaited(KitchenRepository.shared.syncRemote());
       if (!mounted) return;
       _notificationTaps =
           FirebaseMessaging.onMessageOpenedApp.listen(_openPlan);
@@ -48,7 +51,13 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  void _openCoach() => setState(() => _selectedIndex = 1);
+  void _openCoach() => _select(1);
+
+  void _select(int index) {
+    // Before Kitchen-aware planning, make sure the AI sees current inventory.
+    if (index == 1) unawaited(KitchenRepository.shared.syncRemote());
+    setState(() => _selectedIndex = index);
+  }
 
   @override
   void dispose() {
@@ -87,9 +96,7 @@ class _HomeShellState extends State<HomeShell> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) {
-          setState(() => _selectedIndex = index);
-        },
+        onDestinationSelected: _select,
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.dashboard_outlined),

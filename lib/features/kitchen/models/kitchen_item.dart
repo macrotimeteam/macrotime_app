@@ -45,6 +45,19 @@ double roundQuantity(double value) => (value * 1000).roundToDouble() / 1000;
 String formatQuantity(double quantity, KitchenUnit unit) =>
     '${quantity == quantity.roundToDouble() ? quantity.toInt() : quantity} ${unit.label}';
 
+/// Food Database types a Kitchen item can be linked to (Julian's FoodRecord).
+abstract final class KitchenFoodType {
+  static const packaged = 'packaged';
+  static const generic = 'generic';
+  static const restaurant = 'restaurant';
+  static const values = {packaged, generic, restaurant};
+}
+
+String? _clean(String? value) {
+  final trimmed = value?.trim();
+  return trimmed == null || trimmed.isEmpty ? null : trimmed;
+}
+
 /// User-entered quantity in its original unit. No inferred weight/conversions.
 class KitchenItem {
   KitchenItem({
@@ -54,7 +67,11 @@ class KitchenItem {
     required this.unit,
     required this.area,
     this.foodRecordId,
-  }) : name = name.trim() {
+    String? brand,
+    this.foodType,
+    this.preparationState,
+  })  : name = name.trim(),
+        brand = _clean(brand) {
     if (id.isEmpty ||
         this.name.isEmpty ||
         !quantity.isFinite ||
@@ -63,6 +80,9 @@ class KitchenItem {
     }
     if (unit == KitchenUnit.count && quantity != quantity.roundToDouble()) {
       throw ArgumentError('Count must be a whole number.');
+    }
+    if (foodType != null && !KitchenFoodType.values.contains(foodType)) {
+      throw ArgumentError('Unknown food type.');
     }
   }
 
@@ -74,6 +94,18 @@ class KitchenItem {
 
   /// Canonical identity supplied by Food Database when available.
   final String? foodRecordId;
+
+  /// Brand of a linked packaged product. Brand words are not treated as part
+  /// of the food's identity when matching against a generic ingredient.
+  final String? brand;
+
+  /// [KitchenFoodType] of the linked FoodRecord, when linked.
+  final String? foodType;
+
+  /// 'raw' or 'cooked' from the linked FoodRecord, when known.
+  final String? preparationState;
+
+  bool get isLinked => foodRecordId != null;
 
   String get quantityLabel => formatQuantity(quantity, unit);
 
@@ -102,6 +134,9 @@ class KitchenItem {
         unit: unit ?? this.unit,
         area: area ?? this.area,
         foodRecordId: foodRecordId,
+        brand: brand,
+        foodType: foodType,
+        preparationState: preparationState,
       );
 
   Map<String, Object?> toJson() => {
@@ -111,6 +146,9 @@ class KitchenItem {
         'unit': unit.name,
         'area': area.name,
         'foodRecordId': foodRecordId,
+        if (brand != null) 'brand': brand,
+        if (foodType != null) 'foodType': foodType,
+        if (preparationState != null) 'preparationState': preparationState,
       };
 
   factory KitchenItem.fromJson(Map<String, dynamic> json) => KitchenItem(
@@ -120,5 +158,8 @@ class KitchenItem {
         unit: KitchenUnit.values.byName(json['unit'] as String),
         area: StorageArea.values.byName(json['area'] as String),
         foodRecordId: json['foodRecordId'] as String?,
+        brand: json['brand'] as String?,
+        foodType: json['foodType'] as String?,
+        preparationState: json['preparationState'] as String?,
       );
 }

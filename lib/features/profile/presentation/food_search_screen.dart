@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/core/widgets/swipe_to_dismiss_keyboard.dart';
 import 'package:macro_time/features/meal_log/presentation/food_picker.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
@@ -194,24 +195,28 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
               ),
               const SizedBox(height: 20),
               Expanded(
-                child: loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : failed
-                        ? Center(
-                            child: TextButton(
-                                onPressed: searchFoods,
-                                child:
-                                    const Text('Could not load foods. Retry')))
-                        : results.isEmpty
-                            ? const Center(
-                                child: Text('No foods found'),
-                              )
-                            : ListView.builder(
-                                itemCount: results.length,
-                                itemBuilder: (context, index) {
-                                  return foodCard(results[index]);
-                                },
-                              ),
+                child: SwipeDownToDismissKeyboard(
+                    child: loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : failed
+                            ? Center(
+                                child: TextButton(
+                                    onPressed: searchFoods,
+                                    child: const Text(
+                                        'Could not load foods. Retry')))
+                            : results.isEmpty
+                                ? const Center(
+                                    child: Text('No foods found'),
+                                  )
+                                : ListView.builder(
+                                    itemCount: results.length,
+                                    keyboardDismissBehavior:
+                                        ScrollViewKeyboardDismissBehavior
+                                            .onDrag,
+                                    itemBuilder: (context, index) {
+                                      return foodCard(results[index]);
+                                    },
+                                  )),
               ),
             ],
           ),

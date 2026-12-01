@@ -36,8 +36,10 @@ class GroceryItem {
     this.purchasedQuantity,
     this.purchasedUnit,
     this.foodRecordId,
+    String? brand,
     this.note,
-  }) : name = name.trim() {
+  })  : name = name.trim(),
+        brand = brand == null || brand.trim().isEmpty ? null : brand.trim() {
     if (id.isEmpty || this.name.isEmpty) {
       throw ArgumentError('A grocery item needs an ID and name.');
     }
@@ -68,6 +70,9 @@ class GroceryItem {
   final double? purchasedQuantity;
   final KitchenUnit? purchasedUnit;
   final String? foodRecordId;
+
+  /// Brand of a specific packaged product, when one was chosen.
+  final String? brand;
   final String? note;
 
   /// Checked off = in the cart with a known actual amount.
@@ -99,6 +104,7 @@ class GroceryItem {
         purchasedQuantity: purchasedQuantity,
         purchasedUnit: purchasedUnit,
         foodRecordId: foodRecordId,
+        brand: brand,
         note: note ?? this.note,
       );
 
@@ -112,6 +118,7 @@ class GroceryItem {
         purchasedQuantity: quantity,
         purchasedUnit: unit,
         foodRecordId: foodRecordId,
+        brand: brand,
         note: note,
       );
 
@@ -123,6 +130,7 @@ class GroceryItem {
         category: category,
         source: source,
         foodRecordId: foodRecordId,
+        brand: brand,
         note: note,
       );
 
@@ -138,6 +146,7 @@ class GroceryItem {
       unit: purchasedUnit!,
       area: area ?? category.suggestedArea,
       foodRecordId: foodRecordId,
+      brand: brand,
     );
   }
 
@@ -151,6 +160,7 @@ class GroceryItem {
         'purchasedQuantity': purchasedQuantity,
         'purchasedUnit': purchasedUnit?.name,
         'foodRecordId': foodRecordId,
+        if (brand != null) 'brand': brand,
         'note': note,
       };
 
@@ -166,6 +176,7 @@ class GroceryItem {
             ? null
             : KitchenUnit.values.byName(json['purchasedUnit'] as String),
         foodRecordId: json['foodRecordId'] as String?,
+        brand: json['brand'] as String?,
         note: json['note'] as String?,
       );
 }
