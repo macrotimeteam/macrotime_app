@@ -12,6 +12,8 @@
  */
 
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { getMessaging } = require("firebase-admin/messaging");
 const { defineSecret } = require("firebase-functions/params");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
@@ -19,6 +21,7 @@ const coach = require("./coach");
 const { createMealPlanPreview } = require("./meal_plan_preview");
 const { createMealPlanAdjust } = require("./meal_plan_adjust");
 const { createCoachActions } = require("./coach_actions");
+const { createCoachPlanJobs } = require("./coach_plan_jobs");
 const { createActionStore } = require("./coach_action_store");
 const { createFoodDatabase } = require("./coach_food_database");
 const { readGeminiStream } = require("./coach_stream");
@@ -238,11 +241,33 @@ exports.coachMealPlanAdjust = onCall(callOptions, createMealPlanAdjust({
 
 // New clients route every conversational/action turn through this model-driven
 // workflow. Older preview/adjust/chat callables retain their existing contracts.
-exports.coachActions = onCall({ ...callOptions, secrets: [geminiApiKey, usdaApiKey], timeoutSeconds: 120 }, createCoachActions({
+const coachActionDependencies = {
   requireAuth, enforceRateLimit, callGemini, HttpsError,
   foodDatabase: createFoodDatabase({ key: () => usdaApiKey.value(), fetchImpl: fetch }),
   store: createActionStore(getFirestore),
-}));
+};
+exports.coachActions = onCall({ ...callOptions, secrets: [geminiApiKey, usdaApiKey], timeoutSeconds: 120 },
+  createCoachActions(coachActionDependencies));
+
+const planJobs = createCoachPlanJobs({
+  getFirestore, requireAuth, HttpsError,
+  generate: createCoachActions({ ...coachActionDependencies, backgroundPlanning: true }),
+  sendNotification: token => getMessaging().send({
+    token,
+    notification: { title: "Your meal plan is ready", body: "Open MacroTime to review your plan in AI Coach." },
+    data: { type: "coach_plan_ready" },
+  }),
+});
+
+const planRequestOptions = { region: callOptions.region, enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: 30 };
+exports.startCoachMealPlan = onCall(planRequestOptions, planJobs.start);
+exports.registerCoachPlanNotification = onCall(planRequestOptions, planJobs.registerNotification);
+exports.retireCoachMealPlan = onCall(planRequestOptions, planJobs.retire);
+exports.runCoachMealPlan = onDocumentCreated({
+  document: "ai_usage/{uid}/coach_plan_queue/{requestId}",
+  region: callOptions.region, secrets: [geminiApiKey, usdaApiKey],
+  timeoutSeconds: 240, memory: "512MiB", maxInstances: 10, retry: true,
+}, planJobs.work);
 
 exports.coachChat = onCall(callOptions, async (request, response) => {
   const uid = requireAuth(request);
@@ -448,7 +473,7 @@ async function enforceRateLimit(uid, bucket, countToAdd = 1) {
 }
 
 async function callGemini({ parts, contents, systemInstruction, jsonResponse, functionDeclarations,
-  onStreamEvent, signal, timeoutMs = GEMINI_TIMEOUT_MS }) {
+  onStreamEvent, signal, timeoutMs = GEMINI_TIMEOUT_MS, providerTimeoutMs = GEMINI_TIMEOUT_MS }) {
   const body = {
     contents: contents ?? [{ role: "user", parts }],
     ...(systemInstruction
@@ -463,7 +488,7 @@ async function callGemini({ parts, contents, systemInstruction, jsonResponse, fu
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), Math.max(1, Math.min(GEMINI_TIMEOUT_MS, timeoutMs)));
+  const timeout = setTimeout(() => controller.abort(), Math.max(1, Math.min(providerTimeoutMs, timeoutMs)));
   const onDisconnect = () => controller.abort();
   signal?.addEventListener("abort", onDisconnect, { once: true });
 

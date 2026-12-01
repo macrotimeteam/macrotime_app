@@ -20,7 +20,7 @@ class FirebaseCoachClient implements CoachClient {
   final CoachTransport _transport;
   static Future<FirebaseApp>? _initialization;
 
-  static Future<void> prepareFirebase() async {
+  static Future<void> initialize() async {
     try {
       _initialization ??= initializeFirebase(
           options: DefaultFirebaseOptions.currentPlatform,
@@ -34,6 +34,10 @@ class FirebaseCoachClient implements CoachClient {
           'Coach could not connect. Check your connection and retry.',
           retryable: true);
     }
+  }
+
+  static Future<void> prepareFirebase() async {
+    await initialize();
     final user = await FirebaseAuth.instance.authStateChanges().first;
     if (user == null) {
       throw const CoachFailure(

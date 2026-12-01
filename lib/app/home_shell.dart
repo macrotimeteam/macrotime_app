@@ -1,5 +1,10 @@
+import 'dart:async';
+
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
+import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
+import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
@@ -14,6 +19,41 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
+  StreamSubscription<RemoteMessage>? _notificationTaps;
+
+  @override
+  void initState() {
+    super.initState();
+    if (FirebaseBackgroundCoachPlans.supportsNotifications) {
+      unawaited(_listenForPlanNotifications());
+    }
+  }
+
+  Future<void> _listenForPlanNotifications() async {
+    try {
+      await FirebaseCoachClient.initialize();
+      if (!mounted) return;
+      _notificationTaps =
+          FirebaseMessaging.onMessageOpenedApp.listen(_openPlan);
+      _openPlan(await FirebaseMessaging.instance.getInitialMessage());
+    } catch (_) {
+      // The AI Coach tab remains available if notifications aren't configured.
+    }
+  }
+
+  void _openPlan(RemoteMessage? message) {
+    if (mounted && FirebaseBackgroundCoachPlans.opensCoach(message)) {
+      _openCoach();
+    }
+  }
+
+  void _openCoach() => setState(() => _selectedIndex = 1);
+
+  @override
+  void dispose() {
+    _notificationTaps?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,10 +63,10 @@ class _HomeShellState extends State<HomeShell> {
         children: [
           DashboardScreen(
             onOpenMealLog: () => setState(() => _selectedIndex = 2),
-            onOpenCoach: () => setState(() => _selectedIndex = 1),
+            onOpenCoach: _openCoach,
             onOpenKitchen: () => setState(() => _selectedIndex = 3),
           ),
-          AiCoachScreen(active: _selectedIndex == 1),
+          AiCoachScreen(active: _selectedIndex == 1, onOpenCoach: _openCoach),
           MealLogScreen(active: _selectedIndex == 2),
           const KitchenScreen(),
           const ProfileScreen(),

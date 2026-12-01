@@ -14,16 +14,19 @@ import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart'
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
+import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
 
 class AiCoachScreen extends StatefulWidget {
   const AiCoachScreen(
       {super.key,
       this.controller,
       this.active = true,
+      this.onOpenCoach,
       this.reviewedPlanDestination});
   final CoachController? controller;
   final ReviewedMealPlanDestination? reviewedPlanDestination;
   final bool active;
+  final VoidCallback? onOpenCoach;
   @override
   State<AiCoachScreen> createState() => _AiCoachScreenState();
 }
@@ -39,6 +42,8 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   String? _latestPlan;
   int _scrollEpoch = 0;
   bool _saving = false;
+  bool _askingNotifications = false;
+  bool _wasPlanningInBackground = false;
   bool _dismissedDuringDrag = false;
   int? _dragPointer;
   Offset? _dragOrigin;
@@ -85,7 +90,9 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     _mealLog = CoachMealLog();
     _coach = widget.controller ??
         CoachController(FirebaseCoachClient(),
-            turnService: FirebaseCoachTurnService(), mealLog: _mealLog);
+            turnService: FirebaseCoachTurnService(),
+            backgroundPlans: FirebaseBackgroundCoachPlans(),
+            mealLog: _mealLog);
     _coach.addListener(_updated);
   }
 
@@ -135,7 +142,19 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     if (newPlan) {
       _latestPlan = plan.id;
       _planKeys.removeWhere((id, _) => id != plan.id);
+      if (_wasPlanningInBackground && !widget.active) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || widget.active) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: const Text('Your meal plan is ready.'),
+              action: widget.onOpenCoach == null
+                  ? null
+                  : SnackBarAction(
+                      label: 'Open', onPressed: widget.onOpenCoach!)));
+        });
+      }
     }
+    _wasPlanningInBackground = _coach.backgroundPlanning;
     setState(() {});
     final epoch = ++_scrollEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -166,6 +185,43 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
       _input.clear();
     }
   }
+
+  Future<void> _notifyWhenReady() async {
+    setState(() => _askingNotifications = true);
+    final enabled = await _coach.enablePlanNotifications();
+    if (!mounted) return;
+    setState(() => _askingNotifications = false);
+    if (!enabled && _coach.backgroundPlanning) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Notifications are unavailable. You can come back to AI Coach for your plan.')));
+    }
+  }
+
+  Widget _backgroundPlanStatus() => Semantics(
+      liveRegion: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AnimatedCoachStatus(_coach.planAccepted
+              ? 'Building your meal plan…'
+              : 'Starting your meal plan…'),
+          if (_coach.planAccepted) ...[
+            const SizedBox(height: 8),
+            const Text(
+                'This may take a couple of minutes. You can leave and come back here.',
+                style: AppFonts.body),
+            if (_coach.planNotificationsEnabled)
+              const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('We’ll notify you when it’s ready.'))
+            else if (FirebaseBackgroundCoachPlans.supportsNotifications)
+              TextButton(
+                  onPressed: _askingNotifications ? null : _notifyWhenReady,
+                  child: const Text('Notify me')),
+          ],
+        ],
+      ));
 
   @override
   void dispose() {
@@ -312,7 +368,9 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                             ],
                                             if (message.state ==
                                                 CoachMessageState.pending)
-                                              if (_coach.planning ||
+                                              if (_coach.backgroundPlanning)
+                                                _backgroundPlanStatus()
+                                              else if (_coach.planning ||
                                                   _coach.turnService != null)
                                                 PlanningStatus(
                                                     kind: _coach.turnService !=
@@ -364,7 +422,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                 ]),
                               ])),
                   ]))),
-      if (_coach.busy)
+      if (_coach.busy && !_coach.backgroundPlanning)
         TextButton.icon(
             onPressed: _coach.cancel,
             icon: const Icon(Icons.stop_circle_outlined),

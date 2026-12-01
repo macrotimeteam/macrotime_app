@@ -18,6 +18,13 @@ service cloud.firestore {
       allow read, write: if isOwner(userId);
     }
 
+    // The worker owns job state and results. Only the requesting account can
+    // read the latest plan; its input and push token stay in server-only docs.
+    match /users/{userId}/coach_planning/latest {
+      allow get: if isOwner(userId);
+      allow list, write: if false;
+    }
+
     // Private inventory. The dedicated grocery planner can use it; ordinary chat does not.
     match /users/{userId}/kitchen/{document=**} {
       allow read, write: if isOwner(userId);

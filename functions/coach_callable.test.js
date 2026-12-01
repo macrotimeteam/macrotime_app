@@ -8,6 +8,8 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
   const requests = [], urls = [], logs = [], writes = [];
   const dependencies = {
     "firebase-functions/v2/https": { onCall: (_, handler) => handler, HttpsError },
+    "firebase-functions/v2/firestore": { onDocumentCreated: (_, handler) => handler },
+    "firebase-admin/messaging": { getMessaging: () => ({ send: async () => {} }) },
     "firebase-functions/params": {
       defineSecret: () => ({ value: () => "test-only-placeholder" }),
     },
@@ -30,6 +32,7 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
     "./grocery_planner_callable": require("./grocery_planner_callable"),
     "./meal_plan_preview": require("./meal_plan_preview"),
     "./meal_plan_adjust": require("./meal_plan_adjust"),
+    "./coach_plan_jobs": require("./coach_plan_jobs"),
     "./coach_actions": require("./coach_actions"),
     "./coach_action_store": { ...require("./coach_action_store"),
       createActionStore: toolStore ? () => toolStore : require("./coach_action_store").createActionStore },

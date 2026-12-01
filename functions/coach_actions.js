@@ -148,29 +148,39 @@ const validationMessages = new Set(["arguments", "text", "list", "clock", "porti
   "use gram amounts and verified references for every original ingredient", "unknown/duplicate ingredient",
   "confirm completed actions without a follow-up question"]);
 
-function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDatabase, store, HttpsError, now = Date.now }) {
+function parseCoachActionRequest(data) {
+  let current, recent, fallbackGoals, local;
+  keys(data, ["schemaVersion", "requestId", "message", "currentDate", "history", "current", "recentPlans", "focusMealIds", "fallbackGoals", "offerPlanningChoice", "planningMode", "localMeals", "localGoals", "currentTime"],
+    ["schemaVersion", "requestId", "message", "currentDate", "fallbackGoals"]);
+  if (data.schemaVersion !== 1 || typeof data.requestId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(data.requestId) || !date(data.currentDate) ||
+      Buffer.byteLength(JSON.stringify(data), "utf8") > 450000) throw Error("request");
+  text(data.message, 4000);
+  if (data.currentTime != null) clock(data.currentTime);
+  if ((data.offerPlanningChoice != null && data.offerPlanningChoice !== true) ||
+      (data.planningMode != null && !["free", "kitchen"].includes(data.planningMode)) ||
+      (data.offerPlanningChoice && data.planningMode)) throw Error("planning choice");
+  current = data.current == null ? null : snapshot(data.current);
+  if (data.recentPlans != null && (!Array.isArray(data.recentPlans) || data.recentPlans.length > 3)) throw Error("history");
+  recent = (data.recentPlans ?? []).map(snapshot);
+  fallbackGoals = validateGoals(data.fallbackGoals);
+  if (data.localGoals != null) fallbackGoals = validateGoals(data.localGoals);
+  if (data.localMeals != null) local = createLocalMeals(data.localMeals);
+  if (data.focusMealIds != null && (!Array.isArray(data.focusMealIds) || data.focusMealIds.length > 12 ||
+      data.focusMealIds.some(id => !current?.plan.meals.some(m => m.id === id)))) throw Error("focus");
+  return { current, recent, fallbackGoals, local };
+}
+
+const planningTools = tools.filter(tool => ["search_foods", "replace_plan"].includes(tool.name));
+
+function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDatabase, store, HttpsError, now = Date.now,
+  backgroundPlanning = false }) {
   return async request => {
     const uid = requireAuth(request);
-    let data, current, recent, fallbackGoals, local;
+    const data = request.data;
+    let current, recent, fallbackGoals, local;
     try {
-      data = request.data;
-      keys(data, ["schemaVersion", "requestId", "message", "currentDate", "history", "current", "recentPlans", "focusMealIds", "fallbackGoals", "offerPlanningChoice", "planningMode", "localMeals", "localGoals", "currentTime"],
-        ["schemaVersion", "requestId", "message", "currentDate", "fallbackGoals"]);
-      if (data.schemaVersion !== 1 || typeof data.requestId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(data.requestId) || !date(data.currentDate) ||
-          Buffer.byteLength(JSON.stringify(data), "utf8") > 450000) throw Error("request");
-      text(data.message, 4000);
-      if (data.currentTime != null) clock(data.currentTime);
-      if ((data.offerPlanningChoice != null && data.offerPlanningChoice !== true) ||
-          (data.planningMode != null && !["free", "kitchen"].includes(data.planningMode)) ||
-          (data.offerPlanningChoice && data.planningMode)) throw Error("planning choice");
-      current = data.current == null ? null : snapshot(data.current);
-      if (data.recentPlans != null && (!Array.isArray(data.recentPlans) || data.recentPlans.length > 3)) throw Error("history");
-      recent = (data.recentPlans ?? []).map(snapshot);
-      fallbackGoals = validateGoals(data.fallbackGoals);
-      if (data.localGoals != null) fallbackGoals = validateGoals(data.localGoals);
-      if (data.localMeals != null) local = createLocalMeals(data.localMeals);
-      if (data.focusMealIds != null && (!Array.isArray(data.focusMealIds) || data.focusMealIds.length > 12 ||
-          data.focusMealIds.some(id => !current?.plan.meals.some(m => m.id === id)))) throw Error("focus");
+      ({ current, recent, fallbackGoals, local } = parseCoachActionRequest(data));
+      if (backgroundPlanning && (!data.planningMode || !local)) throw Error("planning choice");
     } catch (_) { throw new HttpsError("invalid-argument", "Reload Coach and send a short request."); }
     const fingerprint = digest(data);
     try {
@@ -178,7 +188,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       if (cached) return cached;
     } catch (_) { throw new HttpsError("failed-precondition", "This request could not be resumed safely. Send it again as a new request."); }
     await enforceRateLimit(uid, "ai");
-    const deadline = now() + 100000;
+    const deadline = now() + (backgroundPlanning ? 210000 : 100000);
     let context;
     try { context = await store.context(uid, data.currentDate); }
     catch (_) { throw new HttpsError("unavailable", "Your nutrition context could not be loaded. Please retry."); }
@@ -203,7 +213,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         allergies: profile?.allergies ?? [], dietaryPreferences: profile?.dietaryPreferences ?? [], likes: [], dislikes: [] });
     } catch (_) { throw new HttpsError("failed-precondition", "Your dietary restrictions need review before Coach can act."); }
     const foodCache = new Map(), receipts = [], logs = [], failures = new Set(), grounded = new Map();
-    let interpretation = local && data.planningMode && isClearNewPlanRequest(data.message, !!current)
+    let interpretation = backgroundPlanning || (local && data.planningMode && isClearNewPlanRequest(data.message, !!current))
       ? { mode: "action", actions: [{ kind: "generation", completeDay: /\b(?:meals|meal plan|whole day|full day)\b/i.test(data.message) }] }
       : null;
     const matchedRestaurants = local ? findRestaurantFoods(data.message) : [];
@@ -546,14 +556,31 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       return { staged: true, receipt: receipts.at(-1), currentPlan: plan, focusMealIds: focus,
         ...(local && name === "log_food" ? { loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate() } : {}) };
     }
+    function planningResult() {
+      const issues = verifyGoals(interpretation, current?.plan, plan, receipts, grounded);
+      if (issues.length) return { error: "The meal plan is incomplete. Complete the requested slots.", issues };
+      validatePlan(plan);
+      return { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
+        message: current ? "Updated your meal plan." : "Your meal plan is ready.",
+        kind: "complete", planChanged: true, plan, goals, temporaryGoals, focusMealIds: focus, receipts };
+    }
     const conversation = contents(data.message, data.history);
     conversation.at(-1).parts.push({ text: JSON.stringify({ applicationContext: { ...context, goals, temporaryGoals,
       current: current ?? null, recentPlans: recent, focusMealIds: focus, currentDate: data.currentDate,
       planningMode: data.planningMode ?? null, currentTime: data.currentTime ?? null,
       ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), verifiedRestaurantMatches: matchedRestaurants, remainingGoalsByDate: budgetByDate(), interpretedActions: interpretation?.actions } : {}) } }) });
     for (let round = 0; round < 12; round++) {
-      const result = await callGemini({ contents: conversation, systemInstruction: instruction,
-        functionDeclarations: interpretation ? tools : [intentTool], timeoutMs: remaining() });
+      const runRound = () => callGemini({ contents: conversation,
+        systemInstruction: backgroundPlanning ? instruction + "\nCreate the draft with replace_plan. After a valid replacement the app presents it automatically." : instruction,
+        functionDeclarations: backgroundPlanning ? planningTools : interpretation ? tools : [intentTool],
+        timeoutMs: remaining(), ...(backgroundPlanning ? { providerTimeoutMs: 65000 } : {}) });
+      let result;
+      try {
+        result = await runRound();
+      } catch (error) {
+        if (!backgroundPlanning || !["unavailable", "deadline-exceeded"].includes(error.code) || remaining() < 20000) throw error;
+        result = await runRound();
+      }
       if (!result || !Array.isArray(result.parts) || result.parts.length > 32 || Buffer.byteLength(JSON.stringify(result)) > 160000) throw new HttpsError("internal", "Coach returned an unreadable action.");
       const functions = result.parts.filter(p => p.functionCall && !p.thought);
       if (!functions.length || (calls += functions.length) > 32) throw new HttpsError("internal", "Coach did not finish a valid action.");
@@ -564,6 +591,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         const { name, args } = part.functionCall;
         let response;
         try {
+          if (backgroundPlanning && !planningTools.some(tool => tool.name === name)) throw Error("unsupported tool");
           if (!interpretation) {
             if (functions.length !== 1 || name !== "interpret_request") throw Error("interpret the request before selecting execution tools");
             if (data.planningMode) {
@@ -636,6 +664,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           } else {
             response = await execute(name, args);
             failures.delete(name);
+            if (backgroundPlanning && name === "replace_plan" && changed && !response?.error) {
+              const completed = planningResult();
+              if (!completed.error) return completed;
+              response = completed;
+            }
           }
         } catch (error) {
           if (error instanceof HttpsError) throw error;
@@ -653,4 +686,4 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     throw new HttpsError("failed-precondition", "Coach could not verify the requested change. Your previous plan is unchanged.", { reason: "action-goal-not-met" });
   };
 }
-module.exports = { createCoachActions, tools, instruction, snapshot };
+module.exports = { createCoachActions, parseCoachActionRequest, tools, instruction, snapshot };
