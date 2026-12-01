@@ -92,6 +92,47 @@ void main() {
         (restored.estimatedMaintenanceCalories / 10).round() * 10);
   });
 
+  testWidgets('Change goals reveals the first prompt after navigation',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: FilledButton(
+            onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+              builder: (_) => GoalSetupScreen(
+                coach: _FakeCoach(),
+                save: (_) async {},
+              ),
+            )),
+            child: const Text('Change goals'),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change goals'));
+    await tester.pump();
+
+    final prompt = find.byWidgetPredicate((widget) =>
+        widget is GoalChatBubble && widget.text == 'When were you born?');
+    double opacity() => tester
+        .widget<Opacity>(
+            find.ancestor(of: prompt, matching: find.byType(Opacity)).first)
+        .opacity;
+    await tester.pump(const Duration(milliseconds: 125));
+    final route = ModalRoute.of(tester.element(prompt));
+    expect(route?.animation?.status, AnimationStatus.forward);
+    expect(opacity(), 0);
+    await tester
+        .pump(route!.transitionDuration - const Duration(milliseconds: 124));
+    expect(route.animation?.status, AnimationStatus.completed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(opacity(), inExclusiveRange(0, 1));
+    await tester.pumpAndSettle();
+    expect(opacity(), 1);
+  });
+
   testWidgets(
       'Coach clarification supports follow-ups and requires accepting a suggestion',
       (tester) async {

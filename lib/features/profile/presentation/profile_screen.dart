@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 import 'package:macro_time/features/profile/presentation/food_preferences_screen.dart';
@@ -12,15 +13,27 @@ import 'package:macro_time/features/profile/presentation/weight_log_screen.dart'
 import 'package:macro_time/features/profile/presentation/schedules_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({
+    super.key,
+    this.profile,
+    this.tracking,
+    this.userId = LocalProfileRepository.localUserId,
+    this.email,
+    this.signOut,
+  });
+  final LocalProfileRepository? profile;
+  final DailyTrackingRepository? tracking;
+  final String userId;
+  final String? email;
+  final Future<void> Function()? signOut;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final _repository = LocalProfileRepository();
-  static const _userId = LocalProfileRepository.localUserId;
+  late final _repository = widget.profile ?? LocalProfileRepository();
+  String get _userId => widget.userId;
   late Future<NutritionGoals?> _goals =
       _repository.getConfirmedNutritionGoals(_userId);
   bool _opening = false;
@@ -92,6 +105,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text('Profile', style: AppFonts.sectionHeading),
+                  if (widget.email case final email?) Text(email),
                   const SizedBox(height: 16),
                   FutureBuilder<NutritionGoals?>(
                     future: _goals,
@@ -135,7 +149,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
-                                builder: (_) => const WeightLogScreen())),
+                                builder: (_) => WeightLogScreen(
+                                    repository: widget.tracking))),
                       ),
                       const Divider(height: 1),
                       ListTile(
@@ -146,7 +161,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
-                                builder: (_) => const SchedulesScreen())),
+                                builder: (_) => SchedulesScreen(
+                                    repository: widget.tracking))),
                       ),
                       const Divider(height: 1),
                       ListTile(
@@ -167,11 +183,31 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
-                                builder: (_) =>
-                                    const KitchenEquipmentScreen())),
+                                builder: (_) => KitchenEquipmentScreen(
+                                    profile: _repository, userId: _userId))),
                       ),
                     ]),
                   ),
+                  if (widget.signOut case final signOut?) ...[
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          await signOut();
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content:
+                                      Text('Could not sign out. Try again.')),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.logout),
+                      label: const Text('Sign out'),
+                    ),
+                  ],
                 ],
               ),
             ),

@@ -4,7 +4,14 @@ import 'package:macro_time/features/profile/models/kitchen_equipment_preferences
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 
 class KitchenEquipmentScreen extends StatefulWidget {
-  const KitchenEquipmentScreen({super.key});
+  const KitchenEquipmentScreen({
+    super.key,
+    this.profile,
+    this.userId = LocalProfileRepository.localUserId,
+  });
+
+  final LocalProfileRepository? profile;
+  final String userId;
 
   @override
   State<KitchenEquipmentScreen> createState() => _KitchenEquipmentScreenState();
@@ -25,7 +32,7 @@ class _KitchenEquipmentScreenState extends State<KitchenEquipmentScreen> {
     'Food processor',
     'Grill',
   ];
-  final _repository = LocalProfileRepository();
+  late final _repository = widget.profile ?? LocalProfileRepository();
   final _custom = TextEditingController();
   List<String> _tools = [];
   bool _onlyAvailable = false;
@@ -47,8 +54,7 @@ class _KitchenEquipmentScreenState extends State<KitchenEquipmentScreen> {
 
   Future<void> _load() async {
     try {
-      final settings = await _repository
-          .getKitchenEquipment(LocalProfileRepository.localUserId);
+      final settings = await _repository.getKitchenEquipment(widget.userId);
       if (!mounted) return;
       setState(() {
         _tools = [...?settings?.tools];
@@ -95,7 +101,7 @@ class _KitchenEquipmentScreenState extends State<KitchenEquipmentScreen> {
     setState(() => _saving = true);
     try {
       await _repository.saveKitchenEquipment(
-        LocalProfileRepository.localUserId,
+        widget.userId,
         KitchenEquipmentPreferences(
             tools: _tools, onlyAvailable: _onlyAvailable),
       );

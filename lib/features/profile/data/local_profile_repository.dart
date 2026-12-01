@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:macro_time/core/firebase/account_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/user_food_profile.dart';
@@ -9,6 +10,9 @@ import '../models/nutrition_goal_assessment.dart';
 import 'profile_repository.dart';
 
 class LocalProfileRepository implements ProfileRepository {
+  LocalProfileRepository({this.openAccountStore});
+
+  final AccountStore Function(String key)? openAccountStore;
   static const localUserId = 'demo_user';
 
   String profileKey(String userId) {
@@ -19,10 +23,27 @@ class LocalProfileRepository implements ProfileRepository {
     return 'macrotime_goals_$userId';
   }
 
+  Future<String?> _read(String key) async {
+    final store = openAccountStore?.call(key);
+    return store == null
+        ? (await SharedPreferences.getInstance()).getString(key)
+        : store.read();
+  }
+
+  Future<void> _write(String key, Map<String, dynamic> data) async {
+    final store = openAccountStore?.call(key);
+    if (store != null) {
+      await store.read();
+      await store.writeMap(data);
+    } else if (!await (await SharedPreferences.getInstance())
+        .setString(key, jsonEncode(data))) {
+      throw StateError('Could not save profile data.');
+    }
+  }
+
   @override
   Future<UserFoodProfile?> getFoodProfile(String userId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(profileKey(userId));
+    final saved = await _read(profileKey(userId));
 
     if (saved == null || saved.isEmpty) {
       return null;
@@ -39,22 +60,12 @@ class LocalProfileRepository implements ProfileRepository {
     String userId,
     UserFoodProfile profile,
   ) async {
-    final prefs = await SharedPreferences.getInstance();
-
-    final saved = await prefs.setString(
-      profileKey(userId),
-      jsonEncode(profile.toMap()),
-    );
-
-    if (!saved) {
-      throw Exception('Could not save food profile');
-    }
+    await _write(profileKey(userId), profile.toMap());
   }
 
   Future<KitchenEquipmentPreferences?> getKitchenEquipment(
       String userId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('macrotime_kitchen_equipment_$userId');
+    final saved = await _read('macrotime_kitchen_equipment_$userId');
     return saved == null
         ? null
         : KitchenEquipmentPreferences.fromMap(
@@ -63,16 +74,11 @@ class LocalProfileRepository implements ProfileRepository {
 
   Future<void> saveKitchenEquipment(
       String userId, KitchenEquipmentPreferences equipment) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.setString(
-        'macrotime_kitchen_equipment_$userId', jsonEncode(equipment.toMap()))) {
-      throw StateError('Could not save cooking equipment');
-    }
+    await _write('macrotime_kitchen_equipment_$userId', equipment.toMap());
   }
 
   Future<Map<String, dynamic>?> _goalDocument(String userId) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(goalsKey(userId));
+    final saved = await _read(goalsKey(userId));
     if (saved == null || saved.isEmpty) return null;
     return jsonDecode(saved) as Map<String, dynamic>;
   }
@@ -113,12 +119,6 @@ class LocalProfileRepository implements ProfileRepository {
   ) =>
       _writeGoals(userId, goals.toMap());
 
-  Future<void> _writeGoals(String userId, Map<String, dynamic> data) async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = await prefs.setString(goalsKey(userId), jsonEncode(data));
-
-    if (!saved) {
-      throw Exception('Could not save nutrition goals');
-    }
-  }
+  Future<void> _writeGoals(String userId, Map<String, dynamic> data) =>
+      _write(goalsKey(userId), data);
 }

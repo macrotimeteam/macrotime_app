@@ -24,11 +24,15 @@ class AiCoachScreen extends StatefulWidget {
   const AiCoachScreen(
       {super.key,
       this.controller,
+      this.mealLog,
+      this.chatRepository,
       this.active = true,
       this.onOpenCoach,
       this.onPlanSaved,
       this.reviewedPlanDestination});
   final CoachController? controller;
+  final CoachMealLog? mealLog;
+  final CoachChatRepository? chatRepository;
   final ReviewedMealPlanDestination? reviewedPlanDestination;
   final bool active;
   final VoidCallback? onOpenCoach;
@@ -93,12 +97,12 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   @override
   void initState() {
     super.initState();
-    _mealLog = CoachMealLog();
+    _mealLog = widget.mealLog ?? CoachMealLog();
     _coach = widget.controller ??
         CoachController(FirebaseCoachClient(),
             turnService: FirebaseCoachTurnService(),
             backgroundPlans: FirebaseBackgroundCoachPlans(),
-            chatRepository: CoachChatRepository(),
+            chatRepository: widget.chatRepository ?? CoachChatRepository(),
             mealLog: _mealLog);
     _coach.addListener(_updated);
   }

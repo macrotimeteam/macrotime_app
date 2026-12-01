@@ -260,7 +260,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     await enforceRateLimit(uid, "ai");
     const deadline = now() + (backgroundPlanning ? 210000 : 100000);
     let context;
-    try { context = await store.context(uid, data.currentDate); }
+    try { context = await store.context(uid, data.currentDate, { useKitchen: data.planningMode === "kitchen" }); }
     catch (_) { throw new HttpsError("unavailable", "Your nutrition context could not be loaded. Please retry."); }
     const goals = local ? fallbackGoals : context.goals ?? fallbackGoals;
     const temporaryGoals = local ? data.localGoals == null : !context.goals;

@@ -18,10 +18,20 @@ import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/models/schedule_block.dart';
 
 class CoachMealLog implements ReviewedMealPlanDestination {
-  CoachMealLog({Future<MealLogRepository> Function()? open})
-      : _open = open ?? createDefaultMealLogRepository;
+  CoachMealLog({
+    Future<MealLogRepository> Function()? open,
+    LocalProfileRepository? profile,
+    DailyTrackingRepository? tracking,
+    String userId = LocalProfileRepository.localUserId,
+  })  : _open = open ?? createDefaultMealLogRepository,
+        _profile = profile ?? LocalProfileRepository(),
+        _tracking = tracking ?? DailyTrackingRepository.instance,
+        _userId = userId;
 
   final Future<MealLogRepository> Function() _open;
+  final LocalProfileRepository _profile;
+  final DailyTrackingRepository _tracking;
+  final String _userId;
 
   Future<({Map<String, Object?> context, Map<String, MealEntry> entries})>
       readContext(Map<String, Object?> request) async {
@@ -40,24 +50,23 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     }
     Map<String, double>? goals;
     try {
-      final settings = await LocalProfileRepository()
-          .getConfirmedNutritionGoals(LocalProfileRepository.localUserId);
+      final settings = await _profile.getConfirmedNutritionGoals(_userId);
       if (settings != null) {
         goals = MealPlanningGoals.fromJson(settings.toMap()).toJson();
       }
     } catch (_) {
+      if (_userId != LocalProfileRepository.localUserId) rethrow;
       // The Coach callable can still use its existing goal fallback.
     }
     UserFoodProfile? foodProfile;
     try {
-      foodProfile = await LocalProfileRepository()
-          .getFoodProfile(LocalProfileRepository.localUserId);
+      foodProfile = await _profile.getFoodProfile(_userId);
     } catch (_) {
+      if (_userId != LocalProfileRepository.localUserId) rethrow;
       // The server still has preferences remembered through Coach.
     }
-    final equipment = await LocalProfileRepository()
-        .getKitchenEquipment(LocalProfileRepository.localUserId);
-    final schedules = await DailyTrackingRepository.instance.loadSchedules();
+    final equipment = await _profile.getKitchenEquipment(_userId);
+    final schedules = await _tracking.loadSchedules();
     final scheduleDates = {
       ...dates,
       for (var offset = 8; offset <= 28; offset++) scheduleDay(day, offset),
@@ -160,15 +169,13 @@ class CoachMealLog implements ReviewedMealPlanDestination {
 
   Future<void> applyKitchenEquipment(KitchenEquipmentPreferences? previous,
       KitchenEquipmentPreferences next) async {
-    final repository = LocalProfileRepository();
-    const userId = LocalProfileRepository.localUserId;
-    final current = await repository.getKitchenEquipment(userId);
+    final current = await _profile.getKitchenEquipment(_userId);
     if (listEquals(current?.tools, next.tools)) return;
     if (!listEquals(current?.tools, previous?.tools)) {
       throw StateError('Cooking tools changed while Coach was working.');
     }
-    await repository.saveKitchenEquipment(
-        userId,
+    await _profile.saveKitchenEquipment(
+        _userId,
         KitchenEquipmentPreferences(
             tools: next.tools, onlyAvailable: current?.onlyAvailable ?? false));
   }

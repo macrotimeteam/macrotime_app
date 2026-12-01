@@ -50,6 +50,22 @@ test("malformed safety profile fails closed instead of dropping an allergy", asy
   const api = database({ 'users/owner/profile/food_preferences': { allergies: 'peanut' } });
   await assert.rejects(api.store.context('owner', '2026-11-10'));
 });
+test("Kitchen planning uses only the authenticated account's saved inventory", async () => {
+  const header = { revision: "current", chunks: 1 };
+  const item = { id: "rice", name: "Rice", unit: "kilograms", quantity: .5 };
+  const part = { revision: "current", value: JSON.stringify({ version: 1, items: [item] }) };
+  const api = database({
+    "users/owner/app_data/kitchen": header,
+    "users/owner/app_data/kitchen/chunks/0": part,
+    "users/other/app_data/kitchen": header,
+    "users/other/app_data/kitchen/chunks/0": { ...part, value: "PRIVATE" },
+  });
+  const context = await api.store.context("owner", "2026-11-10", { useKitchen: true });
+  assert.deepEqual(context.inventory, [
+    { id: "rice", name: "Rice", quantity: "0.5 kg", weightGrams: 500 },
+  ]);
+  assert.ok(api.reads.every(path => !path.startsWith("users/other/")));
+});
 test("logging and receipt commit atomically, preserve existing entries, and retries do not duplicate", async () => {
   const api = database({ 'users/owner/meal_logs/2026-11-10': { entries: { breakfast: [{ name: 'Oats' }], lunch: [{ name: 'Salad' }] } } });
   const result = { message: 'Logged chicken', planChanged: false };

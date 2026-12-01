@@ -1,9 +1,12 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/app/home_shell.dart';
+import 'package:macro_time/app/account_app.dart';
 import 'package:macro_time/app/macro_time_app.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
+import 'package:macro_time/features/auth/presentation/sign_in_screen.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
@@ -14,16 +17,44 @@ import 'support/empty_preferences.dart';
 import 'support/load_app_fonts.dart';
 import 'support/meal_log_directory.dart';
 
-Future<void> _mountApp(WidgetTester tester, {bool runMain = false}) async {
+Future<void> _mountApp(WidgetTester tester) async {
   final cleanup = (await tester.runAsync(useTestMealLogDirectory))!;
   addTearDown(cleanup);
-  if (runMain) {
-    await app.main();
-  } else {
-    await tester.pumpWidget(const MacroTimeApp());
-  }
+  await tester.pumpWidget(const MacroTimeApp());
   await settleNativeMeals(tester,
       within: find.byType(MealLogScreen, skipOffstage: false));
+}
+
+class _FakeAuth implements FirebaseAuth {
+  final actions = <String>[];
+
+  @override
+  Future<UserCredential> signInWithEmailAndPassword(
+      {required String email, required String password}) async {
+    actions.add('signIn:$email');
+    return _FakeCredential();
+  }
+
+  @override
+  Future<UserCredential> createUserWithEmailAndPassword(
+      {required String email, required String password}) async {
+    actions.add('create:$email');
+    return _FakeCredential();
+  }
+
+  @override
+  Future<void> sendPasswordResetEmail(
+      {required String email, ActionCodeSettings? actionCodeSettings}) async {
+    actions.add('reset:$email');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeCredential implements UserCredential {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 const _labels = ['Dashboard', 'AI Coach', 'Meal Log', 'Kitchen', 'Profile'];
@@ -54,7 +85,8 @@ void main() {
   setUpAll(loadAppFonts);
   setUp(useEmptyPreferences);
 
-  testWidgets('startup opens the five-tab shell directly in portrait', (
+  testWidgets('startup checks the account session before opening private tabs',
+      (
     tester,
   ) async {
     final platformCalls = <MethodCall>[];
@@ -68,18 +100,12 @@ void main() {
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
 
-    await _mountApp(tester, runMain: true);
-    await tester.pumpAndSettle();
+    await app.main();
+    await tester.pump();
 
-    expect(find.byType(MacroTimeApp), findsOneWidget);
-    expect(find.byType(HomeShell), findsOneWidget);
-    expect(find.text(_messages.first), findsOneWidget);
-    expect(
-      tester
-          .widgetList<NavigationDestination>(find.byType(NavigationDestination))
-          .map((destination) => destination.label),
-      orderedEquals(_labels),
-    );
+    expect(find.byType(AccountApp), findsOneWidget);
+    expect(find.byType(HomeShell), findsNothing);
+    expect(find.byType(NavigationDestination), findsNothing);
     expect(
       platformCalls
           .where(
@@ -90,6 +116,36 @@ void main() {
       ['DeviceOrientation.portraitUp'],
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('email account screen signs in, creates, and resets accounts',
+      (tester) async {
+    final auth = _FakeAuth();
+    await tester.pumpWidget(MacroTimeApp(home: SignInScreen(auth: auth)));
+    Future<void> tap(String label) async {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(find.byType(TextField).first, 'test@example.com');
+    await tester.enterText(find.byType(TextField).last, 'test-password');
+    await tap('Sign in');
+    await tap('Create an account');
+    await tester.enterText(find.byType(TextField).last, 'short');
+    await tap('Create account');
+    expect(find.text('Use at least eight characters.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'test-password');
+    await tap('Create account');
+    await tap('Back to sign in');
+    await tap('Forgot password?');
+    await tap('Send reset link');
+    expect(auth.actions, [
+      'signIn:test@example.com',
+      'create:test@example.com',
+      'reset:test@example.com',
+    ]);
   });
 
   testWidgets('tabs show their content and retain their screens', (

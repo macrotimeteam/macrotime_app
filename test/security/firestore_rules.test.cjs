@@ -43,6 +43,21 @@ test('Kitchen, Food Profile and Meal Log remain private; default deny stays inta
   await assertFails(setDoc(doc(alice,'ai_usage/alice'),{}));
   await assertFails(setDoc(doc(alice,'unknown/private'),{}));
 });
+test('account snapshots and their chunks are private across signed-in accounts', async () => {
+  const owner = env.authenticatedContext('alice').firestore();
+  const unrelated = [env.authenticatedContext('bob').firestore(),
+    env.unauthenticatedContext().firestore()];
+  for (const path of ['users/alice/app_data/meals',
+    'users/alice/app_data/meals/chunks/0', 'users/alice/onboarding/initial']) {
+    await assertSucceeds(setDoc(doc(owner, path), {sample: true}));
+    await assertSucceeds(getDoc(doc(owner, path)));
+    for (const db of unrelated) {
+      await assertFails(getDoc(doc(db, path)));
+      await assertFails(setDoc(doc(db, path), {sample: false}));
+      await assertFails(deleteDoc(doc(db, path)));
+    }
+  }
+});
 const recipe = (patch={}) => ({createdBy:'alice', name:'Chicken and Rice Bowl', source:'ai', servings:1,
   searchTokens:['chicken','rice'], baselineNutrition:{calories:750,protein:65,carbs:85,fat:16},
   ingredients:[{id:'ingredient0',name:'chicken breast',amount:180,unit:'g'}],

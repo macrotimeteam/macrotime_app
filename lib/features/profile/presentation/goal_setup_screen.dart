@@ -38,10 +38,14 @@ class GoalSetupScreen extends StatefulWidget {
     super.key,
     this.initial,
     this.coach,
+    this.onboardingSignOut,
+    this.skipOnboarding,
     required this.save,
   });
   final NutritionGoalAssessment? initial;
   final CoachClient? coach;
+  final Future<void> Function()? onboardingSignOut;
+  final Future<void> Function()? skipOnboarding;
   final Future<void> Function(NutritionGoalAssessment) save;
 
   @override
@@ -60,6 +64,8 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
       _editingReview = false,
       _saving = false;
   bool _helpOpen = false;
+  Animation<double>? _routeEntrance;
+  bool _readyToAnimate = false;
 
   List<_Question> get _questions => [
         for (final question in _Question.values)
@@ -74,6 +80,17 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final animation = ModalRoute.of(context)?.animation;
+      if (animation == null ||
+          animation.isCompleted ||
+          MediaQuery.disableAnimationsOf(context)) {
+        _onRouteEntrance(AnimationStatus.completed);
+      } else {
+        _routeEntrance = animation..addStatusListener(_onRouteEntrance);
+      }
+    });
     if (widget.initial case final prior?) {
       _metric = prior.metric;
       _values.addAll({
@@ -89,8 +106,16 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     }
   }
 
+  void _onRouteEntrance(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !mounted) return;
+    _routeEntrance?.removeStatusListener(_onRouteEntrance);
+    _routeEntrance = null;
+    setState(() => _readyToAnimate = true);
+  }
+
   @override
   void dispose() {
+    _routeEntrance?.removeStatusListener(_onRouteEntrance);
     _scroll.dispose();
     super.dispose();
   }
@@ -293,13 +318,29 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     setState(() => _saving = true);
     try {
       await widget.save(_assessment);
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted && widget.onboardingSignOut == null) {
+        Navigator.of(context).pop(true);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _saving = false;
         _error = 'Could not save your goals. Try again.';
       });
+    }
+  }
+
+  Future<void> _skip() async {
+    setState(() => _saving = true);
+    try {
+      await widget.skipOnboarding!();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Could not finish setup. Try again.';
+        });
+      }
     }
   }
 
@@ -337,13 +378,19 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     return Scaffold(
       backgroundColor: AppColors.ivory,
       appBar: AppBar(
-        title: const Text('Set nutrition goals'),
+        title: Text(widget.onboardingSignOut == null
+            ? 'Set nutrition goals'
+            : 'Set up MacroTime'),
         leading: IconButton(
-          tooltip: _index == 0 && !_review ? 'Close' : 'Previous question',
+          tooltip: _index == 0 && !_review
+              ? widget.onboardingSignOut == null
+                  ? 'Close'
+                  : 'Sign out'
+              : 'Previous question',
           icon: Icon(_index == 0 && !_review ? Icons.close : Icons.arrow_back),
           onPressed: _saving
               ? null
-              : () {
+              : () async {
                   if (_review) {
                     _navigate(index: _questions.length - 1);
                   } else if (_editingReview &&
@@ -352,6 +399,15 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
                     _navigate(review: true);
                   } else if (_index > 0) {
                     _navigate(index: _index - 1);
+                  } else if (widget.onboardingSignOut case final signOut?) {
+                    try {
+                      await signOut();
+                    } catch (_) {
+                      if (mounted) {
+                        setState(
+                            () => _error = 'Could not sign out. Try again.');
+                      }
+                    }
                   } else {
                     Navigator.of(context).pop();
                   }
@@ -493,19 +549,30 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-          child: FilledButton(
-            style:
-                FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            onPressed: _saving || (_review && estimate == null)
-                ? null
-                : _review
-                    ? _save
-                    : _next,
-            child: Text(_saving
-                ? 'Saving…'
-                : _review
-                    ? 'Save goals'
-                    : 'Continue'),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton(
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48)),
+                onPressed: _saving || (_review && estimate == null)
+                    ? null
+                    : _review
+                        ? _save
+                        : _next,
+                child: Text(_saving
+                    ? 'Saving…'
+                    : _review
+                        ? 'Save goals'
+                        : 'Continue'),
+              ),
+              if (!_review && _index == 0 && widget.skipOnboarding != null)
+                TextButton(
+                  onPressed: _saving ? null : _skip,
+                  child: const Text('Use temporary goals'),
+                ),
+            ],
           ),
         ),
       ),
@@ -533,7 +600,7 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     return TweenAnimationBuilder<double>(
       key: ValueKey(id),
       duration: Duration(milliseconds: delay + entrance),
-      tween: Tween<double>(begin: 0, end: 1),
+      tween: Tween<double>(begin: 0, end: _readyToAnimate ? 1 : 0),
       child: child,
       builder: (_, value, child) {
         final progress =

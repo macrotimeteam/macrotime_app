@@ -1,15 +1,17 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:macro_time/core/firebase/account_store.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/profile/models/daily_tracking.dart';
 import 'package:macro_time/features/profile/models/schedule_block.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DailyTrackingRepository {
-  DailyTrackingRepository._();
+  DailyTrackingRepository({this.openAccountStore});
 
-  static final instance = DailyTrackingRepository._();
+  static final instance = DailyTrackingRepository();
+  final AccountStore Function(String key)? openAccountStore;
   static const _weightsKey = 'macrotime_daily_weights';
   static const _shiftsKey = 'macrotime_work_shifts';
 
@@ -61,6 +63,8 @@ class DailyTrackingRepository {
       });
 
   Future<Map<String, dynamic>> _read(String key) async {
+    final store = openAccountStore?.call(key);
+    if (store != null) return store.readMap();
     final prefs = await SharedPreferences.getInstance();
     return _decode(prefs.getString(key));
   }
@@ -75,6 +79,13 @@ class DailyTrackingRepository {
     final previous = _pending;
     final write = () async {
       if (previous != null) await previous;
+      final store = openAccountStore?.call(key);
+      if (store != null) {
+        final values = await store.readMap();
+        change(values);
+        await store.writeMap(values);
+        return;
+      }
       final prefs = await SharedPreferences.getInstance();
       final values = _decode(prefs.getString(key));
       change(values);

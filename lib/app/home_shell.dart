@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:macro_time/app/account_data.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
 import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
@@ -9,9 +10,13 @@ import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
+import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+  const HomeShell({super.key, this.account, this.email, this.signOut});
+  final AccountData? account;
+  final String? email;
+  final Future<void> Function()? signOut;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -58,6 +63,8 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final account = widget.account;
+    final userId = account?.uid ?? LocalProfileRepository.localUserId;
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,
@@ -68,6 +75,8 @@ class _HomeShellState extends State<HomeShell> {
             onOpenKitchen: () => setState(() => _selectedIndex = 3),
           ),
           AiCoachScreen(
+            mealLog: account?.coachMeals,
+            chatRepository: account?.chats,
             active: _selectedIndex == 1,
             onOpenCoach: _openCoach,
             onPlanSaved: (date) => setState(() {
@@ -79,10 +88,22 @@ class _HomeShellState extends State<HomeShell> {
             }),
           ),
           MealLogScreen(
+              repository: account?.meals,
+              profile: account?.profile,
+              foods: account?.foods,
+              userId: userId,
               active: _selectedIndex == 2,
               savedPlanLocation: _savedPlanLocation),
-          const KitchenScreen(),
-          const ProfileScreen(),
+          KitchenScreen(
+              repository: account?.kitchen,
+              groceryRepository: account?.grocery),
+          ProfileScreen(
+            profile: account?.profile,
+            tracking: account?.tracking,
+            userId: userId,
+            email: widget.email,
+            signOut: widget.signOut,
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(

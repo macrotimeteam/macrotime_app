@@ -40,8 +40,7 @@ class FirebaseCoachClient implements CoachClient {
     await initialize();
     final user = await FirebaseAuth.instance.authStateChanges().first;
     if (user == null) {
-      throw const CoachFailure(
-          'Sign in to MacroTime to use Coach. Sign-in is not available in this build yet.');
+      throw const CoachFailure('Sign in to MacroTime to use Coach.');
     }
   }
 

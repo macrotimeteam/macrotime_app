@@ -35,7 +35,8 @@ String _scheduleDates(BuildContext context, ScheduleBlock block) {
 }
 
 class SchedulesScreen extends StatelessWidget {
-  const SchedulesScreen({super.key});
+  const SchedulesScreen({super.key, this.repository});
+  final DailyTrackingRepository? repository;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -57,7 +58,8 @@ class SchedulesScreen extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push<void>(
                       MaterialPageRoute(
-                          builder: (_) => ScheduleScreen(kind: kind)),
+                          builder: (_) => ScheduleScreen(
+                              kind: kind, repository: repository)),
                     ),
                   ),
                 ),
@@ -72,17 +74,20 @@ class ScheduleScreen extends StatefulWidget {
     super.key,
     required this.kind,
     this.photos = const SchedulePhotoService(),
+    this.repository,
   });
 
   final ScheduleKind kind;
   final SchedulePhotoService photos;
+  final DailyTrackingRepository? repository;
 
   @override
   State<ScheduleScreen> createState() => _ScheduleScreenState();
 }
 
 class _ScheduleScreenState extends State<ScheduleScreen> {
-  final _repository = DailyTrackingRepository.instance;
+  DailyTrackingRepository get _repository =>
+      widget.repository ?? DailyTrackingRepository.instance;
   late Future<List<ScheduleBlock>> _items = _repository.loadSchedules();
   bool _reading = false;
 
@@ -120,6 +125,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           photos: widget.photos,
           result: result,
           uploadedOn: uploadedOn,
+          repository: _repository,
         ),
       ));
       if (mounted && saved == true) _reload();
@@ -636,12 +642,14 @@ class _SchedulePhotoReview extends StatefulWidget {
     required this.photos,
     required this.result,
     required this.uploadedOn,
+    required this.repository,
   });
 
   final ScheduleKind kind;
   final SchedulePhotoService photos;
   final SchedulePhotoResult result;
   final DateTime uploadedOn;
+  final DailyTrackingRepository repository;
 
   @override
   State<_SchedulePhotoReview> createState() => _SchedulePhotoReviewState();
@@ -711,6 +719,7 @@ class _SchedulePhotoReviewState extends State<_SchedulePhotoReview> {
         uploadedOn: widget.uploadedOn,
         detectedEnd: _endDates.length == 1 ? _endDates.single : null,
         conflictingEndDates: _endDates.length > 1,
+        repository: widget.repository,
       ),
     ));
     if (mounted && saved == true) Navigator.of(context).pop(true);
@@ -781,6 +790,7 @@ class _ScheduleImportDates extends StatefulWidget {
     required this.uploadedOn,
     required this.detectedEnd,
     required this.conflictingEndDates,
+    required this.repository,
   });
 
   final ScheduleKind kind;
@@ -788,6 +798,7 @@ class _ScheduleImportDates extends StatefulWidget {
   final DateTime uploadedOn;
   final DateTime? detectedEnd;
   final bool conflictingEndDates;
+  final DailyTrackingRepository repository;
 
   @override
   State<_ScheduleImportDates> createState() => _ScheduleImportDatesState();
@@ -862,7 +873,7 @@ class _ScheduleImportDatesState extends State<_ScheduleImportDates> {
     }
     setState(() => _saving = true);
     try {
-      await DailyTrackingRepository.instance
+      await widget.repository
           .saveSchedules(blocks.map((block) => block.withMealTiming(_timing)));
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {

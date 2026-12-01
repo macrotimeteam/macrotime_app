@@ -17,6 +17,7 @@ import 'package:macro_time/features/meal_log/services/meal_entry_id.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/data/local_food_repository.dart';
+import 'package:macro_time/features/profile/data/food_repository.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/presentation/food_search_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,10 +28,16 @@ class MealLogScreen extends StatefulWidget {
   const MealLogScreen(
       {super.key,
       this.repository,
+      this.profile,
+      this.foods,
+      this.userId = LocalProfileRepository.localUserId,
       this.initialDate,
       this.active = true,
       this.savedPlanLocation});
   final MealLogRepository? repository;
+  final LocalProfileRepository? profile;
+  final FoodRepository? foods;
+  final String userId;
   final DateTime? initialDate;
   final bool active;
   final ({DateTime date, int revision})? savedPlanLocation;
@@ -115,8 +122,8 @@ class _MealLogScreenState extends State<MealLogScreen> {
 
   Future<void> _loadGoals() async {
     try {
-      final goals = await LocalProfileRepository()
-          .getConfirmedNutritionGoals(LocalProfileRepository.localUserId);
+      final goals = await (widget.profile ?? LocalProfileRepository())
+          .getConfirmedNutritionGoals(widget.userId);
       if (mounted) setState(() => _goals = goals);
     } catch (_) {
       // An unavailable profile should not prevent local meal logging.
@@ -213,7 +220,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                 : null,
             calories: _summary?.calories,
             calorieGoal: (_goals ?? _defaultMealGoals).calories,
-            repository: LocalFoodRepository(),
+            repository: widget.foods ?? LocalFoodRepository(),
             onSaveDirect: (selection) async {
               final estimate = selection.food.source == 'meal_photo_estimate';
               final entry = MealEntry(

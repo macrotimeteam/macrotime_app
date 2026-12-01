@@ -3,14 +3,16 @@ import 'package:macro_time/features/profile/data/daily_tracking_repository.dart'
 import 'package:macro_time/features/profile/models/nutrition_goal_assessment.dart';
 
 class WeightLogScreen extends StatefulWidget {
-  const WeightLogScreen({super.key});
+  const WeightLogScreen({super.key, this.repository});
+  final DailyTrackingRepository? repository;
 
   @override
   State<WeightLogScreen> createState() => _WeightLogScreenState();
 }
 
 class _WeightLogScreenState extends State<WeightLogScreen> {
-  final _repository = DailyTrackingRepository.instance;
+  DailyTrackingRepository get _repository =>
+      widget.repository ?? DailyTrackingRepository.instance;
   final _weight = TextEditingController();
   final _form = GlobalKey<FormState>();
   final _today = DateUtils.dateOnly(DateTime.now());
