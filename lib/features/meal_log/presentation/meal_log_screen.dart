@@ -38,8 +38,7 @@ class MealLogScreen extends StatefulWidget {
   State<MealLogScreen> createState() => _MealLogScreenState();
 }
 
-final _defaultMealGoals =
-    NutritionGoals(calories: 2200, protein: 150, fat: 70, carbs: 250);
+final _defaultMealGoals = NutritionGoals.starter;
 
 class _MealLogScreenState extends State<MealLogScreen> {
   // Share these bounds between the arrows and picker to keep every date valid.
@@ -116,7 +115,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
   Future<void> _loadGoals() async {
     try {
       final goals = await LocalProfileRepository()
-          .getNutritionGoals(LocalProfileRepository.localUserId);
+          .getConfirmedNutritionGoals(LocalProfileRepository.localUserId);
       if (mounted) setState(() => _goals = goals);
     } catch (_) {
       // An unavailable profile should not prevent local meal logging.

@@ -141,12 +141,13 @@ test("active-plan adjustment bypasses planning choices", async () => {
 
 test("free choice executes the original request with its dates and preferences", async () => {
   const api = backend([call("search_foods", { queries: ["chicken"] }),
-    call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 100 }])] }), finish()]);
+    call("replace_plan", { fullDay: false, meals: [{ ...newMeal([{ fdcId: 123, grams: 100 }]), date: "2026-11-11" }] }), finish()]);
   const request = input("Plan my meals tomorrow with more protein");
   request.data.planningMode = "free";
   const result = await api.handler(request);
   assert.equal(result.kind, "complete");
   assert.equal(result.plan.meals[0].nutrition.protein, 31);
+  assert.equal(result.plan.meals[0].date, "2026-11-11");
   assert.equal(api.modelCalls[0].contents[0].parts[0].text, request.data.message);
   assert.equal(JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext.planningMode, "free");
 });

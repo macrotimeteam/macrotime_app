@@ -150,7 +150,7 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
       result = await generate({ auth: { uid }, data: state.request });
       phase = ["kitchenEmpty", "clarification"].includes(result.kind) ? result.kind : "ready";
       notifyPlan = result.kind === "complete" && !!result.plan;
-      if (!state.request.backgroundTurn && phase === "ready" && (!notifyPlan || result.localChanges != null)) {
+      if (!state.request.backgroundTurn && phase === "ready" && result.kind !== "conversation" && (!notifyPlan || result.localChanges != null)) {
         throw Error("Invalid background plan result");
       }
       if (state.request.backgroundTurn && result.localChanges) {

@@ -112,6 +112,12 @@ void main() {
     addTearDown(plans.jobs.close);
 
     expect(coach.send('Plan my meals today'), isTrue);
+    await tick();
+    expect(h.payloads.single['localMeals'], isEmpty);
+    h.pending.single.complete(response(h.payloads.single,
+        kind: 'planningChoice',
+        message: 'How would you like me to plan your meals?'));
+    await tick();
     expect(coach.selectPlanningMode(PlanningMode.free), isTrue);
     await tick();
     expect(coach.error, isNull);
@@ -140,6 +146,30 @@ void main() {
     await tick();
     expect(coach.currentPlan?.meals[1].instructions,
         ['Air fry | Place in the basket.']);
+  });
+
+  test('a yes after the day is already planned sends a request for tomorrow',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final h = ToolHarness();
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final coach = CoachController(h.client,
+        turnService: h.coach.turnService,
+        mealLog: CoachMealLog(open: () async => repository));
+    addTearDown(h.coach.dispose);
+    addTearDown(coach.dispose);
+    expect(coach.send('Plan my meals for today'), isTrue);
+    await tick();
+    expect(coach.planningChoice, isNull);
+    h.pending.single.complete(response(h.payloads.single,
+        kind: 'conversation',
+        message:
+            'Your meals for today are already planned and fit your goals. Did you mean tomorrow?'));
+    await tick();
+    expect(coach.planningChoice, isNull);
+    expect(coach.send('Yes, please'), isTrue);
+    await tick();
+    expect(h.payloads.last['message'], 'Plan my meals for tomorrow');
   });
 
   test('a fresh controller restores the pending job and its completed plan',

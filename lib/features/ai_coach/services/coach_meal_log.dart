@@ -10,6 +10,7 @@ import 'package:macro_time/features/meal_log/repositories/default_meal_log_repos
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
+import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 
 class CoachMealLog implements ReviewedMealPlanDestination {
   CoachMealLog({Future<MealLogRepository> Function()? open})
@@ -35,7 +36,7 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     Map<String, double>? goals;
     try {
       final settings = await LocalProfileRepository()
-          .getNutritionGoals(LocalProfileRepository.localUserId);
+          .getConfirmedNutritionGoals(LocalProfileRepository.localUserId);
       if (settings != null) {
         goals = MealPlanningGoals.fromJson(settings.toMap()).toJson();
       }
@@ -52,7 +53,10 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     return (
       entries: {for (final entry in entries) entry.id: entry},
       context: {
-        if (goals != null) 'localGoals': goals,
+        if (goals != null)
+          'localGoals': goals
+        else
+          'fallbackGoals': NutritionGoals.starter.toMap(),
         if (foodProfile != null)
           'localFoodPreferences': {
             'likes': foodProfile.likes

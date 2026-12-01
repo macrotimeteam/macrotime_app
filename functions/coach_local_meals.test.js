@@ -161,3 +161,43 @@ test("Gemini web lookup accepts a source-grounded item from a restaurant outside
   const ungrounded = createRestaurantLookup({ callGemini: async () => ({ text: json }) });
   assert.equal(await ungrounded("Harbor Cafe", name, 20000), null);
 });
+
+test("plain today planning checks and acknowledges Meal Log before asking for a planning mode", async () => {
+  const api = harness([]);
+  const output = await api.run({ message: "Plan my meals for today", offerPlanningChoice: true,
+    localMeals: [row("breakfast"), row("dinner", { planned: true, slot: "dinner", name: "Salmon plate" })] });
+  assert.equal(output.kind, "planningChoice");
+  assert.match(output.message, /Oats, Salmon plate.*plan around/);
+  assert.equal(api.modelCalls.length, 0);
+});
+
+test("when today's logged and planned portions meet every target, ask about tomorrow without generating", async () => {
+  const half = Object.fromEntries(Object.entries(goals).map(([key, value]) => [key, value / 2]));
+  const api = harness([]);
+  const localMeals = [row("breakfast", { nutrition: half }),
+    row("dinner", { planned: true, slot: "dinner", nutrition: half })];
+  for (const input of [{ offerPlanningChoice: true }, { planningMode: "free" }]) {
+    const output = await api.run({ message: "Plan my meals for today", localMeals, ...input });
+    assert.equal(output.kind, "conversation");
+    assert.match(output.message, /already planned and fit your goals.*Did you mean tomorrow\?/);
+    assert.equal(output.planChanged, false);
+  }
+  assert.equal(api.modelCalls.length, 0);
+  const tomorrow = await api.run({ message: "Plan my meals for tomorrow", offerPlanningChoice: true, localMeals });
+  assert.equal(tomorrow.kind, "planningChoice");
+  assert.doesNotMatch(tomorrow.message, /already planned/);
+});
+
+test("planned portions lower the available budget and block generating over an occupied slot", async () => {
+  const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
+    ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
+  const api = harness([call("search_foods", { queries: ["Chicken"] }),
+    call("replace_plan", { fullDay: true, meals: [{ ...dinner, slot: "lunch" }] }),
+    call("replace_plan", { fullDay: true, meals: [dinner] }), finish]);
+  await api.run({ planningMode: "free",
+    localMeals: [row("breakfast"), row("lunch", { planned: true, slot: "lunch", servings: 1.5 })] });
+  const context = JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext;
+  assert.equal(context.remainingGoalsByDate[day].remaining.calories, 1200);
+  assert.deepEqual(context.remainingGoalsByDate[day].occupiedSlots, ["breakfast", "lunch"]);
+  assert.match(JSON.stringify(api.modelCalls[2].contents.at(-1)), /already has food logged or planned/);
+});

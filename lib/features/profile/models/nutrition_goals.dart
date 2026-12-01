@@ -1,4 +1,7 @@
 class NutritionGoals {
+  static final starter =
+      NutritionGoals(calories: 2200, protein: 150, carbs: 250, fat: 70);
+
   final double calories;
   final double protein;
   final double carbs;

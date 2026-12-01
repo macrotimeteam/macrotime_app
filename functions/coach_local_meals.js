@@ -23,10 +23,12 @@ function createLocalMeals(raw) {
   const original = new Map(raw.map(row => [row.id, parseMeal(row)]));
   if (original.size !== raw.length) throw Error("duplicate local meal");
   const working = new Map(original);
+  const projected = meal => ({ ...meal,
+    nutrition: Object.fromEntries(macros.map(k => [k, meal.nutrition[k] * meal.servings])) });
   return {
     list: () => [...working.values()],
-    consumed: () => [...working.values()].filter(meal => !meal.planned).map(meal => ({ ...meal,
-      nutrition: Object.fromEntries(macros.map(k => [k, meal.nutrition[k] * meal.servings])) })),
+    consumed: () => [...working.values()].filter(meal => !meal.planned).map(projected),
+    scheduled: () => [...working.values()].map(projected),
     change(id, patch) {
       const row = working.get(id);
       if (!row) throw Error("unknown local meal");

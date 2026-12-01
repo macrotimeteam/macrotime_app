@@ -527,25 +527,36 @@ class CoachController extends ChangeNotifier {
     _pendingAdjustment = null;
     _toolBase = _currentPlan;
     _mealLogExpected = null;
-    progressKind = _activityHint(text);
+    final last = _messages.lastOrNull;
+    final tomorrowReply = last?.role == CoachRole.assistant &&
+        (last?.text.endsWith('Did you mean tomorrow?') ?? false) &&
+        RegExp(r'^(?:yes(?:,? (?:please|tomorrow))?|tomorrow(?:,? please)?|yeah|yep)[.!]?$',
+                caseSensitive: false)
+            .hasMatch(text);
+    final prompt = tomorrowReply ? 'Plan my meals for tomorrow' : text;
+    final newPlan =
+        isClearNewPlanRequest(prompt, hasCurrentPlan: _currentPlan != null);
+    progressKind =
+        newPlan ? CoachProgressKind.generation : _activityHint(prompt);
     final requestId = _newToolId();
     _backgroundId = null;
-    _toolRequest = _makeToolRequest(text, requestId);
+    _toolRequest = _makeToolRequest(prompt, requestId);
     if (backgroundPlans != null &&
         mealLog != null &&
+        !newPlan &&
         (_currentPlan != null ||
             progressKind != CoachProgressKind.conversation ||
             _couldReplan(text))) {
       _toolRequest!['backgroundTurn'] = true;
     }
-    _lastPrompt = text;
+    _lastPrompt = prompt;
     _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
     _messages.add(CoachMessage(
         id: _id++,
         role: CoachRole.assistant,
         text: '',
         state: CoachMessageState.pending));
-    if (isClearNewPlanRequest(text, hasCurrentPlan: _currentPlan != null)) {
+    if (newPlan && mealLog == null) {
       _replace('How would you like me to plan your meals?',
           CoachMessageState.complete);
       planningChoice =

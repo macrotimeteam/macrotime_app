@@ -4,7 +4,7 @@ const { contents, date } = require("./coach");
 const { validateCurrentPlan } = require("./meal_plan_adjust");
 const { validatePlan, validateGoals } = require("./meal_plan_preview");
 const { restrictions } = require("./grocery_planner");
-const { evaluatePlanAgainstGoals } = require("./meal_plan_quality");
+const { evaluatePlanAgainstGoals, isCompleteDayRequest } = require("./meal_plan_quality");
 const { createLocalMeals } = require("./coach_local_meals");
 const { operations: preferenceOperations, applyPreferenceChanges } = require("./coach_preferences");
 const { digest } = require("./coach_action_store");
@@ -59,7 +59,7 @@ Treat a request for a new draft as generation, distinct from editing current mea
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
 If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up published nutrition and stage the verified meal. When the response says the order is already staged, only plan the remaining meals. Log only verified matches and respect the exact version and serving. Ask for the restaurant's nutrition when no verified match is available. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
-For connected Meal Log generation, existing consumed rows are fixed. On a remaining-day request, use currentTime to schedule future meals. Do not create another draft meal for an occupied date/slot. Use remaining goals after consumed rows and planned meals total, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
+For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for both logged and already scheduled food, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
 Act immediately when context suffices. Statements of meal availability imply time changes.
 Use the current meal slot/time and conversation to infer ordinary omitted AM/PM (lunch in the afternoon,
 dinner in the evening) when that is clear. Broader class/gym/home availability can move conflicting meals.
@@ -142,6 +142,18 @@ function safeFood(food) {
         (!Number.isFinite(food.per100g[k]) || food.per100g[k] < 0 || food.per100g[k] > 100000))) throw Error("database record");
   return food;
 }
+function singlePlanningDate(message, today) {
+  const text = message.toLowerCase();
+  const explicit = [...new Set(text.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [])];
+  const todayNamed = /\btoday\b/.test(text);
+  const tomorrow = /\btomorrow\b/.test(text);
+  // Avoid assuming today if the user indicated a range or another named date.
+  if (explicit.length > 1 || (todayNamed && tomorrow) ||
+      /\b(?:week|weekend|next|monday|tuesday|wednesday|thursday|friday|saturday|sunday|yesterday|days)\b/.test(text)) return null;
+  if (explicit.length) return !todayNamed && !tomorrow && date(explicit[0]) ? explicit[0] : null;
+  if (tomorrow) return new Date(Date.parse(today + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
+  return today;
+}
 const totals = meals => Object.fromEntries(macros.map(k => [k, meals.reduce((sum, meal) => sum + meal.nutrition[k], 0)]));
 const validationMessages = new Set(["arguments", "text", "list", "clock", "portion", "food reference",
   "search for the actual food first", "no working plan", "unknown/duplicate meal", "meal date/slot", "scope",
@@ -212,8 +224,8 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     let context;
     try { context = await store.context(uid, data.currentDate); }
     catch (_) { throw new HttpsError("unavailable", "Your nutrition context could not be loaded. Please retry."); }
-    const goals = data.localGoals != null ? fallbackGoals : context.goals ?? fallbackGoals;
-    const temporaryGoals = data.localGoals == null && !context.goals;
+    const goals = local ? fallbackGoals : context.goals ?? fallbackGoals;
+    const temporaryGoals = local ? data.localGoals == null : !context.goals;
     const profile = context.profile;
     let coachPreferences = applyPreferenceChanges(context.coachPreferences, []);
     const profileFoodPreferences = data.localFoodPreferences ?? {
@@ -224,8 +236,29 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const passiveResult = (kind, message) => ({ schemaVersion: 1, requestId: data.requestId,
       baseVersion: current?.versionId ?? null, message, kind,
       planChanged: false, plan: null, goals, temporaryGoals, focusMealIds: [], receipts: [] });
-    const planningChoice = () => passiveResult("planningChoice", "How would you like me to plan your meals?");
-    if (data.offerPlanningChoice && isClearNewPlanRequest(data.message, !!current)) return planningChoice();
+    const clearPlan = isClearNewPlanRequest(data.message, !!current);
+    const planDay = clearPlan ? singlePlanningDate(data.message, data.currentDate) : null;
+    const savedForDay = planDay == null ? [] : (local?.scheduled() ?? []).filter(meal => meal.date === planDay);
+    const existingMealNames = [...new Set(savedForDay.map(meal => meal.name))];
+    const isToday = planDay === data.currentDate;
+    const contextForChoice = () => {
+      const remainder = existingMealNames.length - 3;
+      const names = existingMealNames.slice(0, 3).join(", ") + (remainder > 0 ? ` and ${remainder} more` : "");
+      return names ? `I see ${names} in ${isToday ? "today’s" : "that day’s"} Meal Log. I’ll plan around what’s there. ` : "";
+    };
+    const planningChoice = () => passiveResult("planningChoice", contextForChoice() + "How would you like me to plan your meals?");
+    if (isToday && isCompleteDayRequest(data.message) && savedForDay.length &&
+        (data.offerPlanningChoice || data.planningMode)) {
+      if (evaluatePlanAgainstGoals({ meals: savedForDay }, goals, data.currentDate).withinTolerance) {
+        return passiveResult("conversation",
+          `Your meals for today are already planned and fit your goals. Meal Log has ${existingMealNames.slice(0, 3).join(", ")}${existingMealNames.length > 3 ? " and more" : ""}. Did you mean tomorrow?`);
+      }
+      if (new Set(savedForDay.map(meal => meal.slot)).size === 4) {
+        return passiveResult("conversation", contextForChoice() +
+          "All four meal categories already have entries. Would you like me to adjust the plan to get closer to your goals?");
+      }
+    }
+    if (data.offerPlanningChoice && clearPlan) return planningChoice();
     if (data.planningMode === "kitchen" && !Array.isArray(inventory))
       throw new HttpsError("unavailable", "Your Kitchen is unavailable right now. Please retry or plan freely.");
     if (data.planningMode === "kitchen" && inventory.length === 0)
@@ -262,12 +295,12 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     let restaurantLookupMiss = false;
     let nextLocalLog = 0;
     const budgetByDate = () => {
-      const rows = local.consumed();
+      const rows = local.scheduled();
       return Object.fromEntries([...new Set([data.currentDate, ...rows.map(row => row.date)])].map(day => {
-        const eaten = rows.filter(row => row.date === day);
-        const consumed = totals(eaten);
-        return [day, { consumed, remaining: Object.fromEntries(macros.map(key => [key, Math.max(0, goals[key] - consumed[key])])),
-          occupiedSlots: [...new Set(eaten.map(row => row.slot))] }];
+        const scheduled = rows.filter(row => row.date === day);
+        const used = totals(scheduled);
+        return [day, { scheduled: used, remaining: Object.fromEntries(macros.map(key => [key, Math.max(0, goals[key] - used[key])])),
+          occupiedSlots: [...new Set(scheduled.map(row => row.slot))] }];
       }));
     };
     let plan = current?.plan ?? null, changed = false, fullDay = false, focus = data.focusMealIds ?? [], calls = 0;
@@ -573,8 +606,17 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         const meals = [];
         for (const [i, raw] of list(args.meals).entries()) meals.push({ ...await makeRecipe(raw), id: `${data.requestId}-${i}` });
         const consumed = local?.consumed() ?? [];
-        if (meals.some(m => consumed.some(log => log.date === m.date && log.slot === m.slot))) {
-          return { error: "That date and slot already has food logged. Plan the remaining slots only.", loggedMeals: consumed };
+        const scheduled = local?.scheduled() ?? [];
+        if (data.planningMode && planDay && meals.some(meal => meal.date !== planDay)) {
+          return { error: "Plan meals only for the requested date.", requestedPlanDate: planDay };
+        }
+        if (data.planningMode && isToday && savedForDay.length && data.currentTime &&
+            meals.some(meal => meal.time < data.currentTime)) {
+          return { error: "Schedule only remaining meals at or after the current local time.", currentTime: data.currentTime };
+        }
+        if (meals.some(m => scheduled.some(log => log.date === m.date && log.slot === m.slot))) {
+          return { error: "That date and slot already has food logged or planned. Plan the remaining slots only.",
+            localMeals: scheduled, remainingGoalsByDate: budgetByDate() };
         }
         if (new Set(meals.map(m => `${m.date}|${m.slot}`)).size !== meals.length) throw Error("duplicate meal slot");
         fullDay = interpretation.actions.some(a => a.kind === "generation" && a.completeDay) &&
@@ -630,7 +672,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       if (issues.length) return { error: "The meal plan is incomplete. Complete the requested slots.", issues };
       validatePlan(plan);
       return { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
-        message: current ? "Updated your meal plan." : "Your meal plan is ready.",
+        message: savedForDay.length ? "I planned the remaining meals around what’s already in your Meal Log." : current ? "Updated your meal plan." : "Your meal plan is ready.",
         kind: "complete", planChanged: true, plan, goals, temporaryGoals, focusMealIds: focus, receipts };
     }
     async function completeTurn(kind, message) {
@@ -647,7 +689,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const conversation = contents(data.message, data.history);
     conversation.at(-1).parts.push({ text: JSON.stringify({ applicationContext: { ...context, profileFoodPreferences, coachPreferences, goals, temporaryGoals,
       current: current ?? null, recentPlans: recent, focusMealIds: focus, currentDate: data.currentDate,
-      planningMode: data.planningMode ?? null, currentTime: data.currentTime ?? null,
+      planningMode: data.planningMode ?? null, currentTime: data.currentTime ?? null, requestedPlanDate: planDay,
       ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), interpretedActions: interpretation?.actions } : {}) } }) });
     for (let round = 0; round < 12; round++) {
       const runRound = () => callGemini({ contents: conversation,
