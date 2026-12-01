@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +30,44 @@ Future<void> _mountApp(WidgetTester tester) async {
 
 class _FakeAuth implements FirebaseAuth {
   final actions = <String>[];
+  final sentCodes = <PhoneCodeSent>[];
+
+  @override
+  Future<UserCredential> signInWithProvider(AuthProvider provider) async {
+    actions.add(provider.providerId);
+    return _FakeCredential();
+  }
+
+  @override
+  Future<void> verifyPhoneNumber({
+    String? phoneNumber,
+    PhoneMultiFactorInfo? multiFactorInfo,
+    required PhoneVerificationCompleted verificationCompleted,
+    required PhoneVerificationFailed verificationFailed,
+    required PhoneCodeSent codeSent,
+    required PhoneCodeAutoRetrievalTimeout codeAutoRetrievalTimeout,
+    String? autoRetrievedSmsCodeForTesting,
+    Duration timeout = const Duration(seconds: 30),
+    int? forceResendingToken,
+    MultiFactorSession? multiFactorSession,
+  }) async {
+    actions.add('send:$phoneNumber:$forceResendingToken');
+    sentCodes.add(codeSent);
+    codeSent('verification-${sentCodes.length}', 42);
+  }
+
+  @override
+  Future<UserCredential> signInWithCredential(AuthCredential credential) async {
+    if (credential is PhoneAuthCredential) {
+      actions.add('verify:${credential.verificationId}:${credential.smsCode}');
+      if (credential.smsCode != '123456') {
+        throw FirebaseAuthException(code: 'invalid-verification-code');
+      }
+    } else {
+      actions.add(credential.providerId);
+    }
+    return _FakeCredential();
+  }
 
   @override
   Future<UserCredential> signInWithEmailAndPassword(
@@ -149,6 +190,115 @@ void main() {
       'create:test@example.com',
       'reset:test@example.com',
     ]);
+  });
+
+  testWidgets('iOS welcome shows all four methods and invokes Google and Apple',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const googleSignIn = MethodChannel('plugins.flutter.io/google_sign_in');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      googleSignIn,
+      (call) async => switch (call.method) {
+        'init' || 'signOut' => null,
+        'signIn' => {
+            'id': 'google-user',
+            'email': 'test@example.com',
+            'idToken': 'google-id-token',
+          },
+        'getTokens' => {'idToken': 'google-id-token'},
+        _ => throw MissingPluginException(call.method),
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(googleSignIn, null));
+    final auth = _FakeAuth();
+    await tester.pumpWidget(MacroTimeApp(home: SignInScreen(auth: auth)));
+    await tester.pumpAndSettle();
+
+    for (final label in [
+      'Continue with Google',
+      'Sign in with Apple',
+      'Continue with phone',
+      'Continue with email',
+    ]) {
+      expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
+    }
+
+    for (final label in ['Continue with Google', 'Sign in with Apple']) {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+    expect(auth.actions, ['google.com', 'apple.com']);
+  });
+
+  testWidgets('phone sign-in retries a wrong code and uses the resent one',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final auth = _FakeAuth();
+    await tester.pumpWidget(MacroTimeApp(home: SignInScreen(auth: auth)));
+    await tester.pumpAndSettle();
+
+    Future<void> tap(String label) async {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Continue with phone');
+    await tester.enterText(find.byType(TextField), '(415) 555-0132');
+    await tap('Text me a code');
+    await tester.enterText(find.byType(TextField), '000000');
+    await tap('Verify and sign in');
+    expect(find.text('That code didn’t match. Check it and try again.'),
+        findsOneWidget);
+    await tap('Send a new code');
+    auth.sentCodes.first('stale-code', 17);
+    await tester.enterText(find.byType(TextField), '123456');
+    await tap('Verify and sign in');
+
+    expect(auth.actions, [
+      'send:+14155550132:null',
+      'verify:verification-1:000000',
+      'send:+14155550132:42',
+      'verify:verification-2:123456',
+    ]);
+  });
+
+  testWidgets('signed-in Profile keeps Sign out visible above the tab bar',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 480);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final cleanup = (await tester.runAsync(useTestMealLogDirectory))!;
+    addTearDown(cleanup);
+    final signOut = Completer<void>();
+    await tester.pumpWidget(MacroTimeApp(
+      home: HomeShell(
+          accountLabel: '+14155550132', signOut: () => signOut.future),
+    ));
+    await settleNativeMeals(tester,
+        within: find.byType(MealLogScreen, skipOffstage: false));
+    await tester.tap(_destination(4));
+    await tester.pumpAndSettle();
+
+    expect(find.text('+14155550132'), findsOneWidget);
+    final button = find.widgetWithText(OutlinedButton, 'Sign out');
+    expect(button.hitTestable(), findsOneWidget);
+    expect(tester.getBottomRight(button).dy,
+        lessThan(tester.getTopLeft(find.byType(NavigationBar)).dy));
+    await tester.tap(button);
+    await tester.pump();
+    final signingOut = find.widgetWithText(OutlinedButton, 'Signing out…');
+    expect(tester.widget<OutlinedButton>(signingOut).onPressed, isNull);
+    signOut.complete();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('tabs show their content and retain their screens', (

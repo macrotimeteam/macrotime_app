@@ -1,12 +1,15 @@
 import Flutter
 import FoundationModels
+import GoogleSignIn
 import ImageIO
 import UIKit
 import Vision
 import firebase_messaging
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
+  FlutterSceneLifeCycleDelegate
+{
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -22,6 +25,7 @@ import firebase_messaging
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MacroTimeFoodVision") else {
       return
     }
+    registrar.addSceneDelegate(self)
 
     let channel = FlutterMethodChannel(
       name: "macrotime/food_vision", binaryMessenger: registrar.messenger())
@@ -71,6 +75,14 @@ import firebase_messaging
         result(FlutterMethodNotImplemented)
       }
     }
+  }
+
+  // The Google Sign-In plugin's application callback precedes UIScene support.
+  func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) -> Bool {
+    for context in contexts where GIDSignIn.sharedInstance.handle(context.url) {
+      return true
+    }
+    return false
   }
 }
 

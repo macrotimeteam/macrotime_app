@@ -5,12 +5,22 @@ import 'package:macro_time/core/theme/macro_time_mark.dart';
 class SignInWelcome extends StatefulWidget {
   const SignInWelcome({
     super.key,
+    this.continueWithGoogle,
+    this.continueWithApple,
+    this.continueWithPhone,
     required this.continueWithEmail,
     required this.createAccount,
+    this.busy = false,
+    this.error,
   });
 
+  final VoidCallback? continueWithGoogle;
+  final VoidCallback? continueWithApple;
+  final VoidCallback? continueWithPhone;
   final VoidCallback continueWithEmail;
   final VoidCallback createAccount;
+  final bool busy;
+  final String? error;
 
   @override
   State<SignInWelcome> createState() => _SignInWelcomeState();
@@ -58,9 +68,36 @@ class _SignInWelcomeState extends State<SignInWelcome>
     final theme = Theme.of(context);
     final buttonText = theme.textTheme.labelLarge
         ?.copyWith(fontSize: 16, fontWeight: FontWeight.w600);
-    const corners = RoundedRectangleBorder(
-      borderRadius: BorderRadius.all(Radius.circular(20)),
+    final buttonStyle = OutlinedButton.styleFrom(
+      foregroundColor: AppColors.pine,
+      backgroundColor: Colors.white,
+      minimumSize: const Size.fromHeight(50),
+      textStyle: buttonText,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      side: const BorderSide(color: Color(0xFFA0B1A2)),
+      shape: const StadiumBorder(),
     );
+    final providers = [
+      if (widget.continueWithGoogle case final google?)
+        (
+          'Continue with Google',
+          Image.asset('assets/auth/google-g.png', width: 20, height: 20),
+          google,
+        ),
+      if (widget.continueWithApple case final apple?)
+        ('Sign in with Apple', const Icon(Icons.apple, size: 22), apple),
+      if (widget.continueWithPhone case final phone?)
+        (
+          'Continue with phone',
+          const Icon(Icons.phone_iphone_rounded, size: 21),
+          phone,
+        ),
+      (
+        'Continue with email',
+        const Icon(Icons.mail_outline_rounded, size: 21),
+        widget.continueWithEmail,
+      ),
+    ];
     return LayoutBuilder(
       builder: (context, viewport) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -76,7 +113,7 @@ class _SignInWelcomeState extends State<SignInWelcome>
               children: [
                 Container(
                   constraints: BoxConstraints(
-                    minHeight: (viewport.maxHeight * .66).clamp(350.0, 510.0),
+                    minHeight: (viewport.maxHeight * .52).clamp(300.0, 470.0),
                   ),
                   padding: const EdgeInsets.fromLTRB(24, 30, 24, 32),
                   decoration: const BoxDecoration(
@@ -93,7 +130,7 @@ class _SignInWelcomeState extends State<SignInWelcome>
                       _reveal(
                         SizedBox.square(
                           dimension:
-                              (viewport.maxWidth - 96).clamp(154.0, 238.0),
+                              (viewport.maxHeight * .25).clamp(134.0, 215.0),
                           child: MacroTimeMark(reveal: _intro),
                         ),
                         start: 0,
@@ -136,49 +173,60 @@ class _SignInWelcomeState extends State<SignInWelcome>
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.only(top: 24),
+                  padding: const EdgeInsets.only(top: 18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _reveal(
-                        FilledButton(
-                          onPressed: widget.continueWithEmail,
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(60),
-                            textStyle: buttonText,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 18, vertical: 14),
-                            shape: corners,
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.mail_outline_rounded, size: 22),
-                              SizedBox(width: 12),
-                              Expanded(child: Text('Continue with email')),
-                              Icon(Icons.arrow_forward_rounded, size: 20),
-                            ],
+                      for (final (index, (label, icon, onPressed))
+                          in providers.indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: _reveal(
+                            OutlinedButton(
+                              onPressed: widget.busy ? null : onPressed,
+                              style: label == 'Continue with Google'
+                                  ? buttonStyle.copyWith(
+                                      foregroundColor:
+                                          const WidgetStatePropertyAll(
+                                              Color(0xFF1F1F1F)))
+                                  : buttonStyle,
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                      width: 22, child: Center(child: icon)),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: Text(label)),
+                                ],
+                              ),
+                            ),
+                            start: .27 + index * .04,
+                            end: .82 + index * .05,
                           ),
                         ),
-                        start: .27,
-                        end: .86,
-                      ),
-                      const SizedBox(height: 10),
                       _reveal(
-                        OutlinedButton(
-                          onPressed: widget.createAccount,
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size.fromHeight(56),
-                            textStyle: buttonText,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 16, vertical: 12),
-                            side: const BorderSide(color: Color(0xFFA0B1A2)),
-                            shape: corners,
-                          ),
+                        TextButton(
+                          onPressed: widget.busy ? null : widget.createAccount,
                           child: const Text('Create an account'),
                         ),
-                        start: .38,
+                        start: .44,
                         end: 1,
                       ),
+                      if (widget.busy)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: LinearProgressIndicator(
+                            semanticsLabel: 'Signing in',
+                          ),
+                        ),
+                      if (widget.error case final error?)
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            error,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ),
                     ],
                   ),
                 ),

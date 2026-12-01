@@ -18,13 +18,13 @@ class ProfileScreen extends StatefulWidget {
     this.profile,
     this.tracking,
     this.userId = LocalProfileRepository.localUserId,
-    this.email,
+    this.accountLabel,
     this.signOut,
   });
   final LocalProfileRepository? profile;
   final DailyTrackingRepository? tracking;
   final String userId;
-  final String? email;
+  final String? accountLabel;
   final Future<void> Function()? signOut;
 
   @override
@@ -37,6 +37,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late Future<NutritionGoals?> _goals =
       _repository.getConfirmedNutritionGoals(_userId);
   bool _opening = false;
+  bool _signingOut = false;
+
+  Future<void> _signOut() async {
+    final signOut = widget.signOut;
+    if (_signingOut || signOut == null) return;
+    setState(() => _signingOut = true);
+    try {
+      await signOut();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not sign out. Try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
+    }
+  }
 
   Future<void> _editGoals() async {
     if (_opening) return;
@@ -96,122 +114,120 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text('Profile', style: AppFonts.sectionHeading),
-                  if (widget.email case final email?) Text(email),
-                  const SizedBox(height: 16),
-                  FutureBuilder<NutritionGoals?>(
-                    future: _goals,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState != ConnectionState.done) {
-                        return const Text('Loading nutrition goals…');
-                      }
-                      if (snapshot.hasError) {
-                        return TextButton(
-                          onPressed: () => setState(() => _goals =
-                              _repository.getConfirmedNutritionGoals(_userId)),
-                          child: const Text('Could not load goals. Retry'),
-                        );
-                      }
-                      final goals = snapshot.data;
-                      return NutritionGoalsCard(
-                        goals: goals ?? NutritionGoals.starter,
-                        caption: goals == null
-                            ? 'Temporary targets until you set your own.'
-                            : null,
-                      );
-                    },
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+                    child: _buildSettings(),
                   ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48)),
-                    onPressed: _opening ? null : _editGoals,
-                    icon: const Icon(Icons.tune),
-                    label: const Text('Change goals'),
-                  ),
-                  const SizedBox(height: 24),
-                  Card(
-                    margin: EdgeInsets.zero,
-                    child: Column(children: [
-                      ListTile(
-                        leading: const Icon(Icons.monitor_weight_outlined,
-                            color: AppColors.pine),
-                        title: const Text('Weight Log'),
-                        subtitle: const Text('Record your daily weight'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                                builder: (_) => WeightLogScreen(
-                                    repository: widget.tracking))),
+                ),
+                if (widget.signOut != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
                       ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.calendar_month_outlined,
-                            color: AppColors.pine),
-                        title: const Text('Schedules'),
-                        subtitle: const Text('Work, school, and meal breaks'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                                builder: (_) => SchedulesScreen(
-                                    repository: widget.tracking))),
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.restaurant_outlined,
-                            color: AppColors.pine),
-                        title: const Text('Food Preferences'),
-                        subtitle: const Text(
-                            'Allergies, dietary restrictions, likes, and dislikes'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: _opening ? null : _editPreferences,
-                      ),
-                      const Divider(height: 1),
-                      ListTile(
-                        leading: const Icon(Icons.soup_kitchen_outlined,
-                            color: AppColors.pine),
-                        title: const Text('Cooking tools'),
-                        subtitle: const Text('Equipment AI Coach can use'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                                builder: (_) => KitchenEquipmentScreen(
-                                    profile: _repository, userId: _userId))),
-                      ),
-                    ]),
-                  ),
-                  if (widget.signOut case final signOut?) ...[
-                    const SizedBox(height: 16),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        try {
-                          await signOut();
-                        } catch (_) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content:
-                                      Text('Could not sign out. Try again.')),
-                            );
-                          }
-                        }
-                      },
+                      onPressed: _signingOut ? null : _signOut,
                       icon: const Icon(Icons.logout),
-                      label: const Text('Sign out'),
+                      label: Text(_signingOut ? 'Signing out…' : 'Sign out'),
                     ),
-                  ],
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),
+      );
+
+  Widget _buildSettings() => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Profile', style: AppFonts.sectionHeading),
+          if (widget.accountLabel case final label?) Text(label),
+          const SizedBox(height: 16),
+          FutureBuilder<NutritionGoals?>(
+            future: _goals,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Text('Loading nutrition goals…');
+              }
+              if (snapshot.hasError) {
+                return TextButton(
+                  onPressed: () => setState(() =>
+                      _goals = _repository.getConfirmedNutritionGoals(_userId)),
+                  child: const Text('Could not load goals. Retry'),
+                );
+              }
+              final goals = snapshot.data;
+              return NutritionGoalsCard(
+                goals: goals ?? NutritionGoals.starter,
+                caption: goals == null
+                    ? 'Temporary targets until you set your own.'
+                    : null,
+              );
+            },
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            style:
+                FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: _opening ? null : _editGoals,
+            icon: const Icon(Icons.tune),
+            label: const Text('Change goals'),
+          ),
+          const SizedBox(height: 24),
+          Card(
+            margin: EdgeInsets.zero,
+            child: Column(children: [
+              ListTile(
+                leading: const Icon(Icons.monitor_weight_outlined,
+                    color: AppColors.pine),
+                title: const Text('Weight Log'),
+                subtitle: const Text('Record your daily weight'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) =>
+                        WeightLogScreen(repository: widget.tracking))),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.calendar_month_outlined,
+                    color: AppColors.pine),
+                title: const Text('Schedules'),
+                subtitle: const Text('Work, school, and meal breaks'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) =>
+                        SchedulesScreen(repository: widget.tracking))),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.restaurant_outlined,
+                    color: AppColors.pine),
+                title: const Text('Food Preferences'),
+                subtitle: const Text(
+                    'Allergies, dietary restrictions, likes, and dislikes'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: _opening ? null : _editPreferences,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.soup_kitchen_outlined,
+                    color: AppColors.pine),
+                title: const Text('Cooking tools'),
+                subtitle: const Text('Equipment AI Coach can use'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => KitchenEquipmentScreen(
+                        profile: _repository, userId: _userId))),
+              ),
+            ]),
+          ),
+        ],
       );
 }

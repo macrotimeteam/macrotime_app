@@ -125,7 +125,7 @@ class _AccountHomeState extends State<_AccountHome> {
           }
           return HomeShell(
             account: _data,
-            email: widget.user.email,
+            accountLabel: widget.user.email ?? widget.user.phoneNumber,
             signOut: widget.signOut,
           );
         },

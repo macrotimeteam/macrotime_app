@@ -14,9 +14,9 @@ import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, this.account, this.email, this.signOut});
+  const HomeShell({super.key, this.account, this.accountLabel, this.signOut});
   final AccountData? account;
-  final String? email;
+  final String? accountLabel;
   final Future<void> Function()? signOut;
 
   @override
@@ -104,7 +104,7 @@ class _HomeShellState extends State<HomeShell> {
             profile: account?.profile,
             tracking: account?.tracking,
             userId: userId,
-            email: widget.email,
+            accountLabel: widget.accountLabel,
             signOut: widget.signOut,
           ),
         ],
