@@ -73,7 +73,7 @@ function createRestaurantLookup({ callGemini, fetchImpl = fetch }) {
       id: `restaurant-${digest({ restaurant, item, source: source.href }).slice(0, 22)}`,
       name: (name.toLowerCase().startsWith(restaurant.toLowerCase()) ? name : `${restaurant} ${name}`).slice(0, 160),
       serving: food.serving.trim(),
-      source: { name: source.hostname.slice(0, 120), url: source.href,
+      source: { name: source.hostname.slice(0, 120), url: source.href, brand: restaurant.trim().slice(0, 100),
         ...(food.sourceType === "estimate" ? { estimated: true } : {}) },
       nutrition,
     };

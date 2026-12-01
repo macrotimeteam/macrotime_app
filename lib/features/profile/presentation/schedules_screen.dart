@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
 import 'package:macro_time/features/profile/data/schedule_photo_service.dart';
 import 'package:macro_time/features/profile/models/daily_tracking.dart';
@@ -96,47 +97,25 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   Future<void> _importPhoto() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text(
-                  'Gemini reads the photo. You’ll review the schedule before saving.'),
-            ),
-            if (kIsWeb ||
-                defaultTargetPlatform == TargetPlatform.iOS ||
-                defaultTargetPlatform == TargetPlatform.android)
-              ListTile(
-                leading: const Icon(Icons.camera_alt_outlined),
-                title: const Text('Take photo'),
-                onTap: () => Navigator.pop(context, ImageSource.camera),
-              ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Choose photo'),
-              onTap: () => Navigator.pop(context, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
+    final source = await _choosePhotoSource(context);
     if (!mounted || source == null) return;
+    final uploadedOn = scheduleDay(DateTime.now());
     setState(() => _reading = true);
     try {
       final result = await widget.photos.import(widget.kind, source);
       if (!mounted || result == null) return;
-      if (result.entries.isEmpty) {
+      if (result.entries.isEmpty && result.endDates.isEmpty) {
         _message(
             'No clear schedule found. Try a closer photo or add it manually.');
         return;
       }
       final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
-        builder: (_) => _SchedulePhotoReview(kind: widget.kind, result: result),
+        builder: (_) => _SchedulePhotoReview(
+          kind: widget.kind,
+          photos: widget.photos,
+          result: result,
+          uploadedOn: uploadedOn,
+        ),
       ));
       if (mounted && saved == true) _reload();
     } catch (error) {
@@ -177,7 +156,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             OutlinedButton.icon(
               onPressed: _reading ? null : _importPhoto,
               icon: const Icon(Icons.document_scanner_outlined),
-              label: Text(_reading ? 'Reading schedule…' : 'Import photo'),
+              label: Text(_reading ? 'Reading schedule…' : 'Import photos'),
             ),
             if (_reading) const LinearProgressIndicator(),
             const SizedBox(height: 16),
@@ -212,7 +191,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                             if (entry.repeat != ScheduleRepeat.once)
                               _daysLabel(entry.weekdays),
                             _scheduleDates(context, entry),
-                            _mealAccessLabel(context, entry),
+                            ..._mealLabels(context, entry),
                           ].join('\n')),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: _reading ? null : () => _edit(entry),
@@ -234,21 +213,87 @@ String _daysLabel(Set<int> weekdays) {
   return sorted.map((day) => _weekdayLabels[day - 1]).join(', ');
 }
 
-String _mealAccessLabel(BuildContext context, ScheduleBlock block) =>
-    switch (block.hours.mealAccess) {
-      WorkMealAccess.anytime => 'Can eat during this ${block.kind.entry}',
-      WorkMealAccess.breakOnly =>
-        'Meal break ${_hours(context, block.hours.breakStart!, block.hours.breakEnd!)}',
-      WorkMealAccess.none => 'Meals before or after ${block.kind.place}',
-    };
+Iterable<String> _mealLabels(BuildContext context, ScheduleBlock block) sync* {
+  if (block.mealTiming.isEmpty) {
+    if (block.hours.mealAccess == WorkMealAccess.breakOnly) {
+      yield 'Meal break ${_hours(context, block.hours.breakStart!, block.hours.breakEnd!)}';
+    } else if (block.hours.mealAccess == WorkMealAccess.none) {
+      yield 'Meals before or after ${block.kind.place}';
+    }
+  }
+  for (final entry in block.mealTiming.entries) {
+    yield '${scheduleMealLabel(entry.key)} · ${entry.value.label(entry.key)}';
+  }
+}
+
+Future<ImageSource?> _choosePhotoSource(BuildContext context) =>
+    showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                  'Gemini reads the photos. You’ll review the schedule before saving.'),
+            ),
+            if (kIsWeb ||
+                defaultTargetPlatform == TargetPlatform.iOS ||
+                defaultTargetPlatform == TargetPlatform.android)
+              ListTile(
+                leading: const Icon(Icons.camera_alt_outlined),
+                title: const Text('Take photo'),
+                onTap: () => Navigator.pop(context, ImageSource.camera),
+              ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose photos'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+
+Future<DateTime?> _scheduleDatePicker(BuildContext context, DateTime initial) {
+  final firstDate = DateTime(2000);
+  final lastDate = DateTime(2100, 12, 31);
+  return showDatePicker(
+    context: context,
+    initialDate: initial.isBefore(firstDate)
+        ? firstDate
+        : initial.isAfter(lastDate)
+            ? lastDate
+            : initial,
+    firstDate: firstDate,
+    lastDate: lastDate,
+  );
+}
+
+List<MealCategory> _affectedMeals(List<ScheduleBlock> blocks) => [
+      for (final meal in scheduleMealWindows.keys)
+        if (blocks.any((block) => block.overlapsMeal(meal))) meal,
+    ];
+
+Future<Map<MealCategory, ScheduleMealTiming>?> _chooseMeals(
+  BuildContext context,
+  List<MealCategory> affected,
+  Map<MealCategory, ScheduleMealTiming> initial,
+) =>
+    Navigator.of(context).push<Map<MealCategory, ScheduleMealTiming>>(
+      MaterialPageRoute(
+        builder: (_) =>
+            _ScheduleMealPreferences(affected: affected, initial: initial),
+      ),
+    );
 
 class _ScheduleEditor extends StatefulWidget {
   const _ScheduleEditor({
     required this.kind,
     this.existing,
     this.photo,
-    this.photoStart,
-    this.photoEnd,
     this.persist,
     this.remove,
   });
@@ -256,7 +301,6 @@ class _ScheduleEditor extends StatefulWidget {
   final ScheduleKind kind;
   final ScheduleBlock? existing;
   final SchedulePhotoEntry? photo;
-  final DateTime? photoStart, photoEnd;
   final Future<void> Function(ScheduleBlock)? persist;
   final Future<void> Function()? remove;
 
@@ -269,7 +313,6 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       widget.existing?.id ?? DailyTrackingRepository.newScheduleId();
   late DateTime _startDate = widget.existing?.hours.date ??
       widget.photo?.date ??
-      widget.photoStart ??
       (_repeat == ScheduleRepeat.thisWeek
           ? _monday
           : scheduleDay(DateTime.now()));
@@ -278,14 +321,13 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     return scheduleDay(now, DateTime.monday - now.weekday);
   }
 
-  late DateTime? _endDate =
-      widget.existing == null ? widget.photoEnd : widget.existing!.endDate;
+  late DateTime? _endDate = widget.existing?.endDate;
   late ScheduleRepeat _repeat = widget.existing?.repeat ??
-      (widget.photo?.weekdays.isNotEmpty == true
-          ? (widget.kind == ScheduleKind.school || widget.photoEnd != null
+      (widget.photo != null
+          ? (widget.photo!.date == null
               ? ScheduleRepeat.weekly
-              : ScheduleRepeat.thisWeek)
-          : widget.photo == null && widget.kind == ScheduleKind.school
+              : ScheduleRepeat.once)
+          : widget.kind == ScheduleKind.school
               ? ScheduleRepeat.weekly
               : ScheduleRepeat.once);
   late final _name = TextEditingController(
@@ -296,10 +338,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   };
   late int? _start = widget.existing?.hours.start ?? widget.photo?.start;
   late int? _end = widget.existing?.hours.end ?? widget.photo?.end;
-  late WorkMealAccess? _mealAccess = widget.existing?.hours.mealAccess;
-  late int? _breakStart = widget.existing?.hours.breakStart;
-  late int? _breakEnd = widget.existing?.hours.breakEnd;
-  bool _choosingMeals = false, _saving = false;
+  late Map<MealCategory, ScheduleMealTiming> _timing =
+      widget.existing?.mealTiming ?? {};
+  bool _saving = false;
   String? _error;
 
   @override
@@ -314,19 +355,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       });
 
   Future<void> _pickDate({bool end = false}) async {
-    final firstDate = DateTime(2000);
-    final lastDate = DateTime(2100, 12, 31);
     final initial = end ? _endDate ?? _startDate : _startDate;
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: initial.isBefore(firstDate)
-          ? firstDate
-          : initial.isAfter(lastDate)
-              ? lastDate
-              : initial,
-      firstDate: firstDate,
-      lastDate: lastDate,
-    );
+    final selected = await _scheduleDatePicker(context, initial);
     if (selected == null || !mounted) return;
     _update(() {
       if (end) {
@@ -345,16 +375,17 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     }
   }
 
-  ScheduleBlock _entry(WorkMealAccess access) => ScheduleBlock(
+  ScheduleBlock _entry() => ScheduleBlock(
         id: _id,
         kind: widget.kind,
         hours: WorkShift(
           date: _startDate,
           start: _start!,
           end: _end!,
-          mealAccess: access,
-          breakStart: _breakStart,
-          breakEnd: _breakEnd,
+          mealAccess:
+              widget.existing?.hours.mealAccess ?? WorkMealAccess.anytime,
+          breakStart: widget.existing?.hours.breakStart,
+          breakEnd: widget.existing?.hours.breakEnd,
         ),
         repeat: _repeat,
         endDate: _repeat == ScheduleRepeat.weekly ? _endDate : null,
@@ -362,26 +393,29 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
         label: _name.text.trim().isEmpty ? null : _name.text.trim(),
       );
 
-  void _continue() {
+  Future<void> _continue() async {
     FocusScope.of(context).unfocus();
-    final error = _entry(WorkMealAccess.none).timingError;
+    final block = _entry();
+    final error = block.timingError;
     if (error != null) {
       setState(() => _error = error);
-    } else {
-      _update(() => _choosingMeals = true);
-    }
-  }
-
-  Future<void> _save() async {
-    final block = _entry(_mealAccess!);
-    if (_mealAccess == WorkMealAccess.breakOnly && !block.hours.hasValidBreak) {
-      setState(() => _error = 'Choose a meal break within these hours.');
       return;
+    }
+    if (widget.photo != null) {
+      Navigator.of(context).pop(block);
+      return;
+    }
+    final affected = _affectedMeals([block]);
+    if (affected.isNotEmpty) {
+      final choices = await _chooseMeals(context, affected, _timing);
+      if (!mounted || choices == null) return;
+      _timing = choices;
     }
     setState(() => _saving = true);
     try {
-      await widget.persist?.call(block);
-      if (mounted) Navigator.of(context).pop(block);
+      final entry = block.withMealTiming(_timing);
+      await widget.persist?.call(entry);
+      if (mounted) Navigator.of(context).pop(entry);
     } catch (_) {
       _failed('Could not save. Try again.');
     }
@@ -435,7 +469,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   @override
   Widget build(BuildContext context) {
     final kind = widget.kind;
-    final reviewing = widget.persist == null;
+    final reviewing = widget.photo != null;
     final heading = reviewing
         ? 'Review'
         : widget.existing == null
@@ -447,21 +481,21 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            if (!_choosingMeals) ...[
-              if (kind == ScheduleKind.school) ...[
-                TextField(
-                  controller: _name,
-                  maxLength: 80,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.done,
-                  onTapOutside: (_) => FocusScope.of(context).unfocus(),
-                  decoration: const InputDecoration(
-                    labelText: 'Class name (optional)',
-                    counterText: '',
-                  ),
+            if (kind == ScheduleKind.school) ...[
+              TextField(
+                controller: _name,
+                maxLength: 80,
+                textCapitalization: TextCapitalization.words,
+                textInputAction: TextInputAction.done,
+                onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                decoration: const InputDecoration(
+                  labelText: 'Class name (optional)',
+                  counterText: '',
                 ),
-                const SizedBox(height: 12),
-              ],
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (!reviewing)
               DropdownButtonFormField<ScheduleRepeat>(
                 initialValue: _repeat,
                 decoration: const InputDecoration(labelText: 'Repeats'),
@@ -480,115 +514,85 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                           _repeat = repeat!;
                         }),
               ),
-              const SizedBox(height: 12),
-              if (_repeat != ScheduleRepeat.once) ...[
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (var day = DateTime.monday;
-                        day <= DateTime.sunday;
-                        day++)
-                      FilterChip(
-                        label: Text(_weekdayLabels[day - 1]),
-                        selected: _days.contains(day),
-                        onSelected: (selected) => _update(() {
-                          if (selected) {
-                            _days.add(day);
-                          } else {
-                            _days.remove(day);
-                          }
-                        }),
-                      ),
-                  ],
-                ),
-                if (kind == ScheduleKind.work)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed: () =>
-                          _update(() => _days.addAll(const {1, 2, 3, 4, 5})),
-                      child: const Text('Select Monday–Friday'),
+            const SizedBox(height: 12),
+            if (_repeat != ScheduleRepeat.once) ...[
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (var day = DateTime.monday; day <= DateTime.sunday; day++)
+                    FilterChip(
+                      label: Text(_weekdayLabels[day - 1]),
+                      selected: _days.contains(day),
+                      onSelected: (selected) => _update(() {
+                        if (selected) {
+                          _days.add(day);
+                        } else {
+                          _days.remove(day);
+                        }
+                      }),
                     ),
+                ],
+              ),
+              if (!reviewing && kind == ScheduleKind.work)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () =>
+                        _update(() => _days.addAll(const {1, 2, 3, 4, 5})),
+                    child: const Text('Select Monday–Friday'),
                   ),
-              ],
+                ),
+            ],
+            if (!reviewing || _repeat == ScheduleRepeat.once)
               OutlinedButton.icon(
                 onPressed: _saving ? null : _pickDate,
                 icon: const Icon(Icons.calendar_today_outlined),
                 label: Text(
                     '${_repeat == ScheduleRepeat.once ? 'Date' : 'Start date'} · ${_date(context, _startDate)}'),
               ),
-              if (_repeat == ScheduleRepeat.weekly)
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.event_outlined),
-                        onPressed: () => _pickDate(end: true),
-                        label: Text(_endDate == null
-                            ? 'End date (optional)'
-                            : 'End date · ${_date(context, _endDate!)}'),
-                      ),
+            if (!reviewing && _repeat == ScheduleRepeat.weekly)
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.event_outlined),
+                      onPressed: () => _pickDate(end: true),
+                      label: Text(_endDate == null
+                          ? 'End date (optional)'
+                          : 'End date · ${_date(context, _endDate!)}'),
                     ),
-                    if (_endDate != null)
-                      IconButton(
-                        tooltip: 'Clear end date',
-                        onPressed: () => _update(() => _endDate = null),
-                        icon: const Icon(Icons.close),
-                      ),
-                  ],
-                ),
-              const SizedBox(height: 8),
-              _timeButton(
-                  'Start time', _start, 9 * 60, (value) => _start = value),
-              _timeButton('End time', _end, 17 * 60, (value) => _end = value),
-              if (_start != null && _end != null && _end! < _start!)
-                Text('This ${kind.entry} ends the following day.'),
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _saving || _start == null || _end == null
-                    ? null
-                    : _continue,
-                child: const Text('Continue'),
+                  ),
+                  if (_endDate != null)
+                    IconButton(
+                      tooltip: 'Clear end date',
+                      onPressed: () => _update(() => _endDate = null),
+                      icon: const Icon(Icons.close),
+                    ),
+                ],
               ),
-              if (widget.remove != null)
-                TextButton(
-                  onPressed: _saving ? null : _delete,
-                  child: Text('Remove ${kind.entry}'),
-                ),
-            ] else ...[
-              Text('Can you eat during this ${kind.entry}?',
-                  style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
-              for (final access in WorkMealAccess.values)
-                ListTile(
-                  leading: Icon(_mealAccess == access
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked),
-                  selected: _mealAccess == access,
-                  title: Text(access.label),
-                  onTap: _saving
-                      ? null
-                      : () => _update(() => _mealAccess = access),
-                ),
-              if (_mealAccess == WorkMealAccess.breakOnly) ...[
-                _timeButton('Break starts', _breakStart, _start!,
-                    (value) => _breakStart = value),
-                _timeButton('Break ends', _breakEnd, _breakStart ?? _start!,
-                    (value) => _breakEnd = value),
-              ],
-              const SizedBox(height: 12),
-              FilledButton(
-                onPressed: _saving || _mealAccess == null ? null : _save,
-                child: Text(
-                    reviewing ? 'Confirm ${kind.entry}' : 'Save ${kind.entry}'),
-              ),
+            const SizedBox(height: 8),
+            _timeButton(
+                'Start time', _start, 9 * 60, (value) => _start = value),
+            _timeButton('End time', _end, 17 * 60, (value) => _end = value),
+            if (_start != null && _end != null && _end! < _start!)
+              Text('This ${kind.entry} ends the following day.'),
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed:
+                  _saving || _start == null || _end == null ? null : _continue,
+              child: Text(reviewing
+                  ? 'Done'
+                  : _start != null &&
+                          _end != null &&
+                          _affectedMeals([_entry()]).isEmpty
+                      ? 'Save ${kind.entry}'
+                      : 'Continue'),
+            ),
+            if (widget.remove != null)
               TextButton(
-                onPressed: _saving
-                    ? null
-                    : () => _update(() => _choosingMeals = false),
-                child: Text('Back to ${kind.entry} hours'),
+                onPressed: _saving ? null : _delete,
+                child: Text('Remove ${kind.entry}'),
               ),
-            ],
             if (_error case final error?)
               Text(error,
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -600,48 +604,89 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
 }
 
 class _SchedulePhotoReview extends StatefulWidget {
-  const _SchedulePhotoReview({required this.kind, required this.result});
+  const _SchedulePhotoReview({
+    required this.kind,
+    required this.photos,
+    required this.result,
+    required this.uploadedOn,
+  });
 
   final ScheduleKind kind;
+  final SchedulePhotoService photos;
   final SchedulePhotoResult result;
+  final DateTime uploadedOn;
 
   @override
   State<_SchedulePhotoReview> createState() => _SchedulePhotoReviewState();
 }
 
 class _SchedulePhotoReviewState extends State<_SchedulePhotoReview> {
-  late final _remaining = widget.result.entries.toList();
-  final _confirmed = <SchedulePhotoEntry, ScheduleBlock>{};
-  bool _saving = false;
+  late var _entries = widget.result.entries.toList();
+  late var _endDates = widget.result.endDates;
+  late bool _uncertain = widget.result.uncertain;
+  bool _reading = false;
 
-  Future<void> _edit(SchedulePhotoEntry row) async {
-    final entry = await Navigator.of(context).push<ScheduleBlock>(
-      MaterialPageRoute(
-        builder: (_) => _ScheduleEditor(
-          kind: widget.kind,
-          existing: _confirmed[row],
-          photo: row,
-          photoStart: widget.result.startDate,
-          photoEnd: widget.result.endDate,
+  Future<void> _addPhotos() async {
+    final source = await _choosePhotoSource(context);
+    if (!mounted || source == null) return;
+    setState(() => _reading = true);
+    try {
+      final result = await widget.photos.import(widget.kind, source);
+      if (!mounted || result == null) return;
+      final combined = SchedulePhotoResult.merge([
+        SchedulePhotoResult(
+          entries: _entries,
+          endDates: _endDates,
+          uncertain: _uncertain,
         ),
-      ),
-    );
-    if (mounted && entry != null) setState(() => _confirmed[row] = entry);
+        result,
+      ]);
+      setState(() {
+        _entries = combined.entries;
+        _endDates = combined.endDates;
+        _uncertain = combined.uncertain;
+      });
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(error is FormatException
+              ? error.message
+              : 'Could not read the new photos. Try again.'),
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _reading = false);
+    }
   }
 
-  Future<void> _save() async {
-    setState(() => _saving = true);
-    try {
-      await DailyTrackingRepository.instance.saveSchedules(_confirmed.values);
-      if (mounted) Navigator.of(context).pop(true);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Could not save the schedule. Try again.')),
-      );
-    }
+  Future<void> _edit(int index) async {
+    final block = await Navigator.of(context).push<ScheduleBlock>(
+      MaterialPageRoute(
+        builder: (_) =>
+            _ScheduleEditor(kind: widget.kind, photo: _entries[index]),
+      ),
+    );
+    if (!mounted || block == null) return;
+    setState(() => _entries[index] = SchedulePhotoEntry(
+          start: block.hours.start,
+          end: block.hours.end,
+          weekdays: block.weekdays,
+          label: block.label,
+          date: block.repeat == ScheduleRepeat.once ? block.hours.date : null,
+        ));
+  }
+
+  Future<void> _continue() async {
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => _ScheduleImportDates(
+        kind: widget.kind,
+        entries: List.of(_entries),
+        uploadedOn: widget.uploadedOn,
+        detectedEnd: _endDates.length == 1 ? _endDates.single : null,
+        conflictingEndDates: _endDates.length > 1,
+      ),
+    ));
+    if (mounted && saved == true) Navigator.of(context).pop(true);
   }
 
   @override
@@ -651,74 +696,290 @@ class _SchedulePhotoReviewState extends State<_SchedulePhotoReview> {
           child: ListView(
             padding: const EdgeInsets.all(20),
             children: [
-              const Text(
-                  'Check each entry’s dates and times, then set when you can eat.'),
-              if (widget.result.uncertain)
+              Text(widget.kind == ScheduleKind.school
+                  ? 'Check the class names, days, and hours.'
+                  : 'Check the days and hours of your shifts.'),
+              if (_uncertain)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
-                      'Some details may be missing. Check against the original photo.'),
+                      'Some details may be missing. Compare with the original photos.'),
                 ),
               const SizedBox(height: 12),
-              if (_remaining.isEmpty)
-                const Text(
-                    'No entries left. Go back to import another photo or add an entry manually.'),
-              for (final row in _remaining)
-                Builder(builder: (context) {
-                  final confirmed = _confirmed[row];
-                  final start = confirmed?.hours.start ?? row.start;
-                  final end = confirmed?.hours.end ?? row.end;
-                  final label = confirmed == null ? row.label : confirmed.label;
-                  return Card(
-                    child: ListTile(
-                      leading: Icon(confirmed == null
-                          ? Icons.fact_check_outlined
-                          : Icons.check_circle_outline),
-                      title: Text(label ?? _hours(context, start, end)),
-                      subtitle: Text([
-                        if (label != null) _hours(context, start, end),
-                        if (confirmed != null) ...[
-                          if (confirmed.repeat != ScheduleRepeat.once)
-                            _daysLabel(confirmed.weekdays),
-                          _scheduleDates(context, confirmed),
-                          _mealAccessLabel(context, confirmed),
-                        ] else ...[
-                          if (row.date case final date?)
-                            _date(context, date)
-                          else
-                            _daysLabel(row.weekdays),
-                          'Tap to review',
-                        ],
-                      ].join('\n')),
-                      onTap: _saving ? null : () => _edit(row),
-                      trailing: IconButton(
-                        tooltip: 'Skip entry',
-                        onPressed: _saving
-                            ? null
-                            : () => setState(() {
-                                  _remaining.remove(row);
-                                  _confirmed.remove(row);
-                                }),
-                        icon: const Icon(Icons.close),
-                      ),
+              OutlinedButton.icon(
+                onPressed: _reading ? null : _addPhotos,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(_reading ? 'Reading photos…' : 'Add more photos'),
+              ),
+              if (_reading) const LinearProgressIndicator(),
+              if (_entries.isEmpty)
+                const Text('Add more photos to find schedule entries.'),
+              for (final (index, row) in _entries.indexed)
+                Card(
+                  child: ListTile(
+                    title:
+                        Text(row.label ?? _hours(context, row.start, row.end)),
+                    subtitle: Text([
+                      if (row.label != null)
+                        _hours(context, row.start, row.end),
+                      if (row.date case final date?)
+                        _date(context, date)
+                      else
+                        _daysLabel(row.weekdays),
+                    ].join('\n')),
+                    onTap: _reading ? null : () => _edit(index),
+                    trailing: IconButton(
+                      tooltip: 'Remove entry',
+                      onPressed: _reading
+                          ? null
+                          : () => setState(() => _entries.removeAt(index)),
+                      icon: const Icon(Icons.close),
                     ),
-                  );
-                }),
+                  ),
+                ),
             ],
           ),
         ),
-        bottomNavigationBar: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
-            child: FilledButton(
-              onPressed: _saving ||
-                      _confirmed.isEmpty ||
-                      _confirmed.length != _remaining.length
-                  ? null
-                  : _save,
-              child: Text(_saving ? 'Saving…' : 'Save schedule'),
+        bottomNavigationBar: _ScheduleNextButton(
+          label: 'Continue',
+          onPressed: _entries.isEmpty || _reading ? null : _continue,
+        ),
+      );
+}
+
+class _ScheduleImportDates extends StatefulWidget {
+  const _ScheduleImportDates({
+    required this.kind,
+    required this.entries,
+    required this.uploadedOn,
+    required this.detectedEnd,
+    required this.conflictingEndDates,
+  });
+
+  final ScheduleKind kind;
+  final List<SchedulePhotoEntry> entries;
+  final DateTime uploadedOn;
+  final DateTime? detectedEnd;
+  final bool conflictingEndDates;
+
+  @override
+  State<_ScheduleImportDates> createState() => _ScheduleImportDatesState();
+}
+
+class _ScheduleImportDatesState extends State<_ScheduleImportDates> {
+  late DateTime _start = widget.uploadedOn;
+  late DateTime? _end = widget.detectedEnd;
+  late final _ids = [
+    for (final _ in widget.entries) DailyTrackingRepository.newScheduleId()
+  ];
+  Map<MealCategory, ScheduleMealTiming> _timing = {};
+  String? _error;
+  bool _saving = false;
+
+  List<ScheduleBlock> _blocks() => [
+        for (final (index, row) in widget.entries.indexed)
+          ScheduleBlock(
+            id: _ids[index],
+            kind: widget.kind,
+            hours: WorkShift(
+              date: row.date ?? _start,
+              start: row.start,
+              end: row.end,
+              mealAccess: WorkMealAccess.anytime,
             ),
+            repeat:
+                row.date == null ? ScheduleRepeat.weekly : ScheduleRepeat.once,
+            weekdays: row.weekdays,
+            endDate: row.date == null ? _end : null,
+            label: row.label,
           ),
+      ];
+
+  Future<void> _pick({bool end = false}) async {
+    final date =
+        await _scheduleDatePicker(context, end ? _end ?? _start : _start);
+    if (date == null || !mounted) return;
+    setState(() {
+      if (end) {
+        _end = date;
+      } else {
+        _start = date;
+      }
+      _error = null;
+    });
+  }
+
+  Future<void> _submit(
+      List<ScheduleBlock> blocks, List<MealCategory> affected) async {
+    final end = _end;
+    if (end != null && end.isBefore(_start)) {
+      setState(
+          () => _error = 'The end date must be on or after the start date.');
+      return;
+    }
+    if (blocks.any((block) =>
+        block.timingError != null ||
+        (block.repeat == ScheduleRepeat.once &&
+            (block.hours.date.isBefore(_start) ||
+                (end != null && block.hours.date.isAfter(end)))))) {
+      setState(() => _error =
+          'Choose dates that cover all entries, or go back to edit the schedule.');
+      return;
+    }
+    if (affected.isNotEmpty) {
+      final choices = await _chooseMeals(context, affected, _timing);
+      if (!mounted || choices == null) return;
+      _timing = choices;
+    }
+    setState(() => _saving = true);
+    try {
+      await DailyTrackingRepository.instance
+          .saveSchedules(blocks.map((block) => block.withMealTiming(_timing)));
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Could not save the schedule. Try again.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = _blocks();
+    final affected = _affectedMeals(blocks);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Schedule dates')),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const Text('Set one date range for the whole schedule.'),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.calendar_today_outlined),
+              onPressed: _saving ? null : _pick,
+              label: Text('Start date · ${_date(context, _start)}'),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.event_outlined),
+                    onPressed: _saving ? null : () => _pick(end: true),
+                    label: Text(_end == null
+                        ? 'End date (optional)'
+                        : 'End date · ${_date(context, _end!)}'),
+                  ),
+                ),
+                if (_end != null)
+                  IconButton(
+                    tooltip: 'Clear end date',
+                    onPressed: _saving
+                        ? null
+                        : () => setState(() {
+                              _end = null;
+                              _error = null;
+                            }),
+                    icon: const Icon(Icons.close),
+                  ),
+              ],
+            ),
+            if (widget.conflictingEndDates && _end == null)
+              const Text(
+                  'The photos show different end dates. Choose the one that applies.'),
+            if (_error case final error?)
+              Text(error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          ],
+        ),
+      ),
+      bottomNavigationBar: _ScheduleNextButton(
+        label: _saving
+            ? 'Saving…'
+            : affected.isEmpty
+                ? 'Save schedule'
+                : 'Continue',
+        onPressed: _saving ? null : () => _submit(blocks, affected),
+      ),
+    );
+  }
+}
+
+class _ScheduleMealPreferences extends StatefulWidget {
+  const _ScheduleMealPreferences(
+      {required this.affected, required this.initial});
+
+  final List<MealCategory> affected;
+  final Map<MealCategory, ScheduleMealTiming> initial;
+
+  @override
+  State<_ScheduleMealPreferences> createState() =>
+      _ScheduleMealPreferencesState();
+}
+
+class _ScheduleMealPreferencesState extends State<_ScheduleMealPreferences> {
+  late final _selected = {
+    for (final meal in widget.affected)
+      if (widget.initial[meal] case final choice?) meal: choice,
+  };
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Meal preferences')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Text(
+                  'Can you eat when your schedule overlaps these meals?'),
+              const SizedBox(height: 16),
+              for (final meal in widget.affected)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: DropdownButtonFormField<ScheduleMealTiming>(
+                    key: ValueKey(meal),
+                    initialValue: _selected[meal],
+                    decoration:
+                        InputDecoration(labelText: scheduleMealLabel(meal)),
+                    isExpanded: true,
+                    items: [
+                      const DropdownMenuItem(child: Text('No preference')),
+                      for (final choice in ScheduleMealTiming.values)
+                        DropdownMenuItem(
+                            value: choice, child: Text(choice.label(meal))),
+                    ],
+                    onChanged: (choice) => setState(() {
+                      if (choice == null) {
+                        _selected.remove(meal);
+                      } else {
+                        _selected[meal] = choice;
+                      }
+                    }),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        bottomNavigationBar: _ScheduleNextButton(
+          label: 'Save preferences',
+          onPressed: () => Navigator.of(context).pop(_selected),
+        ),
+      );
+}
+
+class _ScheduleNextButton extends StatelessWidget {
+  const _ScheduleNextButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+          child: FilledButton(onPressed: onPressed, child: Text(label)),
         ),
       );
 }

@@ -84,6 +84,7 @@ class MealPreview {
       source = (
         name: planText(info['name'], 120),
         url: url,
+        brand: info['brand'] == null ? null : planText(info['brand'], 100),
         estimated: estimated == true
       );
       loggedEntryId = planText(map['loggedEntryId'], 200);
@@ -106,8 +107,44 @@ class MealPreview {
   late final List<PreviewIngredient> ingredients;
   late final List<String> instructions;
   late final MealNutrition nutrition;
-  late final ({String name, Uri url, bool estimated})? source;
+  late final ({String name, Uri url, String? brand, bool estimated})? source;
   late final String? loggedEntryId;
+
+  String? get brand {
+    final origin = source;
+    if (origin == null) return null;
+    if (origin.brand case final label?) return label;
+    if (origin.estimated) return null;
+    final host = origin.url.host.replaceFirst(RegExp(r'^www\.'), '');
+    final domain = host.split('.').first.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (domain.length < 3) return null;
+    final tokens = RegExp(r'[a-z0-9]+', caseSensitive: false).allMatches(name);
+    var prefix = '';
+    for (final token in tokens) {
+      prefix += token[0]!.toLowerCase();
+      if (!domain.startsWith(prefix)) return null;
+      if (prefix == domain && token.end < name.length) {
+        return name.substring(0, token.end);
+      }
+    }
+    return null;
+  }
+
+  String itemName(String? brand) {
+    if (brand == null) return name;
+    final parts = RegExp(r'[a-z0-9]+', caseSensitive: false)
+        .allMatches(brand)
+        .map((match) => match[0])
+        .join(r'[^a-z0-9]*');
+    if (parts.isEmpty) return name;
+    final prefix =
+        RegExp('^$parts(?=[^a-z0-9])', caseSensitive: false).firstMatch(name);
+    if (prefix == null) return name;
+    final item = name
+        .substring(prefix.end)
+        .replaceFirst(RegExp(r'^[^a-z0-9]+', caseSensitive: false), '');
+    return item.isEmpty ? name : item;
+  }
 
   bool sharesMealTime(MealPreview other) =>
       date == other.date && slot == other.slot && time == other.time;
@@ -119,6 +156,7 @@ class MealPreview {
             'name': origin.name,
             'url': origin.url.toString(),
             if (origin.estimated) 'estimated': true,
+            if (origin.brand case final brand?) 'brand': brand,
           },
         if (loggedEntryId != null) 'loggedEntryId': loggedEntryId,
         'slot': slot,

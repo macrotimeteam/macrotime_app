@@ -2,10 +2,18 @@
 
 // Gemini handles semantic requests. Clear requests for a new draft can show
 // the mode choice immediately; the typed contract still verifies execution.
-const kinds = ["schedule", "nutrition", "recipe", "generation", "undo", "discard", "log", "recalculate", "edit_log", "move_log", "delete_log", "preferences"];
+const kinds = ["schedule", "nutrition", "protein_budget", "recipe", "generation", "undo", "discard", "log", "recalculate", "edit_log", "move_log", "delete_log", "preferences"];
 const mealReport = /\b(?:i|we)(?: ve)? (?:(?:just|actually|already|only) )*(?:ate|eaten|had|ordered|got|grabbed)\b/;
 function isMealReport(message) {
   return mealReport.test(message.toLowerCase().replace(/[^a-z0-9]+/g, " "));
+}
+
+function isProteinBudgetRequest(message) {
+  const text = message.toLowerCase();
+  return /\bprotein\b/.test(text) && /\bcalories?\b/.test(text) &&
+    /\b(?:closest|closer|hit|reach|maximi[sz]e|more|higher|increase|improve|prioriti[sz]e)\b/.test(text) &&
+    /\b(?:without (?:going )?over|without exceed(?:ing)?|under|within|cap|limit|stay below|no more than|not exceed)\b/.test(text) &&
+    !/\b(?:don.t|do not) (?:change|edit|adjust|replan)\b/.test(text) && !isMealReport(message);
 }
 
 function isClearNewPlanRequest(message, hasCurrentPlan) {
@@ -22,7 +30,7 @@ function isClearNewPlanRequest(message, hasCurrentPlan) {
 }
 const intentTool = {
   name: "interpret_request",
-  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. For a reported restaurant meal with no dish or order, choose clarification with missing_menu_item before any logging or replanning. The restaurant name alone is not a dish. If the last Coach question asked what the user ordered, interpret their reply with the original restaurant, meal slot, date, and any requested plan adjustment. Record persistent food likes, dislikes and cooking equipment as a preferences action when stated, including when the same message also requests planning or a recipe change. A one-time preference or a comment about the current plan is not a lasting preference. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
+  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. For a request to get closer to the daily protein goal while keeping calories within the daily goal, select protein_budget when a current plan exists. The user asking whether the current plan is the closest can request that improvement. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. For a reported restaurant meal with no dish or order, choose clarification with missing_menu_item before any logging or replanning. The restaurant name alone is not a dish. If the last Coach question asked what the user ordered, interpret their reply with the original restaurant, meal slot, date, and any requested plan adjustment. Record persistent food likes, dislikes and cooking equipment as a preferences action when stated, including when the same message also requests planning or a recipe change. A one-time preference or a comment about the current plan is not a lasting preference. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
   parameters: { type: "OBJECT", properties: {
     mode: { type: "STRING", enum: ["action", "conversation", "clarification"] },
     actions: { type: "ARRAY", items: { type: "OBJECT", properties: {
@@ -85,7 +93,7 @@ function validateIntent(raw, current, localMeals = []) {
 const toolKinds = {
   set_meal_times: ["schedule"], edit_meals: ["recipe", "nutrition"],
   adjust_ingredient_portions: ["recipe", "nutrition"], recalculate_nutrition: ["recalculate"],
-  update_cooking_instructions: ["recipe"], update_preferences: ["preferences"], replace_plan: ["generation"], restore_plan: ["undo"], discard_plan: ["discard"], log_food: ["log"], log_manual_meal: ["log"], log_restaurant_food: ["log"],
+  update_cooking_instructions: ["recipe"], update_preferences: ["preferences"], replace_plan: ["generation", "protein_budget"], restore_plan: ["undo"], discard_plan: ["discard"], log_food: ["log"], log_manual_meal: ["log"], log_restaurant_food: ["log"],
   edit_logged_meal: ["edit_log"], move_logged_meal: ["move_log"], delete_logged_meal: ["delete_log"],
 };
 function assertScope(intent, tool, ids = []) {
@@ -126,4 +134,4 @@ function verifyGoals(intent, before, after, receipts, grounded) {
   }
   return issues;
 }
-module.exports = { intentTool, isClearNewPlanRequest, isMealReport, validateIntent, assertScope, verifyGoals };
+module.exports = { intentTool, isClearNewPlanRequest, isMealReport, isProteinBudgetRequest, validateIntent, assertScope, verifyGoals };

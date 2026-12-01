@@ -75,6 +75,8 @@ class CoachMealLog implements ReviewedMealPlanDestination {
                 !scheduleDates.contains(shift.endDate))) continue;
         workShifts.add({
           ...shift.toCoachJson(),
+          if (schedule.mealTiming.isNotEmpty)
+            'mealTiming': schedule.mealTimingJson(),
           if (schedule.kind == ScheduleKind.school) 'kind': 'school',
         });
       }
@@ -118,6 +120,13 @@ class CoachMealLog implements ReviewedMealPlanDestination {
               'planned': entry.planned,
               'serving': entry.servingLabel,
               'servings': entry.servings,
+              if (entry.details?.source case final source? when !entry.planned)
+                'savedSource': {
+                  'name': source.name,
+                  'url': source.url.toString(),
+                  if (source.estimated) 'estimated': true,
+                  if (source.brand case final brand?) 'brand': brand,
+                },
               'nutrition': {
                 'calories': entry.nutritionPerServing.calories,
                 'protein': entry.nutritionPerServing.protein,

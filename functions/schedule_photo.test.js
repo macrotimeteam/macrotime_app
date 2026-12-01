@@ -47,3 +47,20 @@ test("Coach applies meal-break restrictions to school and legacy work blocks", (
   assert.equal(conflictingShift(schedule, school.date, "12:15"), null);
   assert.equal(conflictingShift(schedule, "2026-12-01", "05:15"), work);
 });
+
+test("meal preferences apply only to the matching meal and overlapping date", () => {
+  const day = "2026-11-30";
+  const nextDay = "2026-12-01";
+  const classHours = { kind: "school", date: day, start: "09:00", end: "13:00", mealAccess: "anytime",
+    mealTiming: { breakfast: "before", lunch: "skip" } };
+  const nightShift = { kind: "work", date: day, start: "22:00", end: "08:00", mealAccess: "anytime",
+    mealTiming: { breakfast: "after" } };
+  const schedule = parseWorkSchedule([classHours, nightShift]);
+  assert.equal(conflictingShift(schedule, day, "08:45", "breakfast"), null);
+  assert.equal(conflictingShift(schedule, day, "13:30", "breakfast"), classHours);
+  assert.equal(conflictingShift(schedule, day, "15:00", "lunch"), classHours);
+  assert.equal(conflictingShift(schedule, day, "18:30", "dinner"), null);
+  assert.equal(conflictingShift(schedule, nextDay, "07:30", "breakfast"), nightShift);
+  assert.equal(conflictingShift(schedule, nextDay, "08:00", "breakfast"), null);
+  assert.equal(conflictingShift(schedule, nextDay, "12:00", "lunch"), null);
+});

@@ -54,7 +54,8 @@ function validatePlan(raw) {
         !text(meal.loggedEntryId, 200) || meal.ingredients?.length !== 0 || meal.instructions?.length !== 0)) throw Error("meal source");
     return {
       ...(readOnlySource ? { source: { name: readOnlySource.name, url: readOnlySource.url,
-        ...(readOnlySource.estimated ? { estimated: true } : {}) }, loggedEntryId: meal.loggedEntryId } : {}),
+        ...(readOnlySource.estimated ? { estimated: true } : {}),
+        ...(readOnlySource.brand == null ? {} : { brand: text(readOnlySource.brand, 100) }) }, loggedEntryId: meal.loggedEntryId } : {}),
       name: text(meal.name, 160), slot, date: meal.date == null ? null : date(meal.date),
       time, serving: text(meal.serving, 120),
       ingredients: (readOnlySource ? [] : list(meal.ingredients, 32)).map((rawIngredient) => {

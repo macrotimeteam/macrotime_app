@@ -1,5 +1,6 @@
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/profile/models/daily_tracking.dart';
+import 'package:macro_time/features/meal_log/models/meal_category.dart';
 
 enum ScheduleKind {
   work('Work Schedule', 'shift', 'work'),
@@ -19,6 +20,32 @@ enum ScheduleRepeat {
   final String label;
 }
 
+enum ScheduleMealTiming {
+  during,
+  outside,
+  before,
+  after,
+  skip;
+
+  String label(MealCategory meal) => switch (this) {
+        during => 'Yes, I can eat during these hours',
+        outside => 'I can’t eat during these hours',
+        before => 'Eat before',
+        after => 'Eat after',
+        skip => 'Skip ${meal.name}',
+      };
+}
+
+// Local civil-time windows. Overnight entries can overlap the following day.
+const scheduleMealWindows = {
+  MealCategory.breakfast: (7 * 60, 10 * 60),
+  MealCategory.lunch: (11 * 60 + 30, 14 * 60),
+  MealCategory.dinner: (17 * 60, 20 * 60),
+};
+
+String scheduleMealLabel(MealCategory meal) =>
+    '${meal.name[0].toUpperCase()}${meal.name.substring(1)}';
+
 DateTime scheduleDay(DateTime date, [int offset = 0]) =>
     DateTime(date.year, date.month, date.day + offset);
 
@@ -31,6 +58,7 @@ class ScheduleBlock {
     this.weekdays = const {},
     this.endDate,
     this.label,
+    this.mealTiming = const {},
   });
 
   factory ScheduleBlock.fromJson(String id, Map<String, dynamic> json) =>
@@ -43,6 +71,12 @@ class ScheduleBlock {
         weekdays: (json['weekdays'] as List?)?.cast<int>().toSet() ?? const {},
         endDate: planDate(json['endDate']),
         label: json['label'] as String?,
+        mealTiming: {
+          for (final meal in scheduleMealWindows.keys)
+            if ((json['mealTiming'] as Map?)?[meal.name]
+                case final String choice)
+              meal: ScheduleMealTiming.values.byName(choice),
+        },
       );
 
   final String id;
@@ -52,6 +86,34 @@ class ScheduleBlock {
   final Set<int> weekdays;
   final DateTime? endDate;
   final String? label;
+  final Map<MealCategory, ScheduleMealTiming> mealTiming;
+
+  bool overlapsMeal(MealCategory meal) {
+    final window = scheduleMealWindows[meal];
+    if (window == null) return false;
+    final (from, until) = window;
+    final end = hours.end + (hours.overnight ? 1440 : 0);
+    return (hours.start < until && end > from) ||
+        (hours.overnight && end > 1440 + from);
+  }
+
+  ScheduleBlock withMealTiming(Map<MealCategory, ScheduleMealTiming> timing) =>
+      ScheduleBlock(
+        id: id,
+        kind: kind,
+        hours: hours,
+        repeat: repeat,
+        weekdays: weekdays,
+        endDate: endDate,
+        label: label,
+        mealTiming: {
+          for (final entry in timing.entries)
+            if (overlapsMeal(entry.key)) entry.key: entry.value,
+        },
+      );
+
+  Map<String, String> mealTimingJson() =>
+      mealTiming.map((meal, choice) => MapEntry(meal.name, choice.name));
 
   DateTime? get lastDate => switch (repeat) {
         ScheduleRepeat.once => hours.date,
@@ -102,5 +164,6 @@ class ScheduleBlock {
         if (repeat == ScheduleRepeat.weekly && endDate != null)
           'endDate': calendarDate(endDate!),
         if (label != null) 'label': label!,
+        if (mealTiming.isNotEmpty) 'mealTiming': mealTimingJson(),
       };
 }

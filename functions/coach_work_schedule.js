@@ -3,7 +3,9 @@
 const { date } = require("./coach");
 const dayMinutes = 1440;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const fields = new Set(["date", "start", "end", "mealAccess", "breakStart", "breakEnd", "kind"]);
+const fields = new Set(["date", "start", "end", "mealAccess", "breakStart", "breakEnd", "kind", "mealTiming"]);
+const mealWindows = { breakfast: [420, 600], lunch: [690, 840], dinner: [1020, 1200] };
+const timingChoices = new Set(["during", "outside", "before", "after", "skip"]);
 
 function minutes(time) {
   if (typeof time !== "string" || !clockPattern.test(time)) throw Error("work schedule time");
@@ -22,6 +24,11 @@ function parseWorkSchedule(raw) {
         Object.keys(shift).some(key => !fields.has(key)) || !date(shift.date) ||
         (Object.hasOwn(shift, "kind") && !["work", "school"].includes(shift.kind)) ||
         !["anytime", "breakOnly", "none"].includes(shift.mealAccess)) throw Error("work shift");
+    const timing = shift.mealTiming;
+    if (Object.hasOwn(shift, "mealTiming") && (!timing || typeof timing !== "object" || Array.isArray(timing) ||
+        Object.entries(timing).some(([slot, value]) => !Object.hasOwn(mealWindows, slot) || !timingChoices.has(value)))) {
+      throw Error("work shift meal timing");
+    }
     const day = dayStart(shift.date);
     const start = day + minutes(shift.start);
     let end = day + minutes(shift.end);
@@ -43,12 +50,25 @@ function parseWorkSchedule(raw) {
   });
 }
 
-function conflictingShift(schedule, day, time) {
+function conflictingShift(schedule, day, time, slot) {
   if (!schedule.length || !date(day) || typeof time !== "string" || !clockPattern.test(time)) return null;
-  const meal = dayStart(day) + minutes(time);
-  return schedule.find(({ shift, start, end, breakStart, breakEnd }) =>
-    shift.mealAccess !== "anytime" && meal >= start && meal < end &&
-    !(shift.mealAccess === "breakOnly" && meal >= breakStart && meal < breakEnd))?.shift ?? null;
+  const dateStart = dayStart(day);
+  const meal = dateStart + minutes(time);
+  const window = Object.hasOwn(mealWindows, slot) ? mealWindows[slot] : null;
+  return schedule.find(({ shift, start, end, breakStart, breakEnd }) => {
+    const during = meal >= start && meal < end;
+    if (window && start < dateStart + window[1] && end > dateStart + window[0]) {
+      switch (shift.mealTiming?.[slot]) {
+        case "during": return false;
+        case "skip": return true;
+        case "before": return meal >= start;
+        case "after": return meal < end;
+        case "outside": return during;
+      }
+    }
+    return shift.mealAccess !== "anytime" && during &&
+      !(shift.mealAccess === "breakOnly" && meal >= breakStart && meal < breakEnd);
+  })?.shift ?? null;
 }
 
 module.exports = { parseWorkSchedule, conflictingShift };

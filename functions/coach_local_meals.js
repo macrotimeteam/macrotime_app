@@ -13,8 +13,17 @@ function parseMeal(row) {
       macros.some(k => !Number.isFinite(row.nutrition?.[k]) || row.nutrition[k] < 0 || row.nutrition[k] > 100000)) {
     throw Error("invalid local meal");
   }
+  const savedSource = row.savedSource;
+  const source = !row.planned && savedSource && bounded(savedSource.name, 120) &&
+    bounded(savedSource.url, 400) && URL.canParse(savedSource.url) &&
+    new URL(savedSource.url).protocol === "https:"
+    ? { name: savedSource.name, url: savedSource.url,
+      ...(bounded(savedSource.brand, 100) ? { brand: savedSource.brand.trim() } : {}),
+      ...(savedSource.estimated === true ? { estimated: true } : {}) }
+    : null;
   return { id: row.id, name: row.name, date: row.date, slot: row.slot, time: row.time ?? null,
     planned: row.planned, serving: row.serving, servings: row.servings,
+    ...(source ? { savedSource: source } : {}),
     nutrition: Object.fromEntries(macros.map(k => [k, row.nutrition[k]])) };
 }
 
@@ -33,7 +42,11 @@ function createLocalMeals(raw) {
       const row = working.get(id);
       if (!row) throw Error("unknown local meal");
       if (patch == null) working.delete(id);
-      else working.set(id, parseMeal({ ...row, ...patch }));
+      else {
+        const next = { ...row, ...patch };
+        if (patch.name != null || patch.serving != null || patch.nutrition != null) delete next.savedSource;
+        working.set(id, parseMeal(next));
+      }
     },
     log(id, meal, replacePlanned = false) {
       const planned = replacePlanned ? [...working.values()].filter(row => row.planned && row.date === meal.date && row.slot === meal.slot) : [];

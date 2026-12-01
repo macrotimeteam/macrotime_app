@@ -74,7 +74,7 @@ class _MealPlanReviewState extends State<MealPlanReview>
     super.dispose();
   }
 
-  Widget _card(MealPreview meal, int index) => Align(
+  Widget _card(MealPreview meal, int index, String? orderBrand) => Align(
         alignment: Alignment.centerLeft,
         child: FractionallySizedBox(
             widthFactor: .85,
@@ -99,6 +99,7 @@ class _MealPlanReviewState extends State<MealPlanReview>
                   },
                   child: MealPreviewCard(
                       meal: meal,
+                      orderBrand: orderBrand,
                       onTap: () {
                         if (widget.plan.meals.contains(meal)) {
                           widget.onMealSelected?.call(meal.id);
@@ -145,6 +146,7 @@ class _MealPlanReviewState extends State<MealPlanReview>
         ],
     ];
     final totals = MealPlanPreview.totalsFor(orderedMeals);
+    final branded = orderedMeals.where((meal) => meal.brand != null).toList();
     return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
         child: Column(
@@ -192,7 +194,18 @@ class _MealPlanReviewState extends State<MealPlanReview>
                           style: AppFonts.body))),
               for (final meal
                   in orderedMeals.where((meal) => meal.date == date))
-                _card(meal, orderedMeals.indexOf(meal)),
+                _card(
+                  meal,
+                  orderedMeals.indexOf(meal),
+                  meal.source == null
+                      ? null
+                      : branded
+                          .where((item) =>
+                              item.sharesMealTime(meal) &&
+                              meal.itemName(item.brand) != meal.name)
+                          .firstOrNull
+                          ?.brand,
+                ),
             ],
             if (widget.showActions)
               Padding(

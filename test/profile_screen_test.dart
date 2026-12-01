@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
+import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storage.dart';
 import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
@@ -47,6 +48,12 @@ Future<void> chooseNumber(WidgetTester tester, String label, int wholeIndex,
     await tester.pumpAndSettle();
   }
   await tap(tester, find.text('Done'));
+}
+
+Future<void> chooseMealPreference(
+    WidgetTester tester, MealCategory meal, ScheduleMealTiming choice) async {
+  await tap(tester, find.byKey(ValueKey(meal)));
+  await tap(tester, find.text(choice.label(meal)).last);
 }
 
 Future<DateTime> chooseBirthDate(WidgetTester tester) async {
@@ -255,10 +262,13 @@ void main() {
     await tap(tester, find.text('End time'));
     await tap(tester, find.text('OK'));
     await tap(tester, find.text('Continue'));
-    expect(find.text('Can you eat during this shift?'), findsOneWidget);
-    await tap(tester, find.text('No'));
-    await tap(tester, find.text('Save shift'));
-    expect(find.textContaining('Meals before or after work'), findsOneWidget);
+    expect(find.text('Meal preferences'), findsOneWidget);
+    expect(find.byKey(const ValueKey(MealCategory.dinner)), findsNothing);
+    await chooseMealPreference(
+        tester, MealCategory.lunch, ScheduleMealTiming.outside);
+    await tap(tester, find.text('Save preferences'));
+    expect(find.textContaining('Lunch · I can’t eat during these hours'),
+        findsOneWidget);
     final now = DateTime.now();
     final repo = DailyTrackingRepository.instance;
     final previousDay = DateTime(now.year, now.month, now.day - 8);
@@ -277,7 +287,7 @@ void main() {
     });
     final shifts = context.context['workShifts'] as List;
     expect(shifts.first, overnight.toCoachJson());
-    expect(shifts.last, containsPair('mealAccess', 'none'));
+    expect(shifts.last, containsPair('mealTiming', {'lunch': 'outside'}));
     expect(context.context.containsKey('weight'), isFalse);
   });
 
@@ -329,61 +339,129 @@ void main() {
     await tap(tester, find.text('End time'));
     await tap(tester, find.text('OK'));
     await tap(tester, find.text('Continue'));
-    await tap(tester, find.text('No'));
-    await tap(tester, find.text('Save shift'));
+    await chooseMealPreference(
+        tester, MealCategory.lunch, ScheduleMealTiming.after);
+    await tap(tester, find.text('Save preferences'));
     final saved =
         (await DailyTrackingRepository.instance.loadSchedules()).single;
     expect(saved.repeat, ScheduleRepeat.twoWeeks);
     expect(saved.weekdays, {1, 2, 3, 4, 5});
-    expect(saved.hours.mealAccess, WorkMealAccess.none);
+    expect(saved.mealTiming, {MealCategory.lunch: ScheduleMealTiming.after});
+  });
+
+  testWidgets('school photos share dates and ask only about conflicting meals',
+      (tester) async {
+    final today = scheduleDay(DateTime.now());
+    final end = scheduleDay(today, 45);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: ScheduleScreen(
+          kind: ScheduleKind.school,
+          photos: _SchedulePhotoFake((kind, count) => count == 1
+              ? const SchedulePhotoResult(entries: [
+                  SchedulePhotoEntry(
+                      start: 9 * 60,
+                      end: 11 * 60,
+                      weekdays: {1, 3},
+                      label: 'Chemistry'),
+                ])
+              : SchedulePhotoResult(endDates: {
+                  end
+                }, entries: const [
+                  SchedulePhotoEntry(
+                      start: 12 * 60,
+                      end: 13 * 60,
+                      weekdays: {2},
+                      label: 'Algebra'),
+                  SchedulePhotoEntry(
+                      start: 9 * 60,
+                      end: 11 * 60,
+                      weekdays: {3, 5},
+                      label: 'Chemistry'),
+                ]))),
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Import photos'));
+    await tap(tester, find.text('Choose photos'));
+    expect(find.text('Review schedule'), findsOneWidget);
+    await tap(tester, find.text('Add more photos'));
+    await tap(tester, find.text('Choose photos'));
+    expect(find.text('Chemistry'), findsOneWidget);
+    expect(find.text('Algebra'), findsOneWidget);
+    await tap(tester, find.text('Chemistry'));
+    expect(find.textContaining('End date'), findsNothing);
+    expect(find.text('Meal preferences'), findsNothing);
+    await tap(tester, find.text('Done'));
+    expect(await DailyTrackingRepository.instance.loadSchedules(), isEmpty);
+
+    await tap(tester, find.text('Continue'));
+    expect(find.text('Schedule dates'), findsOneWidget);
+    final locale =
+        MaterialLocalizations.of(tester.element(find.text('Schedule dates')));
+    expect(find.text('Start date · ${locale.formatShortDate(today)}'),
+        findsOneWidget);
+    expect(
+        find.text('End date · ${locale.formatShortDate(end)}'), findsOneWidget);
+    expect(find.text('Meal preferences'), findsNothing);
+
+    await tap(tester, find.text('Continue'));
+    expect(find.text('Meal preferences'), findsOneWidget);
+    expect(find.byKey(const ValueKey(MealCategory.dinner)), findsNothing);
+    await chooseMealPreference(
+        tester, MealCategory.breakfast, ScheduleMealTiming.outside);
+    await chooseMealPreference(
+        tester, MealCategory.lunch, ScheduleMealTiming.skip);
+    await tap(tester, find.text('Save preferences'));
+    final blocks = await DailyTrackingRepository.instance.loadSchedules();
+    expect(blocks.map((block) => block.endDate), everyElement(end));
+    expect(blocks.map((block) => block.hours.date), everyElement(today));
+    expect(
+        blocks.map((block) => block.kind), everyElement(ScheduleKind.school));
+    final chemistry = blocks.singleWhere((block) => block.label == 'Chemistry');
+    expect(chemistry.weekdays, {1, 3, 5});
+    expect(chemistry.mealTiming,
+        {MealCategory.breakfast: ScheduleMealTiming.outside});
+    expect(blocks.singleWhere((block) => block.label == 'Algebra').mealTiming,
+        {MealCategory.lunch: ScheduleMealTiming.skip});
+
+    final log = MealLogRepository(MemoryMealLogStorage());
+    final coach = await CoachMealLog(open: () async => log).readContext({
+      'currentDate': today.toIso8601String().substring(0, 10),
+      'message': 'Plan meals around my classes',
+    });
+    final rows = (coach.context['workShifts'] as List).cast<Map>();
+    expect(
+        rows.any((row) =>
+            row['kind'] == 'school' &&
+            (row['mealTiming'] as Map?)?['lunch'] == 'skip'),
+        isTrue);
   });
 
   testWidgets(
-      'school photo requires review and gives Coach recurring class hours',
+      'work photo keeps an unknown end date blank and skips meal questions',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light,
-      home: const ScheduleScreen(
-          kind: ScheduleKind.school, photos: _SchedulePhotoFake()),
+      home: ScheduleScreen(
+          kind: ScheduleKind.work,
+          photos: _SchedulePhotoFake(
+              (kind, count) => const SchedulePhotoResult(entries: [
+                    SchedulePhotoEntry(
+                        start: 14 * 60, end: 16 * 60, weekdays: {2, 4})
+                  ]))),
     ));
     await tester.pumpAndSettle();
-    await tap(tester, find.text('Import photo'));
-    await tap(tester, find.text('Choose photo'));
-    expect(find.text('Review schedule'), findsOneWidget);
-    expect(
-        tester
-            .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'Save schedule'))
-            .onPressed,
-        isNull);
-    expect(await DailyTrackingRepository.instance.loadSchedules(), isEmpty);
-    await tap(tester, find.text('Chemistry'));
-    expect(find.textContaining('End date · Jan 8, 2027'), findsOneWidget);
+    await tap(tester, find.text('Import photos'));
+    await tap(tester, find.text('Choose photos'));
     await tap(tester, find.text('Continue'));
-    expect(find.text('Can you eat during this class?'), findsOneWidget);
-    await tap(tester, find.text('No'));
-    await tap(tester, find.text('Confirm class'));
-    expect(await DailyTrackingRepository.instance.loadSchedules(), isEmpty);
+    expect(find.text('Schedule dates'), findsOneWidget);
+    expect(find.text('End date (optional)'), findsOneWidget);
     await tap(tester, find.text('Save schedule'));
+    expect(find.text('Meal preferences'), findsNothing);
     final block =
         (await DailyTrackingRepository.instance.loadSchedules()).single;
-    expect(block.kind, ScheduleKind.school);
-    expect(block.label, 'Chemistry');
-    expect(block.endDate, DateTime(2027, 1, 8));
-    final log = MealLogRepository(MemoryMealLogStorage());
-    final coach = await CoachMealLog(open: () async => log).readContext({
-      'currentDate': '2026-11-30',
-      'message': 'Plan meals through 2027-01-11',
-    });
-    final rows = (coach.context['workShifts'] as List).cast<Map>();
-    expect(rows.first, {
-      'date': '2026-11-30',
-      'start': '09:00',
-      'end': '11:00',
-      'mealAccess': 'none',
-      'kind': 'school',
-    });
-    expect(rows.any((row) => row['date'] == '2027-01-11'), isFalse);
+    expect(block.endDate, isNull);
+    expect(block.mealTiming, isEmpty);
   });
 
   testWidgets('food likes show matching USDA names while typing',
@@ -455,24 +533,15 @@ void main() {
 }
 
 class _SchedulePhotoFake extends SchedulePhotoService {
-  const _SchedulePhotoFake();
+  _SchedulePhotoFake(this._result);
+
+  final SchedulePhotoResult Function(ScheduleKind, int) _result;
+  int _calls = 0;
 
   @override
   Future<SchedulePhotoResult?> import(
       ScheduleKind kind, ImageSource source) async {
-    expect(kind, ScheduleKind.school);
     expect(source, ImageSource.gallery);
-    return SchedulePhotoResult(
-      startDate: DateTime(2026, 11, 30),
-      endDate: DateTime(2027, 1, 8),
-      entries: const [
-        SchedulePhotoEntry(
-          start: 9 * 60,
-          end: 11 * 60,
-          weekdays: {1, 3},
-          label: 'Chemistry',
-        )
-      ],
-    );
+    return _result(kind, ++_calls);
   }
 }

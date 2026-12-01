@@ -20,9 +20,10 @@ function readSchedulePhoto({ requireImage, enforceRateLimit, callGemini, parseJs
 Return a JSON object with entries, startDate, endDate, and uncertain (boolean).
 Each entry is {date, weekdays, start, end, label}. Use HH:mm 24-hour clocks. For an explicitly
 dated shift/class use date in YYYY-MM-DD and an empty weekdays array. For a weekly timetable use
-date null and weekdays as ISO numbers 1 (Monday) through 7 (Sunday). If a date range with a
-clear year for this entire schedule is shown, return its inclusive startDate and endDate
-(YYYY-MM-DD); otherwise use null. Resolve days under a clearly dated calendar header.
+date null and weekdays as ISO numbers 1 (Monday) through 7 (Sunday). Return startDate and
+endDate (YYYY-MM-DD) only when each boundary is explicitly shown for this schedule and the year
+is clear. The dates may appear separately, so return an explicit end date even without a start date.
+Do not infer a boundary from the first or last visible entry. Resolve days under a clearly dated calendar header.
 Read times and dates only when clear from the schedule. Keep overnight end times as printed.
 Skip rows with ambiguous hours or days or unknown years for explicitly dated rows, and set
 uncertain true if rows were skipped. Never guess AM/PM. When a photo shows multiple workers

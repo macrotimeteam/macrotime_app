@@ -32,9 +32,9 @@ const orderIntent = (restaurant, items, slot, ...actions) => call("interpret_req
   restaurantOrder: { restaurant, items: items.map(name => ({ name, servings: 1 })), date: day, slot },
 });
 
-function harness(steps, webResult = onlineBurger) {
+function harness(steps, webResult = onlineBurger, { backgroundPlanning = false, per100g = nutrition } = {}) {
   const modelCalls = [], commits = [], restaurantCalls = [];
-  const handler = createCoachActions({ HttpsError, requireAuth: () => "owner", enforceRateLimit: async () => {},
+  const handler = createCoachActions({ HttpsError, backgroundPlanning, requireAuth: () => "owner", enforceRateLimit: async () => {},
     callGemini: async args => {
       modelCalls.push(structuredClone(args));
       return steps.shift() ?? finish;
@@ -43,7 +43,7 @@ function harness(steps, webResult = onlineBurger) {
       restaurantCalls.push([restaurant, item]);
       return typeof webResult === "function" ? webResult(item) : webResult;
     },
-    foodDatabase: { search: async () => [{ fdcId: 1, name: "Chicken", per100g: nutrition }] },
+    foodDatabase: { search: async () => [{ fdcId: 1, name: "Chicken", per100g }] },
     store: { cached: async () => null, context: async () => ({ goals, inventory: [], profile: null }),
       commit: async (...args) => { commits.push(args); return args[4]; } },
   });
@@ -184,7 +184,7 @@ test("Gemini web lookup accepts a source-grounded item from a restaurant outside
     } };
   } });
   const result = await lookup("Harbor Cafe", name, 20000);
-  assert.deepEqual(result.source, { name: "www.example.com", url: reference });
+  assert.deepEqual(result.source, { name: "www.example.com", url: reference, brand: "Harbor Cafe" });
   assert.deepEqual(result.nutrition, nutrition);
   const ungrounded = createRestaurantLookup({ callGemini: async () => ({ text: json }) });
   assert.equal(await ungrounded("Harbor Cafe", name, 20000), null);
@@ -259,4 +259,72 @@ test("planned portions lower the available budget and block generating over an o
   assert.equal(context.remainingGoalsByDate[day].remaining.calories, 1200);
   assert.deepEqual(context.remainingGoalsByDate[day].occupiedSlots, ["breakfast", "lunch"]);
   assert.match(JSON.stringify(api.modelCalls[2].contents.at(-1)), /already has food logged or planned/);
+});
+
+test("replanning a saved restaurant dinner restores a side without a card in the old draft", async () => {
+  const newMeal = { date: day, slot: "snack", time: "20:00", name: "Chicken bowl", serving: "1 bowl",
+    ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
+  const api = harness([call("search_foods", { queries: ["Chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [newMeal] })], onlineBurger, { backgroundPlanning: true });
+  const dinner = { slot: "dinner", time: "18:30" };
+  const oldCard = { ...recipe, ...dinner, id: "draft-burger", loggedEntryId: "saved-burger",
+    name: onlineBurger.name, serving: onlineBurger.serving, nutrition: onlineBurger.nutrition,
+    ingredients: [], instructions: [], source: onlineBurger.source };
+  const result = await api.run({ message: "Adjust the meal plan around the double double and animal fries",
+    current: { versionId: "old", plan: { schemaVersion: 1, meals: [oldCard] } }, planningMode: "free",
+    localMeals: [
+      row("saved-burger", { ...dinner, name: onlineBurger.name, serving: onlineBurger.serving, nutrition: onlineBurger.nutrition }),
+      row("saved-fries", { ...dinner, name: onlineFries.name, serving: onlineFries.serving,
+        nutrition: onlineFries.nutrition, savedSource: onlineFries.source }),
+      row("other-day", { ...dinner, date: "2026-12-01", name: onlineFries.name,
+        nutrition: onlineFries.nutrition, savedSource: onlineFries.source }),
+    ] });
+  assert.deepEqual(result.plan.meals.map(meal => [meal.slot, meal.loggedEntryId, meal.nutrition.calories]),
+    [["dinner", "saved-burger", 610], ["dinner", "saved-fries", 750], ["snack", undefined, 400]]);
+  assert.equal(result.plan.meals[1].source.estimated, true);
+  assert.equal(result.localChanges, undefined);
+  assert.deepEqual(api.restaurantCalls, []);
+});
+
+test("a request for closer protein rejects an over-budget draft and checks the replacement against saved food", async () => {
+  const original = { ...recipe, slot: "dinner", time: "19:30",
+    nutrition: { calories: 921, protein: 91.8, carbs: 120, fat: 10 } };
+  const tomorrow = { ...recipe, date: "2026-12-01", id: "tomorrow-plan" };
+  const item = grams => ({ date: day, slot: "dinner", time: "19:30", name: "Chicken with herbs",
+    serving: "1 serving", ingredients: [{ fdcId: 1, grams }], instructions: ["Cook the chicken with herbs."] });
+  const api = harness([
+    call("search_foods", { queries: ["Chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [item(750)] }),
+    call("replace_plan", { fullDay: false, meals: [item(420)] }),
+  ], onlineBurger, { per100g: { calories: 120, protein: 25, carbs: 0, fat: 2 } });
+  const output = await api.run({ message: "is this the closest you can get to my protein goals without going over my calories?",
+    current: { versionId: "old", plan: { schemaVersion: 1, meals: [original, tomorrow] } },
+    localMeals: [
+      row("burger", { slot: "lunch", name: onlineBurger.name, savedSource: onlineBurger.source, nutrition: onlineBurger.nutrition }),
+      row("fries", { slot: "lunch", name: onlineFries.name, savedSource: onlineFries.source, nutrition: onlineFries.nutrition }),
+    ] });
+  assert.match(JSON.stringify(api.modelCalls[2].contents.at(-1)), /exceeds the calorie limit/);
+  assert.equal(output.kind, "complete");
+  assert.match(output.message, /154 g of protein and 1,864 calories, 336 under/);
+  assert.deepEqual(output.plan.meals.filter(meal => meal.date === day).map(meal => meal.nutrition.calories), [610, 750, 504]);
+  assert.deepEqual(output.plan.meals.at(-1), tomorrow);
+  assert.deepEqual(output.localChanges, { upserts: [], deletes: [] });
+});
+
+test("Coach reports the exact overage when it cannot verify a protein plan under the cap", async () => {
+  const original = { ...recipe, slot: "dinner", time: "19:30",
+    nutrition: { calories: 921, protein: 91.8, carbs: 120, fat: 10 } };
+  const oversized = { date: day, slot: "dinner", time: "19:30", name: "Chicken with herbs",
+    serving: "1 serving", ingredients: [{ fdcId: 1, grams: 900 }], instructions: ["Cook the chicken with herbs."] };
+  const replace = call("replace_plan", { fullDay: false, meals: [oversized] });
+  const api = harness([
+    call("search_foods", { queries: ["Chicken"] }), replace, replace, replace,
+  ], onlineBurger, { per100g: { calories: 120, protein: 25, carbs: 0, fat: 2 } });
+  const output = await api.run({ message: "Get closer to my protein goal without going over calories",
+    current: { versionId: "old", plan: { schemaVersion: 1, meals: [original] } },
+    localMeals: [row("actual", { slot: "lunch", nutrition: { calories: 1360, protein: 49, carbs: 107, fat: 79 } })] });
+  assert.equal(output.kind, "conversation");
+  assert.equal(output.planChanged, false);
+  assert.match(output.message, /140.8 g of protein and 2,281 calories, 81 over/);
+  assert.match(output.message, /couldn’t verify a better version/);
 });

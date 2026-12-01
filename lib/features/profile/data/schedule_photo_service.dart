@@ -38,14 +38,44 @@ class SchedulePhotoEntry {
 class SchedulePhotoResult {
   const SchedulePhotoResult({
     required this.entries,
-    this.startDate,
-    this.endDate,
+    this.endDates = const {},
     this.uncertain = false,
   });
 
+  factory SchedulePhotoResult.merge(Iterable<SchedulePhotoResult> parts) {
+    final unique = <(DateTime?, int, int, String?), SchedulePhotoEntry>{};
+    final endDates = <DateTime>{};
+    var uncertain = false;
+    for (final part in parts) {
+      uncertain |= part.uncertain || part.entries.isEmpty;
+      endDates.addAll(part.endDates);
+      for (final entry in part.entries) {
+        final key =
+            (entry.date, entry.start, entry.end, entry.label?.toLowerCase());
+        final existing = unique[key];
+        unique[key] = existing == null
+            ? entry
+            : SchedulePhotoEntry(
+                start: entry.start,
+                end: entry.end,
+                date: entry.date,
+                label: existing.label,
+                weekdays: {...existing.weekdays, ...entry.weekdays},
+              );
+      }
+    }
+    return SchedulePhotoResult(
+      entries: unique.values.toList(),
+      endDates: endDates,
+      uncertain: uncertain || endDates.length > 1,
+    );
+  }
+
   final List<SchedulePhotoEntry> entries;
-  final DateTime? startDate, endDate;
+  final Set<DateTime> endDates;
   final bool uncertain;
+
+  DateTime? get endDate => endDates.length == 1 ? endDates.single : null;
 }
 
 class SchedulePhotoService {
@@ -53,14 +83,46 @@ class SchedulePhotoService {
 
   Future<SchedulePhotoResult?> import(
       ScheduleKind kind, ImageSource source) async {
-    final image = await ImagePicker().pickImage(
-      source: source,
-      maxWidth: 2800,
-      maxHeight: 2800,
-      imageQuality: 92,
-      requestFullMetadata: false,
-    );
-    if (image == null) return null;
+    const photoLimit = 8;
+    final picker = ImagePicker();
+    final List<XFile> images;
+    if (source == ImageSource.gallery) {
+      images = await picker.pickMultiImage(
+        limit: photoLimit,
+        maxWidth: 2800,
+        maxHeight: 2800,
+        imageQuality: 92,
+        requestFullMetadata: false,
+      );
+    } else {
+      final image = await picker.pickImage(
+        source: source,
+        maxWidth: 2800,
+        maxHeight: 2800,
+        imageQuality: 92,
+        requestFullMetadata: false,
+      );
+      images = [if (image != null) image];
+    }
+    if (images.isEmpty) return null;
+    if (images.length > photoLimit) {
+      throw const FormatException('Choose up to eight photos at a time.');
+    }
+    final scans = await Future.wait(images.map((image) async {
+      try {
+        return (result: await _readPhoto(kind, image), error: null);
+      } catch (error) {
+        return (result: null, error: error);
+      }
+    }));
+    if (scans.every((scan) => scan.result == null)) throw scans.first.error!;
+    return SchedulePhotoResult.merge([
+      for (final scan in scans)
+        scan.result ?? const SchedulePhotoResult(entries: [], uncertain: true),
+    ]);
+  }
+
+  Future<SchedulePhotoResult> _readPhoto(ScheduleKind kind, XFile image) async {
     if (await image.length() > 8 * 1024 * 1024) {
       throw const FormatException('Choose a schedule photo smaller than 8 MB.');
     }
@@ -90,8 +152,7 @@ class SchedulePhotoService {
         for (final row in result['entries'] as List)
           SchedulePhotoEntry.fromJson(Map<String, dynamic>.from(row as Map)),
       ],
-      startDate: planDate(result['startDate']),
-      endDate: planDate(result['endDate']),
+      endDates: {if (planDate(result['endDate']) case final end?) end},
       uncertain: result['uncertain'] == true,
     );
   }

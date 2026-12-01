@@ -66,6 +66,7 @@ class RestaurantTurn implements CoachTurnService {
           'instructions': [],
           'source': {
             'name': 'In-N-Out Burger',
+            'brand': 'In-N-Out Burger',
             'url': 'https://www.in-n-out.com/menu/nutrition-info'
           },
         }
@@ -93,7 +94,21 @@ void main() {
     expect(entry.nutritionPerServing.calories, 610);
     expect(entry.hour, 12);
     expect(entry.minute, 30);
+    final context = await mealLog.readContext({
+      'currentDate': entry.date.toIso8601String().split('T').first,
+      'message': 'Adjust the plan around lunch',
+    });
+    final logged = (context.context['localMeals'] as List).single as Map;
+    expect(logged['savedSource'], {
+      'name': 'In-N-Out Burger',
+      'brand': 'In-N-Out Burger',
+      'url': 'https://www.in-n-out.com/menu/nutrition-info',
+    });
     expect(find.byType(MealPreviewCard), findsOneWidget);
+    final brandLabel = tester.widget<Text>(find.text('In-N-Out Burger'));
+    final itemLabel = tester.widget<Text>(find.text('Double-Double'));
+    expect(brandLabel.style!.color, itemLabel.style!.color);
+    expect(brandLabel.style!.fontSize, lessThan(itemLabel.style!.fontSize!));
     await tester.tap(find.byType(MealPreviewCard));
     await tester.pumpAndSettle();
     expect(find.text('Nutrition Facts'), findsOneWidget);
