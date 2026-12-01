@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/core/widgets/food_icon.dart';
 import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/quick_add_food.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
@@ -606,7 +607,6 @@ class _FoodPickerState extends State<FoodPicker> {
   }
 
   Widget _foodTile(FoodRecord food) {
-    final online = food.source == 'open_food_facts';
     final database = switch (food.source) {
       'open_food_facts' => 'Open Food Facts',
       'usda_food_data_central' => 'USDA FoodData Central',
@@ -623,9 +623,10 @@ class _FoodPickerState extends State<FoodPicker> {
       child: ListTile(
         enabled: !_openingEntry,
         onTap: () => _log(selection),
-        leading: Icon(
-            online ? Icons.inventory_2_outlined : Icons.restaurant_rounded,
-            color: AppColors.sage),
+        leading: FoodIcon.named(food.name,
+            ingredients: food.type == 'packaged' ? const [] : food.ingredients,
+            packaged: food.type == 'packaged',
+            size: 42),
         title: Text(food.name),
         subtitle: Text([
           if (food.brand != null) food.brand!,

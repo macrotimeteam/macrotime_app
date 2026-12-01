@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/core/widgets/food_icon.dart';
 import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
 import 'package:macro_time/features/meal_log/models/daily_nutrition_summary.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
@@ -1256,6 +1257,10 @@ class _FoodCard extends StatelessWidget {
         : MaterialLocalizations.of(context)
             .formatTimeOfDay(TimeOfDay(hour: entry.hour!, minute: minute));
     final radius = BorderRadius.circular(13);
+    final recipe = entry.details;
+    final itemName = recipe != null && recipe.name == entry.foodName
+        ? recipe.itemName(recipe.brand)
+        : entry.foodName;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Material(
@@ -1271,6 +1276,16 @@ class _FoodCard extends StatelessWidget {
             padding: const EdgeInsets.only(left: 12, top: 6, bottom: 6),
             child: Row(
               children: [
+                FoodIcon.named(
+                  itemName,
+                  ingredients: [
+                    for (final ingredient in recipe?.ingredients ?? const [])
+                      ingredient.displayName ?? ingredient.name,
+                    if (recipe?.brand case final brand?) brand,
+                  ],
+                  size: 32,
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
+import 'package:macro_time/core/widgets/food_icon.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 
 class MealPreviewCard extends StatelessWidget {
@@ -12,6 +13,8 @@ class MealPreviewCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brand = meal.brand ?? orderBrand;
+    final name = meal.itemName(brand);
+    final largeText = MediaQuery.textScalerOf(context).scale(16.5) > 16.5 * 1.3;
     return Semantics(
       button: true,
       label: 'Review ${meal.slot}, ${meal.name}',
@@ -65,33 +68,41 @@ class MealPreviewCard extends StatelessWidget {
                             )),
                       ),
                     Row(children: [
+                      FoodIcon.named(name,
+                          ingredients: [
+                            for (final ingredient in meal.ingredients)
+                              ingredient.displayName ?? ingredient.name,
+                            if (brand != null) brand,
+                          ],
+                          size: 35),
+                      const SizedBox(width: 8),
                       Expanded(
-                          child: Text(meal.itemName(brand),
-                              maxLines:
-                                  MediaQuery.textScalerOf(context).scale(16.5) >
-                                          16.5 * 1.3
-                                      ? null
-                                      : 2,
-                              overflow:
-                                  MediaQuery.textScalerOf(context).scale(16.5) >
-                                          16.5 * 1.3
-                                      ? TextOverflow.visible
-                                      : TextOverflow.ellipsis,
-                              style: AppFonts.body.copyWith(
-                                  fontSize: 16.5,
-                                  height: 1.25,
-                                  fontWeight: FontWeight.w700))),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(name,
+                                maxLines: largeText ? null : 2,
+                                overflow: largeText
+                                    ? TextOverflow.visible
+                                    : TextOverflow.ellipsis,
+                                style: AppFonts.body.copyWith(
+                                    fontSize: 16.5,
+                                    height: 1.25,
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            Text(meal.nutrition.macroSummary,
+                                style: AppFonts.body.copyWith(
+                                    fontSize: 13,
+                                    height: 1.3,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.sage)),
+                          ],
+                        ),
+                      ),
                       const ExcludeSemantics(
                           child: Icon(Icons.chevron_right,
                               size: 18, color: AppColors.pine))
                     ]),
-                    const SizedBox(height: 4),
-                    Text(meal.nutrition.macroSummary,
-                        style: AppFonts.body.copyWith(
-                            fontSize: 13,
-                            height: 1.3,
-                            fontWeight: FontWeight.w500,
-                            color: AppColors.sage)),
                   ]),
             )),
       ),

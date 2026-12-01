@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
+import 'package:macro_time/core/widgets/food_icon.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
@@ -230,6 +231,13 @@ void main() {
     await tester.enterText(find.byType(TextField), 'salmon');
     await tester.pumpAndSettle(const Duration(milliseconds: 200));
     expect(find.text('Chicken Breast'), findsNothing);
+    final salmonResult = find.widgetWithText(ListTile, 'Salmon (Wild, Cooked)');
+    expect(
+        tester
+            .widget<FoodIcon>(find.descendant(
+                of: salmonResult, matching: find.byType(FoodIcon)))
+            .kind,
+        FoodIconKind.fish);
     await tap(tester, find.text('Salmon (Wild, Cooked)'));
     expect(find.text('Impact on daily targets'), findsOneWidget);
     expect(find.byKey(const ValueKey('meal-field-0')), findsNothing);
@@ -276,6 +284,13 @@ void main() {
     expect(find.text('Serving size 3.527 oz'), findsOneWidget);
     await tap(tester, find.text('Save meal'));
     final saved = (await repository.loadForDate(day)).single;
+    expect(
+        tester
+            .widget<FoodIcon>(find.descendant(
+                of: find.byKey(ValueKey(saved.id)),
+                matching: find.byType(FoodIcon)))
+            .kind,
+        FoodIconKind.fish);
     expect(saved.foodName, 'Salmon (Wild, Cooked)');
     expect(saved.hour, 7);
     expect(saved.servings, 2);

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/core/widgets/food_icon.dart';
 import 'package:macro_time/features/meal_log/presentation/food_picker.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
@@ -110,13 +111,22 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                food.name,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+              Row(children: [
+                FoodIcon.named(food.name,
+                    ingredients:
+                        food.type == 'packaged' ? const [] : food.ingredients,
+                    packaged: food.type == 'packaged'),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    food.name,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ),
-              ),
+              ]),
               const SizedBox(height: 6),
               Text(
                 '${food.servingSize} ${food.servingUnit} • ${food.type}',

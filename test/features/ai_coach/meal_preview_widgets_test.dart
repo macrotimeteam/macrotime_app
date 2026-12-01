@@ -17,6 +17,7 @@ import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.da
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
 import 'package:macro_time/core/widgets/nutrition_facts_panel.dart';
+import 'package:macro_time/core/widgets/food_icon.dart';
 import '../../support/load_app_fonts.dart';
 import 'coach_test.dart' show FakeClient;
 import 'meal_plan_controller_test.dart' show FakeMealPlans;
@@ -105,6 +106,8 @@ void main() {
       'url': 'https://www.in-n-out.com/menu/nutrition-info',
     });
     expect(find.byType(MealPreviewCard), findsOneWidget);
+    expect(tester.widget<FoodIcon>(find.byType(FoodIcon)).kind,
+        FoodIconKind.burger);
     final brandLabel = tester.widget<Text>(find.text('In-N-Out Burger'));
     final itemLabel = tester.widget<Text>(find.text('Double-Double'));
     expect(brandLabel.style!.color, itemLabel.style!.color);
@@ -191,6 +194,14 @@ void main() {
         find.descendant(of: review, matching: find.byType(MealPreviewCard)));
     expect(cards.map((card) => card.meal.name),
         ['Double-Double', 'Animal Style Fries', 'Greek Yogurt Bowl']);
+    final friesCard =
+        find.widgetWithText(MealPreviewCard, 'Animal Style Fries');
+    expect(
+        tester
+            .widget<FoodIcon>(
+                find.descendant(of: friesCard, matching: find.byType(FoodIcon)))
+            .kind,
+        FoodIconKind.fries);
     expect(cards.take(2).map((card) => card.meal.nutrition['calories']),
         [610, 750]);
     expect(find.text('Animal Style Fries'), findsOneWidget);

@@ -122,6 +122,7 @@ void main() {
       (tester) async {
     final auth = _FakeAuth();
     await tester.pumpWidget(MacroTimeApp(home: SignInScreen(auth: auth)));
+    await tester.pumpAndSettle();
     Future<void> tap(String label) async {
       final button = find.text(label);
       await tester.ensureVisible(button);
@@ -129,6 +130,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    expect(find.byType(TextField), findsNothing);
+    await tap('Continue with email');
     await tester.enterText(find.byType(TextField).first, 'test@example.com');
     await tester.enterText(find.byType(TextField).last, 'test-password');
     await tap('Sign in');
