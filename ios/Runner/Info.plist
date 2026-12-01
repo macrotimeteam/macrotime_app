@@ -42,13 +42,13 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>MacroTime uses the camera to identify foods and scan product barcodes.</string>
+	<string>MacroTime uses the camera to scan foods, barcodes, and work or school schedules.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>MacroTime uses Apple Health data, with your permission, to personalize nutrition goals and provide activity-aware recommendations.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>MacroTime may save health and nutrition data to Apple Health, with your permission, when Apple Health syncing is enabled.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>MacroTime can use a selected food photo to estimate its nutrition.</string>
+	<string>MacroTime uses selected photos to estimate food nutrition or read a work or school schedule.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>
