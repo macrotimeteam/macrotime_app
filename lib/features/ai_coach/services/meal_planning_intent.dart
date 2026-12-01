@@ -53,9 +53,11 @@ bool isMealPlanningRequest(String input) {
 /// Immediate choice for an unambiguous new draft. Other requests still go
 /// through Coach's semantic interpretation, including edits to active meals.
 bool isClearNewPlanRequest(String input, {required bool hasCurrentPlan}) {
-  if (isMealPlanningRequest(input)) return true;
   final text =
       input.toLowerCase().replaceAll(RegExp(r"[^a-z0-9\s]"), ' ').trim();
+  if (RegExp(r'\b(?:i|we) (?:just |actually )?(?:ate|had|ordered)\b')
+      .hasMatch(text)) return false;
+  if (isMealPlanningRequest(input)) return true;
   if (RegExp(r'\b(?:do not|don t|dont|never|stop)\s+(?:plan|make|create|generate)\b')
           .hasMatch(text) ||
       RegExp(r'^(?:what|how|why|is|are|does|should|would)\b').hasMatch(text)) {

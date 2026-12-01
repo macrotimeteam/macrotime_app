@@ -5,7 +5,7 @@ final _foodWord = RegExp(
   r'rice|pasta|noodles?|ramen|spaghetti|pizza|sandwich|burger|burrito|tacos?|'
   r'soup|salad|fries|potato(?:es)?|sushi|bread|toast|bagel|cheese|beans|lentils|'
   r'cereal|oats?|oatmeal|granola|muffin|cookie|waffles?|pancakes?|'
-  r'apple|banana|orange|mango|persimmons?|berries|strawberries|avocado|broccoli|'
+  r'apple|banana|orange|mango|pear|peach|plum|persimmons?|berries|strawberries|avocado|broccoli|'
   r'tomato|carrot|nuts?|pretzels?|crackers?|chips|popcorn)\b',
   caseSensitive: false,
 );
@@ -138,3 +138,53 @@ String? photoFoodLabel(Iterable<String> labels) => labels
     .where(
         (label) => _foodWord.hasMatch(label) && !_sceneObject.hasMatch(label))
     .firstOrNull;
+
+const _wholeFruitNames = {
+  'apple',
+  'banana',
+  'orange',
+  'mango',
+  'pear',
+  'peach',
+  'plum',
+  'persimmon',
+  'avocado',
+};
+
+const _fruitQualifiers = {
+  'a',
+  'an',
+  'one',
+  '1',
+  'raw',
+  'fresh',
+  'whole',
+  'small',
+  'medium',
+  'large',
+  'red',
+  'green',
+  'yellow',
+  'gala',
+  'fuji',
+  'granny',
+  'smith',
+  'honeycrisp',
+  'fuyu',
+  'japanese',
+  'fruit',
+  'with',
+  'skin',
+};
+
+/// A fruit token is only sufficient when the other words describe the fruit.
+String? wholeFruitName(String value) {
+  final words = RegExp(r'[a-z0-9]+')
+      .allMatches(value.toLowerCase())
+      .map((word) => word[0]!)
+      .where((word) => !_fruitQualifiers.contains(word))
+      .toList();
+  return words.length == 1 && _wholeFruitNames.contains(words.single)
+      ? words.single
+      : null;
+}

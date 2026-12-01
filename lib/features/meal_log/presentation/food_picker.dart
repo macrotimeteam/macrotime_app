@@ -6,6 +6,8 @@ import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/quick_add_food.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
+import 'package:macro_time/features/meal_log/services/food_search_ranking.dart';
+import 'package:macro_time/features/profile/data/food_data_central.dart';
 import 'package:macro_time/features/profile/data/food_repository.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_converter.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_service.dart';
@@ -29,7 +31,6 @@ class FoodPicker extends StatefulWidget {
   const FoodPicker({
     super.key,
     required this.repository,
-    required this.loadSavedFoods,
     required this.onLog,
     this.hour,
     this.calories,
@@ -37,18 +38,17 @@ class FoodPicker extends StatefulWidget {
     this.searchPublicFoods,
     this.findBarcode,
     this.onSaveDirect,
-    this.startInQuickAdd = false,
+    this.quickAdd = false,
     this.destinationControl,
     this.onLogMultiple,
   });
 
   final FoodRepository repository;
-  final Future<void> Function() loadSavedFoods;
   final Future<bool?> Function(FoodLogSelection?) onLog;
   final Future<void> Function(FoodLogSelection)? onSaveDirect;
   final Future<Map<String, dynamic>?> Function(String)? findBarcode;
   final int? hour;
-  final bool startInQuickAdd;
+  final bool quickAdd;
   final Widget? destinationControl;
   final Future<bool?> Function()? onLogMultiple;
   final double? calories;
@@ -64,9 +64,11 @@ class _FoodPickerState extends State<FoodPicker> {
   final _libraryFilter = TextEditingController();
   final _database = OpenFoodFactsService();
   final _converter = OpenFoodFactsConverter();
-  late _Mode _mode = widget.startInQuickAdd ? _Mode.quick : _Mode.search;
+  _Mode _mode = _Mode.search;
   List<FoodRecord> _saved = [];
   List<FoodRecord> _public = [];
+  Map<String, int> _publicPopularity = {};
+  FoodDataCentral? _referenceFoods;
   Timer? _debounce;
   Timer? _onlineDebounce;
   DateTime? _lastOnlineSearch;
@@ -92,19 +94,16 @@ class _FoodPickerState extends State<FoodPicker> {
   @override
   void initState() {
     super.initState();
-    unawaited(_loadSaved());
+    unawaited(_searchSaved());
+    unawaited(_loadReferenceFoods());
   }
 
-  Future<void> _loadSaved() async {
+  Future<void> _loadReferenceFoods() async {
     try {
-      await widget.loadSavedFoods();
-      if (mounted) await _searchSaved();
+      final catalog = await FoodDataCentral.load();
+      if (mounted) setState(() => _referenceFoods = catalog);
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _savedFailed = true;
-        _loadingSaved = false;
-      });
+      // Saved foods and live search still work when the asset cannot load.
     }
   }
 
@@ -152,6 +151,7 @@ class _FoodPickerState extends State<FoodPicker> {
         _onlineFailed = false;
         _submitted = null;
         _public = [];
+        _publicPopularity = {};
       }
     });
     _debounce = Timer(const Duration(milliseconds: 180), _searchSaved);
@@ -192,6 +192,7 @@ class _FoodPickerState extends State<FoodPicker> {
       final raw = await search(query);
       final seen = <String>{};
       final matches = <FoodRecord>[];
+      final popularity = <String, int>{};
       for (final product in raw) {
         final food = _converter.convertProduct(product);
         if (food == null ||
@@ -201,9 +202,14 @@ class _FoodPickerState extends State<FoodPicker> {
           continue;
         }
         matches.add(food);
+        popularity[food.id] =
+            int.tryParse(product['unique_scans_n'].toString()) ?? 0;
       }
       if (!mounted || request != _onlineRequest) return;
-      setState(() => _public = matches);
+      setState(() {
+        _public = matches;
+        _publicPopularity = popularity;
+      });
     } catch (_) {
       if (!mounted || request != _onlineRequest) return;
       setState(() => _onlineFailed = true);
@@ -316,7 +322,7 @@ class _FoodPickerState extends State<FoodPicker> {
         backgroundColor: AppColors.ivory,
         appBar: AppBar(
           backgroundColor: AppColors.ivory,
-          title: const Text('Add food'),
+          title: Text(widget.quickAdd ? 'Quick Add' : 'Add food'),
           actions: [
             if (widget.destinationControl case final control?)
               IgnorePointer(ignoring: _openingEntry, child: control)
@@ -477,19 +483,59 @@ class _FoodPickerState extends State<FoodPicker> {
   }
 
   Widget _catalog({required bool library}) {
-    final localBarcodes = _loadingSaved || _savedFailed
-        ? const <String>{}
-        : _saved.map((food) => food.barcode).nonNulls.toSet();
     final local = _loadingSaved || _savedFailed ? const <FoodRecord>[] : _saved;
-    final matches = [
-      ...local,
-      if (!library)
-        ..._public.where((food) => !localBarcodes.contains(food.barcode)),
-    ];
-    final hasQuery = _query.text.trim().isNotEmpty;
+    final query = _query.text.trim();
+    final hasQuery = query.isNotEmpty;
+    final matches = library
+        ? local
+        : hasQuery
+            ? rankFoodSearch(
+                query,
+                [
+                  ...?_referenceFoods?.foods,
+                  ...local,
+                  ..._public,
+                ],
+                _publicPopularity)
+            : _referenceFoods?.recommended ?? const <FoodRecord>[];
+    final showSearchFirst = widget.quickAdd && !library;
+    final searchBar = Material(
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: library ? _libraryFilter : _query,
+                onChanged: _filterSaved,
+                onSubmitted: library ? null : (_) => _searchOnline(),
+                textInputAction:
+                    library ? TextInputAction.done : TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText:
+                      library ? 'Filter saved foods' : 'Food name or brand',
+                  prefixIcon: Icon(library ? Icons.filter_list : Icons.search),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+            if (!library)
+              FilledButton(
+                onPressed: _searching || _query.text.trim().length < 2
+                    ? null
+                    : _searchOnline,
+                child: const Text('Find'),
+              ),
+          ],
+        ),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (showSearchFirst) searchBar,
         Expanded(
           child: ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -517,8 +563,7 @@ class _FoodPickerState extends State<FoodPicker> {
                 ),
               if (_loadingSaved || (!library && _searching))
                 const LinearProgressIndicator(),
-              for (final food in matches)
-                _foodTile(food, online: !library && _public.contains(food)),
+              for (final food in matches) _foodTile(food),
               if (_savedFailed)
                 Align(
                   alignment: Alignment.centerLeft,
@@ -548,53 +593,22 @@ class _FoodPickerState extends State<FoodPicker> {
             ],
           ),
         ),
-        Material(
-          color: Colors.white,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: library ? _libraryFilter : _query,
-                    onChanged: _filterSaved,
-                    onSubmitted: library ? null : (_) => _searchOnline(),
-                    textInputAction:
-                        library ? TextInputAction.done : TextInputAction.search,
-                    decoration: InputDecoration(
-                      hintText:
-                          library ? 'Filter saved foods' : 'Food name or brand',
-                      prefixIcon:
-                          Icon(library ? Icons.filter_list : Icons.search),
-                      border: const OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                if (!library)
-                  FilledButton(
-                    onPressed: _searching || _query.text.trim().length < 2
-                        ? null
-                        : _searchOnline,
-                    child: const Text('Find'),
-                  ),
-              ],
-            ),
-          ),
-        ),
+        if (!showSearchFirst) searchBar,
       ],
     );
   }
 
-  Widget _foodTile(FoodRecord food, {bool online = false}) {
+  Widget _foodTile(FoodRecord food) {
+    final online = food.source == 'open_food_facts';
+    final database = switch (food.source) {
+      'open_food_facts' => 'Open Food Facts',
+      'usda_food_data_central' => 'USDA FoodData Central',
+      _ => null,
+    };
     final selection = FoodLogSelection(food,
-        reviewNote: online
-            ? nutritionReviewNote(
-                'Open Food Facts. Check the product and serving size.',
-                food.calories,
-                food.protein,
-                food.carbs,
-                food.fat)
+        reviewNote: database != null
+            ? nutritionReviewNote('$database. Check the serving size.',
+                food.calories, food.protein, food.carbs, food.fat)
             : null);
     return Card(
       color: Colors.white,
@@ -608,6 +622,7 @@ class _FoodPickerState extends State<FoodPicker> {
         title: Text(food.name),
         subtitle: Text([
           if (food.brand != null) food.brand!,
+          if (database != null) database,
           '${food.servingSize} ${food.servingUnit}',
           if (food.calories != null) '${food.calories!.round()} kcal',
           if (food.protein != null) '${food.protein!.toStringAsFixed(1)}P',

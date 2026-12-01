@@ -3,6 +3,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/services/photo_food_text.dart';
+import 'package:macro_time/features/meal_log/services/gemini_meal_photo.dart';
+import 'package:macro_time/features/profile/data/food_data_central.dart';
 
 class FoodLogSelection {
   const FoodLogSelection(this.food, {this.servingLabel, this.reviewNote});
@@ -28,11 +30,17 @@ class FoodLogSelection {
 }
 
 class PhotoEvidence {
-  const PhotoEvidence(this.lines, this.labels, {this.image});
+  const PhotoEvidence(this.lines, this.labels, {this.image, this.cloudPhoto});
 
   final List<String> lines;
   final List<String> labels;
   final Uint8List? image;
+  final Uint8List? cloudPhoto;
+
+  String? wholeFruitHint(String context) {
+    if (context.trim().isNotEmpty) return wholeFruitName(context);
+    return wholeFruitName(foodText.itemLine ?? photoFoodLabel(labels) ?? '');
+  }
 
   PhotoFoodText get foodText => PhotoFoodText(lines);
   String get productQuery =>
@@ -40,10 +48,13 @@ class PhotoEvidence {
 }
 
 class FoodPhotoService {
-  FoodPhotoService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
+  FoodPhotoService({ImagePicker? picker, GeminiMealPhoto? gemini})
+      : _picker = picker ?? ImagePicker(),
+        _gemini = gemini ?? GeminiMealPhoto();
 
   static const _channel = MethodChannel('macrotime/food_vision');
   final ImagePicker _picker;
+  final GeminiMealPhoto _gemini;
 
   Future<PhotoEvidence?> capture({
     bool classify = false,
@@ -74,6 +85,7 @@ class FoodPhotoService {
       List<String>.from(values['lines'] ?? const []),
       List<String>.from(values['labels'] ?? const []),
       image: classify ? bytes : null,
+      cloudPhoto: values['cloudPhoto'] as Uint8List?,
     );
   }
 
@@ -82,11 +94,23 @@ class FoodPhotoService {
     final label = evidence.foodText;
     final visual = photoFoodLabel(evidence.labels);
     final described = PhotoFoodText([context]);
-    final identity = context.isNotEmpty
-        ? described
-        : label.searchName != null
-            ? label
-            : PhotoFoodText([if (visual == 'persimmon') 'persimmon']);
+    final identity = context.isNotEmpty ? described : label;
+    if (evidence.cloudPhoto case final cloudPhoto?) {
+      try {
+        final response = await _gemini.analyze(
+          cloudPhoto,
+          description: described.lines.firstOrNull ?? context,
+          label: label.itemLine ?? '',
+          modifiers: label.modifiers.join(', '),
+        );
+        if (response['confidence'] == 'high') {
+          final result = _parseEstimate(response, evidence, context, identity);
+          if (result != null) return result;
+        }
+      } catch (_) {
+        // Continue on device when Gemini or app attestation is unavailable.
+      }
+    }
     final estimate = await _channel.invokeMapMethod<String, dynamic>(
       'estimate',
       {
@@ -98,7 +122,17 @@ class FoodPhotoService {
         if (evidence.image != null) 'photo': evidence.image,
       },
     );
-    if (estimate == null) return null;
+    return estimate == null
+        ? null
+        : _parseEstimate(estimate, evidence, context, identity);
+  }
+
+  FoodLogSelection? _parseEstimate(
+    Map<String, dynamic> estimate,
+    PhotoEvidence evidence,
+    String context,
+    PhotoFoodText identity,
+  ) {
     String readText(String key) => (estimate[key] as String? ?? '').trim();
     double? readNumber(String key) {
       final value = estimate[key];
@@ -113,7 +147,9 @@ class FoodPhotoService {
     final protein = readNumber('protein');
     final carbs = readNumber('carbs');
     final fat = readNumber('fat');
+    final wholeFruit = evidence.wholeFruitHint(context);
     if (name.isEmpty ||
+        (wholeFruit != null && wholeFruitName(name) != wholeFruit) ||
         !identity.matchesName(name) ||
         identity.contradictsMilk(name) ||
         portion.isEmpty ||
@@ -121,13 +157,13 @@ class FoodPhotoService {
         protein == null ||
         carbs == null ||
         fat == null ||
-        calories <= 0) {
+        (calories == 0 && protein + carbs + fat > 0)) {
       return null;
     }
     return FoodLogSelection(
       FoodRecord(
         id: 'meal-photo',
-        name: context.isEmpty ? label.describeEstimate(name) : name,
+        name: context.isEmpty ? evidence.foodText.describeEstimate(name) : name,
         type: 'generic',
         servingSize: 1,
         servingUnit: 'serving',
@@ -152,8 +188,8 @@ class FoodPhotoService {
 
 /// Uses a typical portion for recognizable whole food or a plain coffee order
 /// when the on-device model is unavailable or cannot provide a usable result.
-FoodLogSelection? referencePhotoEstimate(
-    PhotoEvidence evidence, String context) {
+Future<FoodLogSelection?> referencePhotoEstimate(
+    PhotoEvidence evidence, String context) async {
   final label = evidence.foodText;
   final described = PhotoFoodText([context]);
   final item =
@@ -164,18 +200,15 @@ FoodLogSelection? referencePhotoEstimate(
     return null;
   }
 
-  final serving = switch (item.toLowerCase()) {
-    final fruit when _wholePersimmon.hasMatch(fruit) =>
-      // USDA FoodData Central 169941, scaled to one typical 168 g fruit.
-      ('Persimmon', '1 fruit (about 168 g)', 118.0, 1.0, 31.2, 0.3),
-    final order
-        when _plainIcedAmericano.hasMatch(order) &&
-            !_coffeeAddIn.hasMatch(order) &&
-            !label.lines
-                .any((line) => _coffeeAddIn.hasMatch(line.toLowerCase())) =>
-      _icedAmericanoPortion(order, label.itemLine),
-    _ => null,
-  };
+  final fruit = evidence.wholeFruitHint(context);
+  final serving = fruit != null
+      ? await _wholeFruitPortion(fruit)
+      : _plainIcedAmericano.hasMatch(item.toLowerCase()) &&
+              !_coffeeAddIn.hasMatch(item.toLowerCase()) &&
+              !label.lines
+                  .any((line) => _coffeeAddIn.hasMatch(line.toLowerCase()))
+          ? _icedAmericanoPortion(item, label.itemLine)
+          : null;
   if (serving == null) return null;
   final (name, portion, calories, protein, carbs, fat) = serving;
 
@@ -198,8 +231,26 @@ FoodLogSelection? referencePhotoEstimate(
   );
 }
 
-final _wholePersimmon = RegExp(
-    r'^(?:(?:1|one|a)\s+)?(?:(?:raw|fresh|fuyu|japanese)\s+)*persimmon$');
+Future<(String, String, double, double, double, double)?> _wholeFruitPortion(
+    String name) async {
+  final catalog = await FoodDataCentral.load();
+  final grams = catalog.wholeFruitGrams[name];
+  final food = catalog.foods
+      .where((food) => food.name.toLowerCase() == name)
+      .firstOrNull;
+  if (grams == null || food == null) return null;
+  double scale(double value, int places) =>
+      double.parse((value * grams / food.servingSize).toStringAsFixed(places));
+  return (
+    food.name,
+    '1 fruit (about ${grams.round()} g)',
+    scale(food.calories!, 0),
+    scale(food.protein!, 1),
+    scale(food.carbs!, 1),
+    scale(food.fat!, 1)
+  );
+}
+
 final _plainIcedAmericano = RegExp(
     r'^(?:(?:venti|grande|tall) )?(?:plain )?iced americano(?: (?:venti|grande|tall))?(?: from [a-z -]+)?$');
 final _coffeeSize = RegExp(r'\b(?:venti|grande|tall)\b', caseSensitive: false);

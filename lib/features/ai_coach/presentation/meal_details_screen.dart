@@ -1,9 +1,11 @@
+import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
+import 'package:macro_time/features/meal_log/presentation/meal_nutrition_summary_card.dart';
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
-import 'package:macro_time/features/ai_coach/widgets/nutrition_facts_panel.dart';
+import 'package:macro_time/core/widgets/nutrition_facts_panel.dart';
 
 class MealDetailsScreen extends StatelessWidget {
   const MealDetailsScreen({super.key, required this.meal});
@@ -31,6 +33,50 @@ class MealDetailsScreen extends StatelessWidget {
                 minute: int.parse(meal.time!.split(':')[1]))
             .format(context);
     final nutrition = meal.nutrition;
+    if (meal.source case final source?) {
+      return Scaffold(
+        backgroundColor: AppColors.ivory,
+        appBar: AppBar(title: const Text('Meal details')),
+        body: SafeArea(
+          top: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+            children: [
+              MealNutritionSummaryCard(
+                  name: meal.name,
+                  nutrition: NutritionValues(
+                    calories: nutrition['calories']!,
+                    protein: nutrition['protein']!,
+                    fat: nutrition['fat']!,
+                    carbs: nutrition['carbs']!,
+                  )),
+              const SizedBox(height: 12),
+              _surface(Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                        [meal.slot.toUpperCase(), if (time != null) time]
+                            .join(' · '),
+                        style: AppFonts.body.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.pine)),
+                    if (meal.date != null)
+                      Text(MaterialLocalizations.of(context)
+                          .formatFullDate(meal.date!)),
+                    const SizedBox(height: 6),
+                    Text('Serving: ${meal.serving}'),
+                    Text('Nutrition source: ${source.name}'),
+                  ])),
+              const SizedBox(height: 16),
+              NutritionFactsPanel(
+                  nutrition: nutrition.values,
+                  serving: meal.serving,
+                  showMissingAsZero: true),
+            ],
+          ),
+        ),
+      );
+    }
     final metrics = [
       ('Calories', numberLabel(nutrition['calories']!), 'cal'),
       ('Protein', numberLabel(nutrition['protein']!), 'g'),
@@ -151,7 +197,11 @@ class MealDetailsScreen extends StatelessWidget {
                       ])),
                   const SizedBox(height: 18),
                   NutritionFactsPanel(
-                      nutrition: nutrition, serving: meal.serving),
+                    nutrition: nutrition.values,
+                    serving: meal.serving,
+                    servingsDescription: '1 serving per recipe',
+                    sourceNote: 'Estimated from food database values.',
+                  ),
                 ])));
   }
 }

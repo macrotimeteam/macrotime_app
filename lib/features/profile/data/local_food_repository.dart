@@ -23,10 +23,41 @@ class LocalFoodRepository implements FoodRepository {
         Map<String, dynamic>.from(item as Map),
       );
 
-      foods[food.id] = food;
+      if (!_isOriginalSample(food)) foods[food.id] = food;
     }
 
     return foods;
+  }
+
+  bool _isOriginalSample(FoodRecord food) {
+    if (food.source != 'manual' ||
+        food.type != 'generic' ||
+        food.verificationStatus != 'unverified' ||
+        food.servingSize != 100 ||
+        food.servingUnit != 'g' ||
+        food.servingsPerContainer != 1 ||
+        food.preparationState != 'cooked' ||
+        food.brand != null ||
+        food.barcode != null ||
+        food.skinOn != null ||
+        food.boneIn != null ||
+        food.ingredients.isNotEmpty ||
+        food.allergens.isNotEmpty) {
+      return false;
+    }
+    return switch ((
+      food.id,
+      food.name,
+      food.calories,
+      food.protein,
+      food.carbs,
+      food.fat
+    )) {
+      ('chicken1', 'Chicken Breast', 165, 31, 0, 3.6) => true,
+      ('salmon1', 'Salmon', 208, 20.4, 0, 13.4) => true,
+      ('rice1', 'White Rice', 130, 2.7, 28, 0.3) => true,
+      _ => false,
+    };
   }
 
   Future<void> storeFoods(Map<String, FoodRecord> foods) async {

@@ -1,3 +1,6 @@
+import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
+import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
+import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
 import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
@@ -27,6 +30,8 @@ class AiCoachScreen extends StatefulWidget {
 
 class _AiCoachScreenState extends State<AiCoachScreen> {
   late final CoachController _coach;
+  late final CoachMealLog _mealLog;
+  String? _savedPlanId;
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final _inputFocus = FocusNode();
@@ -77,16 +82,18 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
   @override
   void initState() {
     super.initState();
+    _mealLog = CoachMealLog();
     _coach = widget.controller ??
         CoachController(FirebaseCoachClient(),
-            turnService: FirebaseCoachTurnService());
+            turnService: FirebaseCoachTurnService(), mealLog: _mealLog);
     _coach.addListener(_updated);
   }
 
   Future<void> _savePlan() async {
     final plan = _coach.currentPlan;
-    if (plan == null || _saving) return;
-    final destination = widget.reviewedPlanDestination;
+    if (plan == null || _saving || plan.id == _savedPlanId) return;
+    final destination = widget.reviewedPlanDestination ??
+        (widget.controller == null ? _mealLog : null);
     if (destination == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text(
@@ -96,6 +103,11 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     setState(() => _saving = true);
     try {
       await destination.saveReviewedPlan(plan);
+      if (mounted) {
+        setState(() => _savedPlanId = plan.id);
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Meal plan saved to Meal Log.')));
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -214,7 +226,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                 Text(
                                     'Coach uses your signed-in MacroTime session.'),
                               ])),
-                    for (final message in _coach.messages)
+                    for (final message in _coach.messages) ...[
                       Padding(
                           key: ValueKey(message.id),
                           padding: const EdgeInsets.only(bottom: 16),
@@ -227,10 +239,14 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                       ? message.text
                                       : null,
                                   onMealSelected: _coach.focusMeal,
-                                  showActions: message.plan!.id ==
-                                      _coach.currentPlan?.id,
-                                  onSave:
-                                      _coach.busy || _saving ? null : _savePlan)
+                                  showActions: message.plan!.id == _coach.currentPlan?.id &&
+                                      message.plan!.meals.any(
+                                          (meal) => meal.loggedEntryId == null),
+                                  onSave: _coach.busy ||
+                                          _saving ||
+                                          message.plan!.id == _savedPlanId
+                                      ? null
+                                      : _savePlan)
                               : Align(
                                   alignment: message.role == CoachRole.user
                                       ? Alignment.centerRight
@@ -246,8 +262,7 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                           borderRadius:
                                               BorderRadius.circular(18)),
                                       child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
+                                          crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
                                             if (message.text.isNotEmpty)
                                               if (message.role ==
@@ -321,6 +336,17 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                                     CoachMessageState.failed)
                                               const Text('Response incomplete'),
                                           ])))),
+                      for (final meal in message.loggedMeals)
+                        MealPreviewCard(
+                            meal: meal,
+                            onTap: () {
+                              FocusScope.of(context).unfocus();
+                              Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          MealDetailsScreen(meal: meal)));
+                            }),
+                    ],
                     if (_coach.error != null)
                       Semantics(
                           liveRegion: true,

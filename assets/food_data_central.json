@@ -1,0 +1,575 @@
+{
+  "source": "https://fdc.nal.usda.gov/download-datasets/",
+  "dataset": "USDA FoodData Central SR Legacy, April 2018",
+  "foods": [
+    {
+      "fdcId": 171477,
+      "name": "Chicken Breast",
+      "description": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
+      "fat": 3.57,
+      "carbs": 0.0,
+      "calories": 165.0,
+      "protein": 31.02,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 140.0,
+          "description": "chopped or diced"
+        },
+        "count": {
+          "grams": 172.0,
+          "description": "boneless, skinless breast"
+        }
+      }
+    },
+    {
+      "fdcId": 170894,
+      "name": "Plain Nonfat Greek Yogurt",
+      "description": "Yogurt, Greek, plain, nonfat (Includes foods for USDA's Food Distribution Program)",
+      "protein": 10.19,
+      "fat": 0.39,
+      "carbs": 3.6,
+      "calories": 59.0,
+      "recommended": true,
+      "servingMeasures": {
+        "count": {
+          "grams": 170.0,
+          "description": "container"
+        }
+      }
+    },
+    {
+      "fdcId": 173424,
+      "name": "Hard-Boiled Egg",
+      "description": "Egg, whole, cooked, hard-boiled",
+      "calories": 155.0,
+      "protein": 12.58,
+      "fat": 10.61,
+      "carbs": 1.12,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 136.0,
+          "description": "chopped"
+        },
+        "count": {
+          "grams": 50.0,
+          "description": "large egg"
+        }
+      }
+    },
+    {
+      "fdcId": 169705,
+      "name": "Oats",
+      "description": "Oats (Includes foods for USDA's Food Distribution Program)",
+      "protein": 16.89,
+      "fat": 6.9,
+      "carbs": 66.27,
+      "calories": 389.0,
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 156.0,
+          "description": ""
+        }
+      }
+    },
+    {
+      "fdcId": 170379,
+      "name": "Broccoli",
+      "description": "Broccoli, raw",
+      "carbs": 6.64,
+      "calories": 34.0,
+      "fat": 0.37,
+      "protein": 2.82,
+      "preparationState": "raw",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 91.0,
+          "description": "chopped"
+        }
+      }
+    },
+    {
+      "fdcId": 173944,
+      "name": "Banana",
+      "description": "Bananas, raw",
+      "carbs": 22.84,
+      "calories": 89.0,
+      "protein": 1.09,
+      "fat": 0.33,
+      "preparationState": "raw",
+      "recommended": true,
+      "photoPortionGrams": 118,
+      "servingMeasures": {
+        "cups": {
+          "grams": 150.0,
+          "description": "sliced"
+        },
+        "count": {
+          "grams": 118.0,
+          "description": "medium banana"
+        }
+      }
+    },
+    {
+      "fdcId": 171688,
+      "name": "Apple",
+      "description": "Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)",
+      "carbs": 13.81,
+      "calories": 52.0,
+      "fat": 0.17,
+      "protein": 0.26,
+      "preparationState": "raw",
+      "recommended": true,
+      "photoPortionGrams": 182,
+      "servingMeasures": {
+        "cups": {
+          "grams": 125.0,
+          "description": "quartered or chopped"
+        },
+        "count": {
+          "grams": 182.0,
+          "description": "medium apple"
+        }
+      }
+    },
+    {
+      "fdcId": 168462,
+      "name": "Spinach",
+      "description": "Spinach, raw",
+      "protein": 2.86,
+      "fat": 0.39,
+      "carbs": 3.63,
+      "calories": 23.0,
+      "preparationState": "raw",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 30.0,
+          "description": ""
+        }
+      }
+    },
+    {
+      "fdcId": 172421,
+      "name": "Lentils",
+      "description": "Lentils, mature seeds, cooked, boiled, without salt",
+      "carbs": 20.13,
+      "calories": 116.0,
+      "protein": 9.02,
+      "fat": 0.38,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 198.0,
+          "description": ""
+        }
+      }
+    },
+    {
+      "fdcId": 171998,
+      "name": "Salmon (Wild, Cooked)",
+      "description": "Fish, salmon, Atlantic, wild, cooked, dry heat",
+      "protein": 25.44,
+      "fat": 8.13,
+      "carbs": 0.0,
+      "calories": 182.0,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "count": {
+          "grams": 308.0,
+          "description": "fillet"
+        }
+      }
+    },
+    {
+      "fdcId": 168878,
+      "name": "White Rice (Cooked)",
+      "description": "Rice, white, long-grain, regular, enriched, cooked",
+      "protein": 2.69,
+      "fat": 0.28,
+      "carbs": 28.17,
+      "calories": 130.0,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 158.0,
+          "description": ""
+        }
+      }
+    },
+    {
+      "fdcId": 171705,
+      "name": "Avocado",
+      "description": "Avocados, raw, all commercial varieties",
+      "protein": 2.0,
+      "fat": 14.66,
+      "carbs": 8.53,
+      "calories": 160.0,
+      "preparationState": "raw",
+      "recommended": true,
+      "photoPortionGrams": 201,
+      "servingMeasures": {
+        "cups": {
+          "grams": 150.0,
+          "description": "cubed"
+        },
+        "count": {
+          "grams": 201.0,
+          "description": "avocado"
+        }
+      }
+    },
+    {
+      "fdcId": 171986,
+      "name": "Light Tuna (Canned in Water)",
+      "description": "Fish, tuna, light, canned in water, without salt, drained solids",
+      "protein": 25.51,
+      "fat": 0.82,
+      "calories": 116.0,
+      "carbs": 0.0,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "count": {
+          "grams": 165.0,
+          "description": "can"
+        }
+      }
+    },
+    {
+      "fdcId": 168483,
+      "name": "Baked Sweet Potato",
+      "description": "Sweet potato, cooked, baked in skin, flesh, without salt",
+      "carbs": 20.71,
+      "calories": 90.0,
+      "fat": 0.15,
+      "protein": 2.01,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 200.0,
+          "description": ""
+        },
+        "count": {
+          "grams": 180.0,
+          "description": "large sweet potato"
+        }
+      }
+    },
+    {
+      "fdcId": 168917,
+      "name": "Quinoa (Cooked)",
+      "description": "Quinoa, cooked",
+      "protein": 4.4,
+      "fat": 1.92,
+      "carbs": 21.3,
+      "calories": 120.0,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 185.0,
+          "description": ""
+        }
+      }
+    },
+    {
+      "fdcId": 173417,
+      "name": "Low-Fat Cottage Cheese",
+      "description": "Cheese, cottage, lowfat, 1% milkfat",
+      "calories": 72.0,
+      "protein": 12.39,
+      "fat": 1.02,
+      "carbs": 2.72,
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 226.0,
+          "description": "not packed"
+        }
+      }
+    },
+    {
+      "fdcId": 171711,
+      "name": "Blueberries",
+      "description": "Blueberries, raw",
+      "carbs": 14.49,
+      "calories": 57.0,
+      "fat": 0.33,
+      "protein": 0.74,
+      "preparationState": "raw",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 148.0,
+          "description": ""
+        },
+        "count": {
+          "grams": 1.36,
+          "description": "blueberry"
+        }
+      }
+    },
+    {
+      "fdcId": 173735,
+      "name": "Black Beans (Cooked)",
+      "description": "Beans, black, mature seeds, cooked, boiled, without salt",
+      "fat": 0.54,
+      "carbs": 23.71,
+      "calories": 132.0,
+      "protein": 8.86,
+      "preparationState": "cooked",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 172.0,
+          "description": ""
+        }
+      }
+    },
+    {
+      "fdcId": 170393,
+      "name": "Carrots",
+      "description": "Carrots, raw",
+      "protein": 0.93,
+      "fat": 0.24,
+      "carbs": 9.58,
+      "calories": 41.0,
+      "preparationState": "raw",
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 128.0,
+          "description": "chopped"
+        },
+        "count": {
+          "grams": 61.0,
+          "description": "medium carrot"
+        }
+      }
+    },
+    {
+      "fdcId": 170567,
+      "name": "Almonds",
+      "description": "Nuts, almonds",
+      "protein": 21.15,
+      "fat": 49.93,
+      "carbs": 21.55,
+      "calories": 579.0,
+      "recommended": true,
+      "servingMeasures": {
+        "cups": {
+          "grams": 143.0,
+          "description": "whole almonds"
+        },
+        "count": {
+          "grams": 1.2,
+          "description": "almond"
+        }
+      }
+    },
+    {
+      "fdcId": 171077,
+      "name": "Chicken Breast (Boneless, Skinless, Raw)",
+      "description": "Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw",
+      "fat": 2.62,
+      "calories": 120.0,
+      "protein": 22.5,
+      "carbs": 0.0,
+      "preparationState": "raw",
+      "servingMeasures": {
+        "count": {
+          "grams": 272.0,
+          "description": "piece"
+        }
+      }
+    },
+    {
+      "fdcId": 171078,
+      "name": "Chicken Breast (Fried, Meat Only)",
+      "description": "Chicken, broilers or fryers, breast, meat only, cooked, fried",
+      "protein": 33.44,
+      "fat": 4.71,
+      "carbs": 0.51,
+      "calories": 187.0,
+      "preparationState": "cooked",
+      "servingMeasures": {
+        "count": {
+          "grams": 172.0,
+          "description": "boneless, skinless breast"
+        }
+      }
+    },
+    {
+      "fdcId": 171478,
+      "name": "Chicken Breast (Stewed, Meat Only)",
+      "description": "Chicken, broilers or fryers, breast, meat only, cooked, stewed",
+      "protein": 28.98,
+      "fat": 3.03,
+      "carbs": 0.0,
+      "calories": 151.0,
+      "preparationState": "cooked",
+      "servingMeasures": {
+        "cups": {
+          "grams": 140.0,
+          "description": "chopped or diced"
+        },
+        "count": {
+          "grams": 190.0,
+          "description": "boneless, skinless breast"
+        }
+      }
+    },
+    {
+      "fdcId": 171075,
+      "name": "Chicken Breast (Roasted, Skin On)",
+      "description": "Chicken, broilers or fryers, breast, meat and skin, cooked, roasted",
+      "calories": 197.0,
+      "fat": 7.78,
+      "carbs": 0.0,
+      "protein": 29.8,
+      "preparationState": "cooked",
+      "servingMeasures": {
+        "cups": {
+          "grams": 140.0,
+          "description": "chopped or diced"
+        },
+        "count": {
+          "grams": 196.0,
+          "description": "boneless breast with skin"
+        }
+      }
+    },
+    {
+      "fdcId": 169941,
+      "name": "Persimmon",
+      "description": "Persimmons, japanese, raw",
+      "protein": 0.58,
+      "fat": 0.19,
+      "carbs": 18.59,
+      "calories": 70.0,
+      "preparationState": "raw",
+      "photoPortionGrams": 168,
+      "servingMeasures": {
+        "count": {
+          "grams": 168.0,
+          "description": "persimmon"
+        }
+      }
+    },
+    {
+      "fdcId": 169097,
+      "name": "Orange",
+      "description": "Oranges, raw, all commercial varieties",
+      "fat": 0.12,
+      "carbs": 11.75,
+      "calories": 47.0,
+      "protein": 0.94,
+      "preparationState": "raw",
+      "photoPortionGrams": 131,
+      "servingMeasures": {
+        "cups": {
+          "grams": 180.0,
+          "description": "sections"
+        },
+        "count": {
+          "grams": 131.0,
+          "description": "orange"
+        }
+      }
+    },
+    {
+      "fdcId": 169910,
+      "name": "Mango",
+      "description": "Mangos, raw",
+      "fat": 0.38,
+      "protein": 0.82,
+      "carbs": 14.98,
+      "calories": 60.0,
+      "preparationState": "raw",
+      "photoPortionGrams": 336,
+      "servingMeasures": {
+        "cups": {
+          "grams": 165.0,
+          "description": "pieces"
+        },
+        "count": {
+          "grams": 336.0,
+          "description": "mango, edible portion"
+        }
+      }
+    },
+    {
+      "fdcId": 169118,
+      "name": "Pear",
+      "description": "Pears, raw",
+      "fat": 0.14,
+      "carbs": 15.23,
+      "calories": 57.0,
+      "protein": 0.36,
+      "preparationState": "raw",
+      "photoPortionGrams": 178,
+      "servingMeasures": {
+        "cups": {
+          "grams": 140.0,
+          "description": "sliced"
+        },
+        "count": {
+          "grams": 178.0,
+          "description": "medium pear"
+        }
+      }
+    },
+    {
+      "fdcId": 169928,
+      "name": "Peach",
+      "description": "Peaches, yellow, raw",
+      "carbs": 9.54,
+      "calories": 39.0,
+      "protein": 0.91,
+      "fat": 0.25,
+      "preparationState": "raw",
+      "photoPortionGrams": 150,
+      "servingMeasures": {
+        "cups": {
+          "grams": 154.0,
+          "description": "sliced"
+        },
+        "count": {
+          "grams": 150.0,
+          "description": "medium peach"
+        }
+      }
+    },
+    {
+      "fdcId": 169949,
+      "name": "Plum",
+      "description": "Plums, raw",
+      "carbs": 11.42,
+      "calories": 46.0,
+      "protein": 0.7,
+      "fat": 0.28,
+      "preparationState": "raw",
+      "photoPortionGrams": 66,
+      "servingMeasures": {
+        "cups": {
+          "grams": 165.0,
+          "description": "sliced"
+        },
+        "count": {
+          "grams": 66.0,
+          "description": "plum"
+        }
+      }
+    }
+  ]
+}

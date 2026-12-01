@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
+import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:flutter/foundation.dart';
 import 'package:macro_time/features/ai_coach/models/coach_context.dart';
 import 'package:macro_time/features/ai_coach/models/coach_progress_kind.dart';
@@ -32,6 +34,7 @@ class CoachController extends ChangeNotifier {
   CoachController(this.client,
       {this.contextProvider,
       this.turnService,
+      this.mealLog,
       this.mealPlanService,
       this.mealPlanAdjustmentService,
       this.planningContextProvider = const DefaultMealPlanningContextProvider(),
@@ -45,6 +48,8 @@ class CoachController extends ChangeNotifier {
   /// Production uses model-selected tools for every message. The older
   /// injected chat/planning services remain compatible with existing clients.
   final CoachTurnService? turnService;
+  final CoachMealLog? mealLog;
+  Map<String, MealEntry>? _mealLogExpected;
   Map<String, Object?>? _toolRequest;
   MealPlanPreview? _toolBase;
   final _recentPlans = <MealPlanPreview>[];
@@ -319,6 +324,7 @@ class CoachController extends ChangeNotifier {
     _planning = false;
     _pendingAdjustment = null;
     _toolBase = _currentPlan;
+    _mealLogExpected = null;
     progressKind = _activityHint(text);
     final requestId = 'turn-${DateTime.now().microsecondsSinceEpoch}-$_id';
     final recent = <Map<String, Object?>>[];
@@ -384,7 +390,17 @@ class CoachController extends ChangeNotifier {
 
   Future<void> _runToolTurn(int request) async {
     try {
+      if (mealLog != null && _mealLogExpected == null) {
+        final snapshot = await mealLog!.readContext(_toolRequest!);
+        if (!_active(request)) return;
+        _toolRequest = {..._toolRequest!, ...snapshot.context};
+        _mealLogExpected = snapshot.entries;
+      }
       final result = await turnService!.run(_toolRequest!, _toolBase);
+      if (!_active(request)) return;
+      if (result.localChanges case final changes?) {
+        await mealLog!.apply(changes, _mealLogExpected!);
+      }
       if (!_active(request)) return;
       if (result.kind == CoachTurnKind.planningChoice ||
           result.kind == CoachTurnKind.kitchenEmpty) {
@@ -416,7 +432,8 @@ class CoachController extends ChangeNotifier {
               id: previous.id,
               role: previous.role,
               text: previous.text,
-              state: previous.state);
+              state: previous.state,
+              loggedMeals: previous.loggedMeals);
         }
         _currentPlan = result.plan;
         _currentPlanMessageId = result.plan == null ? null : _messages.last.id;
@@ -427,7 +444,8 @@ class CoachController extends ChangeNotifier {
               ? _planConfirmation(result, hadPlan)
               : result.message,
           CoachMessageState.complete,
-          plan: result.planChanged ? result.plan : null);
+          plan: result.planChanged ? result.plan : null,
+          loggedMeals: result.loggedMeals);
       busy = false;
       _timer?.cancel();
       notifyListeners();
@@ -506,14 +524,16 @@ class CoachController extends ChangeNotifier {
     return true;
   }
 
-  void _replace(String text, CoachMessageState state, {MealPlanPreview? plan}) {
+  void _replace(String text, CoachMessageState state,
+      {MealPlanPreview? plan, List<MealPreview> loggedMeals = const []}) {
     final previous = _messages.last;
     _messages[_messages.length - 1] = CoachMessage(
         id: previous.id,
         role: CoachRole.assistant,
         text: text,
         state: state,
-        plan: plan);
+        plan: plan,
+        loggedMeals: loggedMeals);
   }
 
   void _start() {

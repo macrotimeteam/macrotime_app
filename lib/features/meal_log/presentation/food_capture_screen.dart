@@ -206,7 +206,8 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
       // A database estimate is still possible if the on-device model is unavailable.
     }
     if (!mounted) return;
-    selection ??= referencePhotoEstimate(meal, description);
+    selection ??= await referencePhotoEstimate(meal, description);
+    if (!mounted) return;
     selection ??= await _estimateFromMatches(meal, description);
     if (!mounted || selection == null) return;
     _estimatedMeal = selection;
@@ -247,10 +248,12 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
       return null;
     }
 
+    final wholeFruit = meal.wholeFruitHint(description);
     FoodRecord? best;
     var bestScore = 0;
     void consider(FoodRecord food) {
       if (!_complete(food) ||
+          (wholeFruit != null && wholeFruitName(food.name) != wholeFruit) ||
           !identity.matchesName(food.name) ||
           identity.contradictsMilk(food.name)) {
         return;
@@ -543,7 +546,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               Text('Meal photo', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 6),
               const Text(
-                  'The photo scanner estimates the food and portion. Add details if you know them.'),
+                  'Analyze photo can send the image and details to Google Gemini for an estimate. You can edit the entry in Meal Log.'),
               const SizedBox(height: 12),
               Row(
                 spacing: 8,

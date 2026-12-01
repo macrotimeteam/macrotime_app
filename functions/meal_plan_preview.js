@@ -47,16 +47,20 @@ function validatePlan(raw) {
     const nutrition = {};
     for (const key of macros) nutrition[key] = number(source[key]);
     for (const key of optional) if (source[key] != null) nutrition[key] = number(source[key]);
+    const readOnlySource = meal.source == null ? null : object(meal.source);
+    if (readOnlySource && (!/^https:\/\//.test(text(readOnlySource.url, 400)) || !text(readOnlySource.name, 120) ||
+        !text(meal.loggedEntryId, 200) || meal.ingredients?.length !== 0 || meal.instructions?.length !== 0)) throw Error("meal source");
     return {
+      ...(readOnlySource ? { source: { name: readOnlySource.name, url: readOnlySource.url }, loggedEntryId: meal.loggedEntryId } : {}),
       name: text(meal.name, 160), slot, date: meal.date == null ? null : date(meal.date),
       time, serving: text(meal.serving, 120),
-      ingredients: list(meal.ingredients, 32).map((rawIngredient) => {
+      ingredients: (readOnlySource ? [] : list(meal.ingredients, 32)).map((rawIngredient) => {
         const ingredient = object(rawIngredient);
         return { name: text(ingredient.name, 120), amount: number(ingredient.amount, true),
           unit: text(ingredient.unit, 30),
           ...(ingredient.preparation == null ? {} : { preparation: text(ingredient.preparation, 120) }) };
       }),
-      instructions: list(meal.instructions, 20).map((step) => text(step, 1000)), nutrition,
+      instructions: (readOnlySource ? [] : list(meal.instructions, 20)).map((step) => text(step, 1000)), nutrition,
     };
   }) };
 }

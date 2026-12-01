@@ -4,7 +4,9 @@ import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
 import 'package:macro_time/features/meal_log/services/nutrition_calculator.dart';
-import 'package:macro_time/features/meal_log/models/serving_unit.dart'; /// Used to restore serving units when loading saved meals.
+import 'package:macro_time/features/meal_log/models/serving_unit.dart';
+
+/// Used to restore serving units when loading saved meals.
 
 /// Versioned persistence format kept separate from the Step 1 domain contracts.
 class MealLogCodec {
@@ -19,11 +21,18 @@ class MealLogCodec {
                   'date': _dateKey(entry.date),
                   'category': entry.category.name,
                   if (entry.hour != null) 'hour': entry.hour,
+                  if (entry.minute != null) 'minute': entry.minute,
                   'foodName': entry.foodName,
                   'servingLabel': entry.servingLabel,
+
                   /// Save the selected unit by name.
                   /// Null keeps older meals compatible with the same format.
                   'servingUnit': entry.servingUnit?.name,
+                  if (entry.referenceFoodId != null)
+                    'referenceFoodId': entry.referenceFoodId,
+                  if (entry.servingGrams != null)
+                    'servingGrams': entry.servingGrams,
+                  if (entry.planned) 'planned': true,
                   'servings': entry.servings,
                   'nutritionPerServing': {
                     'calories': entry.nutritionPerServing.calories,
@@ -51,22 +60,35 @@ class MealLogCodec {
         final data = _object(value);
         final nutrition = _object(data['nutritionPerServing']);
         final hour = data['hour'];
+        final minute = data['minute'];
+        if (data['planned'] != null && data['planned'] is! bool)
+          throw const FormatException();
+        if (minute != null && minute is! int) throw const FormatException();
         if (hour != null && hour is! int) throw const FormatException();
         final entry = MealEntry(
           id: _string(data, 'id'),
           date: _parseDate(_string(data, 'date')),
           category: MealCategory.values.byName(_string(data, 'category')),
           hour: hour as int?,
+          minute: minute as int?,
           foodName: _string(data, 'foodName'),
           servingLabel: _string(data, 'servingLabel'),
+
           /// Load the saved serving unit.
           /// Older meals without this field will continue to work.
           /// An unknown unit is rejected to avoid silently changing saved data.
           servingUnit: data['servingUnit'] == null
-          ? null
-          : ServingUnit.values.byName(
-              _string(data, 'servingUnit'),
-            ),
+              ? null
+              : ServingUnit.values.byName(
+                  _string(data, 'servingUnit'),
+                ),
+          referenceFoodId: data['referenceFoodId'] == null
+              ? null
+              : _string(data, 'referenceFoodId'),
+          servingGrams: data['servingGrams'] == null
+              ? null
+              : _number(data, 'servingGrams'),
+          planned: (data['planned'] as bool?) ?? false,
           servings: _number(data, 'servings'),
           nutritionPerServing: NutritionValues(
             calories: _number(nutrition, 'calories'),

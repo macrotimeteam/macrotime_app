@@ -17,7 +17,7 @@ class FoodSearchScreen extends StatefulWidget {
       this.hour,
       this.calories,
       this.calorieGoal,
-      this.startInQuickAdd = false,
+      this.quickAdd = false,
       this.destinationControl,
       this.onLogMultiple});
 
@@ -26,7 +26,7 @@ class FoodSearchScreen extends StatefulWidget {
   final int? hour;
   final double? calories;
   final double? calorieGoal;
-  final bool startInQuickAdd;
+  final bool quickAdd;
   final Widget? destinationControl;
   final Future<bool?> Function()? onLogMultiple;
 
@@ -52,7 +52,7 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
 
   Future<void> _initializeFoods() async {
     try {
-      await loadFoods();
+      await searchFoods();
     } catch (_) {
       if (mounted)
         setState(() {
@@ -60,61 +60,6 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
           loading = false;
         });
     }
-  }
-
-  Future<void> loadFoods() async {
-    if (await repository.getFoodById('chicken1') == null) {
-      await repository.saveFood(
-        FoodRecord(
-          id: 'chicken1',
-          name: 'Chicken Breast',
-          type: 'generic',
-          servingSize: 100,
-          servingUnit: 'g',
-          calories: 165,
-          protein: 31,
-          carbs: 0,
-          fat: 3.6,
-          preparationState: 'cooked',
-        ),
-      );
-    }
-
-    if (await repository.getFoodById('salmon1') == null) {
-      await repository.saveFood(
-        FoodRecord(
-          id: 'salmon1',
-          name: 'Salmon',
-          type: 'generic',
-          servingSize: 100,
-          servingUnit: 'g',
-          calories: 208,
-          protein: 20.4,
-          carbs: 0,
-          fat: 13.4,
-          preparationState: 'cooked',
-        ),
-      );
-    }
-
-    if (await repository.getFoodById('rice1') == null) {
-      await repository.saveFood(
-        FoodRecord(
-          id: 'rice1',
-          name: 'White Rice',
-          type: 'generic',
-          servingSize: 100,
-          servingUnit: 'g',
-          calories: 130,
-          protein: 2.7,
-          carbs: 28,
-          fat: 0.3,
-          preparationState: 'cooked',
-        ),
-      );
-    }
-
-    if (mounted && widget.onLogFood == null) await searchFoods();
   }
 
   Future<void> searchFoods() async {
@@ -203,13 +148,12 @@ class _FoodSearchScreenState extends State<FoodSearchScreen> {
     if (onLog != null) {
       return FoodPicker(
         repository: repository,
-        loadSavedFoods: loadFoods,
         onLog: onLog,
         onSaveDirect: widget.onSaveDirect,
         hour: widget.hour,
         calories: widget.calories,
         calorieGoal: widget.calorieGoal,
-        startInQuickAdd: widget.startInQuickAdd,
+        quickAdd: widget.quickAdd,
         destinationControl: widget.destinationControl,
         onLogMultiple: widget.onLogMultiple,
       );

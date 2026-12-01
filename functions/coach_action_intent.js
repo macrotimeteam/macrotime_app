@@ -2,9 +2,10 @@
 
 // Gemini handles semantic requests. Clear requests for a new draft can show
 // the mode choice immediately; the typed contract still verifies execution.
-const kinds = ["schedule", "nutrition", "recipe", "generation", "undo", "discard", "log", "recalculate"];
+const kinds = ["schedule", "nutrition", "recipe", "generation", "undo", "discard", "log", "recalculate", "edit_log", "move_log", "delete_log"];
 function isClearNewPlanRequest(message, hasCurrentPlan) {
   const text = message.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
+  if (/\b(?:i|we) (?:just |actually )?(?:ate|had|ordered)\b/.test(text)) return false;
   if (/\b(?:do not|don t|dont|never|stop)\s+(?:plan|make|create|generate)\b/.test(text) ||
       /^(?:what|how|why|is|are|does|should|would)\b/.test(text)) return false;
   if (/\b(?:plan|make|create|build|give|suggest|generate)\b/.test(text) &&
@@ -29,7 +30,7 @@ const intentTool = {
     clarificationReason: { type: "STRING", enum: ["unclear_change", "conflicting_time", "missing_portion", "conflicting_date", "medical_safety", "unavailable_capability"] },
   }, required: ["mode", "actions"] },
 };
-function validateIntent(raw, current) {
+function validateIntent(raw, current, localMeals = []) {
   if (!raw || !["action", "conversation", "clarification"].includes(raw.mode) ||
       Object.keys(raw).some(k => !["mode", "actions", "clarificationReason"].includes(k)) ||
       !Array.isArray(raw.actions) || raw.actions.length > 12 ||
@@ -39,8 +40,8 @@ function validateIntent(raw, current) {
     if (!action || !kinds.includes(action.kind) || Object.keys(action).some(k =>
       !["kind", "mealIds", "nutrient", "direction", "time", "completeDay"].includes(k))) throw Error("semantic action");
     if (action.mealIds != null && (!Array.isArray(action.mealIds) || action.mealIds.length > 12 ||
-        new Set(action.mealIds).size !== action.mealIds.length || action.mealIds.some(id => !current?.meals.some(m => m.id === id)))) throw Error("semantic target");
-    if (["schedule", "nutrition", "recipe", "recalculate"].includes(action.kind) && !action.mealIds?.length) throw Error("select current meals automatically");
+        new Set(action.mealIds).size !== action.mealIds.length || action.mealIds.some(id => !(action.kind.endsWith("_log") ? localMeals : current?.meals)?.some(m => m.id === id)))) throw Error("semantic target");
+    if (["schedule", "nutrition", "recipe", "recalculate", "edit_log", "move_log", "delete_log"].includes(action.kind) && !action.mealIds?.length) throw Error("select current meals automatically");
     if (action.kind === "nutrition" && (!["calories", "protein", "carbs", "fat"].includes(action.nutrient) ||
         !["decrease", "increase"].includes(action.direction))) throw Error("nutrition objective");
     if (action.time != null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(action.time)) throw Error("semantic clock");
@@ -51,7 +52,8 @@ function validateIntent(raw, current) {
 const toolKinds = {
   set_meal_times: ["schedule"], edit_meals: ["recipe", "nutrition"],
   adjust_ingredient_portions: ["recipe", "nutrition"], recalculate_nutrition: ["recalculate"],
-  replace_plan: ["generation"], restore_plan: ["undo"], discard_plan: ["discard"], log_food: ["log"],
+  replace_plan: ["generation"], restore_plan: ["undo"], discard_plan: ["discard"], log_food: ["log"], log_manual_meal: ["log"], log_restaurant_food: ["log"],
+  edit_logged_meal: ["edit_log"], move_logged_meal: ["move_log"], delete_logged_meal: ["delete_log"],
 };
 function assertScope(intent, tool, ids = []) {
   const actions = intent?.mode === "action" ? intent.actions.filter(a => toolKinds[tool]?.includes(a.kind)) : [];

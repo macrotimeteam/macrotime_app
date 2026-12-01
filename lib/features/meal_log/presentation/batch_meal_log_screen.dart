@@ -3,16 +3,19 @@ import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_entry_form.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
+import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 
 class BatchMealLogScreen extends StatefulWidget {
   const BatchMealLogScreen({
     super.key,
     required this.date,
     required this.repository,
+    this.goals,
   });
 
   final DateTime date;
   final MealLogRepository repository;
+  final NutritionGoals? goals;
 
   @override
   State<BatchMealLogScreen> createState() => _BatchMealLogScreenState();
@@ -29,6 +32,7 @@ class _BatchMealLogScreenState extends State<BatchMealLogScreen> {
         builder: (_) => MealEntryForm(
           date: widget.date,
           category: MealCategory.breakfast,
+          goals: widget.goals,
           onSave: (entry) async {
             setState(() => _pending.add(entry));
           },

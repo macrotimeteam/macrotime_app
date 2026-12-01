@@ -45,6 +45,8 @@ class MealPreview {
     ingredients = previous.ingredients;
     instructions = previous.instructions;
     nutrition = previous.nutrition;
+    source = previous.source;
+    loggedEntryId = previous.loggedEntryId;
   }
   MealPreview.fromJson(Object? raw, {required this.id}) {
     final map = planObject(raw);
@@ -60,10 +62,30 @@ class MealPreview {
       throw const FormatException('Expected HH:mm');
     }
     serving = planText(map['serving'], 120);
-    ingredients = List.unmodifiable(
-        planList(map['ingredients'], 32).map(PreviewIngredient.fromJson));
-    instructions = List.unmodifiable(
-        planList(map['instructions'], 20).map((step) => planText(step, 1000)));
+    if (map['source'] case final rawSource?) {
+      final info = planObject(rawSource);
+      final url = Uri.tryParse(planText(info['url'], 400));
+      if (url == null ||
+          url.scheme != 'https' ||
+          url.host.isEmpty ||
+          map['ingredients'] is! List ||
+          (map['ingredients'] as List).isNotEmpty ||
+          map['instructions'] is! List ||
+          (map['instructions'] as List).isNotEmpty) {
+        throw const FormatException('Invalid logged food source');
+      }
+      source = (name: planText(info['name'], 120), url: url);
+      loggedEntryId = planText(map['loggedEntryId'], 200);
+      ingredients = const [];
+      instructions = const [];
+    } else {
+      source = null;
+      loggedEntryId = null;
+      ingredients = List.unmodifiable(
+          planList(map['ingredients'], 32).map(PreviewIngredient.fromJson));
+      instructions = List.unmodifiable(planList(map['instructions'], 20)
+          .map((step) => planText(step, 1000)));
+    }
     nutrition = MealNutrition.fromJson(map['nutrition']);
   }
   final String id;
@@ -73,8 +95,13 @@ class MealPreview {
   late final List<PreviewIngredient> ingredients;
   late final List<String> instructions;
   late final MealNutrition nutrition;
+  late final ({String name, Uri url})? source;
+  late final String? loggedEntryId;
   Map<String, Object?> toJson() => {
         'name': name,
+        if (source case final origin?)
+          'source': {'name': origin.name, 'url': origin.url.toString()},
+        if (loggedEntryId != null) 'loggedEntryId': loggedEntryId,
         'slot': slot,
         'date': date == null ? null : calendarDate(date!),
         'time': time,

@@ -55,6 +55,7 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
   return { actions: sandbox.exports.coachActions, adjust: sandbox.exports.coachMealPlanAdjust,
     preview: sandbox.exports.coachMealPlanPreview,
     chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
+    mealLogPhoto: sandbox.exports.analyzeMealLogPhoto,
     label: sandbox.exports.scanNutritionLabel, setup: sandbox.exports.foodProfileSetup, requests, urls, logs, writes };
 }
 const success = { status: 200, ok: true, json: async () => ({
@@ -454,4 +455,25 @@ test("setup handles provider and malformed-response failures without profile wri
       error.code === "internal" && error.details.reason === "unreadable-response");
     assert.deepEqual(api.writes, ["ai_usage/test-user"]);
   }
+});
+
+
+test("Meal Log Gemini photo requires app attestation and rejects uncertain estimates", async () => {
+  const data = { imageBase64: "/9j/AA==", description: "whole apple" };
+  let confidence = "uncertain";
+  const api = backend({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify({
+      confidence, name: "Apple", portion: "1 apple", calories: 95,
+      protein: 0.4, carbs: 25, fat: 0.3,
+    }) }] } }],
+  }) });
+  await assert.rejects(api.mealLogPhoto({ data }), e => e.code === "failed-precondition");
+  assert.equal(api.requests.length, 0);
+  const request = { app: { appId: "macrotime-ios" }, data };
+  assert.equal((await api.mealLogPhoto(request)).confidence, "uncertain");
+  confidence = "high";
+  assert.equal((await api.mealLogPhoto(request)).name, "Apple");
+  assert.match(api.requests[0].systemInstruction.parts[0].text, /single raw fruit/);
+  assert.equal(api.requests[0].contents[0].parts[1].inline_data.mime_type, "image/jpeg");
+  assert.deepEqual(api.writes, ["ai_usage/meal_log_guest_pool", "ai_usage/meal_log_guest_pool"]);
 });

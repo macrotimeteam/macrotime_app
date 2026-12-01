@@ -60,7 +60,7 @@ class MealPlanCancellation {
   void cancel() => _cancelled = true;
 }
 
-/// Future explicit confirmation boundary; deliberately has no implementation.
+/// Saves a draft only after the user chooses Save Meal Plan.
 abstract interface class ReviewedMealPlanDestination {
   Future<void> saveReviewedPlan(MealPlanPreview plan);
 }

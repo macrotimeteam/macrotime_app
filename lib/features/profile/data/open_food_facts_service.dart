@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 class OpenFoodFactsService {
   static const _fields =
       'code,product_name,product_name_en,brands,serving_size,serving_quantity,'
-      'serving_quantity_unit,ingredients_text,allergens_tags,nutriments';
+      'serving_quantity_unit,ingredients_text,allergens_tags,nutriments,unique_scans_n';
   static const _headers = {
     'User-Agent': 'MacroTime/1.0 (macrotime.team@gmail.com)',
   };

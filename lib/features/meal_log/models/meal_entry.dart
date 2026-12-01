@@ -12,9 +12,13 @@ class MealEntry {
     required DateTime date,
     required this.category,
     this.hour,
+    this.minute,
     required this.foodName,
     required this.servingLabel,
     this.servingUnit,
+    this.referenceFoodId,
+    this.servingGrams,
+    this.planned = false,
 
     /// Optional to support meals saved before serving units existed.
     required this.servings,
@@ -22,6 +26,10 @@ class MealEntry {
   }) : date = DateTime(date.year, date.month, date.day) {
     if (hour != null && (hour! < 0 || hour! > 23)) {
       throw ArgumentError.value(hour, 'hour', 'Must be between 0 and 23');
+    }
+    if (minute != null && (hour == null || minute! < 0 || minute! > 59)) {
+      throw ArgumentError.value(
+          minute, 'minute', 'Requires an hour and a value from 0 to 59');
     }
     if (id.trim().isEmpty) {
       throw ArgumentError.value(id, 'id', 'Must not be blank');
@@ -37,12 +45,18 @@ class MealEntry {
       throw ArgumentError.value(
           servings, 'servings', 'Must be finite and positive');
     }
+    final grams = servingGrams;
+    if (grams != null && (!grams.isFinite || grams <= 0)) {
+      throw ArgumentError.value(
+          grams, 'servingGrams', 'Must be finite and positive');
+    }
   }
 
   final String id;
   final DateTime date;
   final MealCategory category;
   final int? hour;
+  final int? minute;
 
   int get timelineHour =>
       hour ??
@@ -58,6 +72,11 @@ class MealEntry {
   /// Stores the selected serving unit, such as grams, cups, or count.
   /// Null means the meal uses its original serving label.
   final ServingUnit? servingUnit;
+  final String? referenceFoodId;
+
+  /// Weight of one serving before rounding the displayed unit conversion.
+  final double? servingGrams;
+  final bool planned;
   final double servings;
   final NutritionValues nutritionPerServing;
 
@@ -66,6 +85,7 @@ class MealEntry {
     DateTime? date,
     MealCategory? category,
     int? hour,
+    int? minute,
     String? foodName,
     String? servingLabel,
     ServingUnit? servingUnit,
@@ -79,11 +99,15 @@ class MealEntry {
         date: date ?? this.date,
         category: category ?? this.category,
         hour: hour ?? this.hour,
+        minute: minute ?? this.minute,
         foodName: foodName ?? this.foodName,
         servingLabel: servingLabel ?? this.servingLabel,
 
         /// Keep the original unit unless a different unit is provided.
         servingUnit: servingUnit ?? this.servingUnit,
+        referenceFoodId: referenceFoodId,
+        servingGrams: servingGrams,
+        planned: planned,
         servings: servings ?? this.servings,
         nutritionPerServing: nutritionPerServing ?? this.nutritionPerServing,
       );

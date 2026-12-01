@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
 
 /// FDA adult/age 4+ Daily Values, never the user's personal targets.
 /// https://www.fda.gov/food/nutrition-facts-label/daily-value-nutrition-and-supplement-facts-labels
-const nutritionRows = <(String, String, String, double?, int)>[
+const _nutritionRows = <(String, String, String, double?, int)>[
   ('fat', 'Total Fat', 'g', 78, 0),
   ('saturatedFat', 'Saturated Fat', 'g', 20, 1),
   ('transFat', 'Trans Fat', 'g', null, 1),
@@ -21,10 +20,28 @@ const nutritionRows = <(String, String, String, double?, int)>[
 ];
 
 class NutritionFactsPanel extends StatelessWidget {
-  const NutritionFactsPanel(
-      {super.key, required this.nutrition, required this.serving});
-  final MealNutrition nutrition;
+  const NutritionFactsPanel({
+    super.key,
+    required this.nutrition,
+    required this.serving,
+    this.servingsDescription,
+    this.sourceNote,
+    this.showMissingAsZero = false,
+    this.proteinGoal,
+  });
+
+  final Map<String, double> nutrition;
   final String serving;
+  final String? servingsDescription;
+  final String? sourceNote;
+  final bool showMissingAsZero;
+  final double? proteinGoal;
+
+  String _amountLabel(double? value, [String unit = '']) {
+    if (value == null) return showMissingAsZero ? '0$unit†' : '—';
+    final decimals = value == value.roundToDouble() ? 0 : 1;
+    return '${value.toStringAsFixed(decimals)}$unit';
+  }
 
   Widget _rule(double thickness) => Container(
       height: thickness,
@@ -33,18 +50,25 @@ class NutritionFactsPanel extends StatelessWidget {
 
   Widget _nutrient((String, String, String, double?, int) row) {
     final amount = nutrition[row.$1];
-    final value = amount == null ? '—' : '${numberLabel(amount)} ${row.$3}';
-    final percent = row.$4 == null
-        ? null
-        : amount == null
-            ? '—'
-            : '${(amount / row.$4! * 100).round()}%';
+    final value = _amountLabel(amount, ' ${row.$3}');
+    final goal = proteinGoal;
+    final showProteinGoal =
+        row.$1 == 'protein' && goal != null && goal > 0 && amount != null;
+    final dailyValue = row.$4;
+    final percent = showProteinGoal
+        ? '${(amount / (goal / 100)).toStringAsFixed(0)}% of your goal'
+        : dailyValue == null
+            ? null
+            : amount == null
+                ? (showMissingAsZero ? '0%' : '—')
+                : '${(amount / (dailyValue / 100)).toStringAsFixed(0)}%';
     return Column(children: [
       _rule(1),
       Padding(
           padding: EdgeInsets.fromLTRB(row.$5 * 11.0, 2, 0, 3),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
+                flex: 3,
                 child: Text('${row.$2} $value',
                     style: TextStyle(
                         fontWeight: row.$5 == 0
@@ -52,9 +76,12 @@ class NutritionFactsPanel extends StatelessWidget {
                             : FontWeight.normal))),
             if (percent != null) ...[
               const SizedBox(width: 8),
-              Text(percent,
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              Expanded(
+                flex: showProteinGoal ? 2 : 1,
+                child: Text(percent,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+              ),
             ]
           ])),
     ]);
@@ -72,15 +99,25 @@ class NutritionFactsPanel extends StatelessWidget {
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Nutrition Facts',
-                      style: TextStyle(
-                          fontSize: 30,
-                          height: 1.05,
-                          fontWeight: FontWeight.w900)),
+                  Semantics(
+                    header: true,
+                    child: const Text('Nutrition Facts',
+                        style: TextStyle(
+                            fontSize: 30,
+                            height: 1.05,
+                            fontWeight: FontWeight.w900)),
+                  ),
                   _rule(1),
-                  const Text('1 serving per recipe'),
-                  const SizedBox(height: 3),
-                  Text('Serving size $serving',
+                  if (servingsDescription case final description?) ...[
+                    Text(description),
+                    const SizedBox(height: 3),
+                  ],
+                  Text(
+                      serving.isNotEmpty
+                          ? 'Serving size $serving'
+                          : showMissingAsZero
+                              ? 'Serving size unavailable'
+                              : 'Serving size —',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   _rule(8),
                   const Text('Amount per serving',
@@ -91,15 +128,18 @@ class NutritionFactsPanel extends StatelessWidget {
                         child: Text('Calories',
                             style: TextStyle(
                                 fontSize: 26, fontWeight: FontWeight.w900))),
-                    Text(numberLabel(nutrition['calories']!),
-                        style: const TextStyle(
-                            fontSize: 35, fontWeight: FontWeight.w900)),
+                    Expanded(
+                      child: Text(_amountLabel(nutrition['calories']),
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                              fontSize: 35, fontWeight: FontWeight.w900)),
+                    ),
                   ]),
                   _rule(8),
                   const Text('% Daily Value*',
                       textAlign: TextAlign.right,
                       style: TextStyle(fontWeight: FontWeight.w700)),
-                  for (final row in nutritionRows) ...[
+                  for (final row in _nutritionRows) ...[
                     if (row.$1 == 'vitaminD') _rule(5),
                     _nutrient(row),
                   ],
@@ -108,9 +148,11 @@ class NutritionFactsPanel extends StatelessWidget {
                       '* The % Daily Value (DV) tells you how much a nutrient in a serving of food contributes to a daily diet. 2,000 calories a day is used for general nutrition advice.',
                       style: TextStyle(fontSize: 11)),
                   const SizedBox(height: 8),
-                  const Text(
-                      'Estimated from food database values. — means unavailable, not zero. This is not a certified food label.',
-                      style: TextStyle(fontSize: 11)),
+                  Text(
+                      '${sourceNote == null ? '' : '$sourceNote '}'
+                      '${showMissingAsZero ? '† No nutrient data was supplied. These zeros are placeholders.' : '— means unavailable, not zero.'}'
+                      ' This is not a certified food label.',
+                      style: const TextStyle(fontSize: 11)),
                 ])),
       );
 }

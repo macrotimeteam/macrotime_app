@@ -15,15 +15,65 @@ class MealLogRepository {
 
   final MealLogStorage _storage;
   static const _codec = MealLogCodec();
+  static final _revisions = <String, int>{};
+  int get revision => _revisions[_storage.key] ?? 0;
   static final _pending = <String, Future<void>>{};
 
-    /// Returns an immutable list for the selected calendar day, ignoring its time.
+  /// Returns an immutable list for the selected calendar day, ignoring its time.
   Future<List<MealEntry>> loadForDate(DateTime date) => _serialize(() async {
         final entries = await _load();
         return List<MealEntry>.unmodifiable(entries.where((entry) =>
             entry.date.year == date.year &&
             entry.date.month == date.month &&
             entry.date.day == date.day));
+      });
+
+  Future<List<MealEntry>> loadForDates(Iterable<DateTime> dates) =>
+      _serialize(() async {
+        return List.unmodifiable(
+            (await _load()).where((entry) => dates.contains(entry.date)));
+      });
+
+  /// Commits a Coach turn as one write. Concurrent edits to affected entries
+  /// invalidate the turn, while retrying an already applied turn is harmless.
+  Future<void> applyCoachChanges({
+    required Map<String, MealEntry> expected,
+    required List<MealEntry> upserts,
+    required List<String> deletes,
+    bool avoidConsumedSlots = false,
+  }) =>
+      _serialize(() async {
+        final entries = {for (final entry in await _load()) entry.id: entry};
+        bool same(MealEntry? a, MealEntry? b) => a == null || b == null
+            ? a == b
+            : _codec.encode([a]) == _codec.encode([b]);
+        final updates = {for (final entry in upserts) entry.id: entry};
+        final ids = {...updates.keys, ...deletes};
+        if (ids.length != upserts.length + deletes.length) {
+          throw ArgumentError('Duplicate meal change');
+        }
+        for (final entry in upserts) {
+          _validate(entry);
+          if (avoidConsumedSlots &&
+              entries.values.any((row) =>
+                  !row.planned &&
+                  row.date == entry.date &&
+                  row.category == entry.category)) {
+            throw StateError('This meal slot already has food logged');
+          }
+        }
+        for (final id in ids) {
+          if (!same(entries[id], expected[id]) &&
+              !same(entries[id], updates[id])) {
+            throw StateError('Meal Log changed while Coach was working');
+          }
+        }
+        if (ids.every((id) => same(entries[id], updates[id]))) return;
+        for (final id in deletes) {
+          entries.remove(id);
+        }
+        entries.addAll(updates);
+        await _save(entries.values.toList());
       });
 
   /// Loads saved meals and calculates nutrition for seven consecutive days.
@@ -64,6 +114,7 @@ class MealLogRepository {
 
         await _save([...entries, ...newEntries]);
       });
+
   /// Replaces only the matching ID; an unknown ID never becomes an insertion.
   Future<void> update(MealEntry entry) => _serialize(() async {
         _validate(entry);
@@ -113,6 +164,7 @@ class MealLogRepository {
   Future<void> _save(List<MealEntry> entries) async {
     try {
       await _storage.write(_codec.encode(entries));
+      _revisions[_storage.key] = revision + 1;
     } on MealLogStorageException {
       rethrow;
     } on Exception {

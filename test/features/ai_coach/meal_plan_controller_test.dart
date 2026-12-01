@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
@@ -256,8 +255,7 @@ void main() {
               isNot(contains('private provider')))));
     });
   }
-  test(
-      'future boundaries exist without production repository imports or destination writes',
+  test('injected planning context retains its goals and dietary preferences',
       () {
     const context = MealPlanningContext(
         goals: MealPlanningGoals(
@@ -265,15 +263,7 @@ void main() {
         preferences: ['rice'],
         allergies: ['peanut']);
     expect(context.goals.calories, 2200);
-    for (final file in Directory('lib/features/ai_coach')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.dart'))) {
-      final source = file.readAsStringSync();
-      expect(source, isNot(contains('package:macro_time/features/profile/')));
-      expect(source, isNot(contains('package:macro_time/features/meal_log/')));
-      expect(source, isNot(contains('package:macro_time/features/kitchen/')));
-      expect(source, isNot(contains('implements ReviewedMealPlanDestination')));
-    }
+    expect(context.preferences, ['rice']);
+    expect(context.allergies, ['peanut']);
   });
 }

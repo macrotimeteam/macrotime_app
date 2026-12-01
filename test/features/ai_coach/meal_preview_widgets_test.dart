@@ -1,5 +1,10 @@
+import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
+import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
+import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
+import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/ai_coach/models/meal_nutrition.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
@@ -8,7 +13,7 @@ import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart'
 import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_plan_review.dart';
 import 'package:macro_time/features/ai_coach/widgets/meal_preview_card.dart';
-import 'package:macro_time/features/ai_coach/widgets/nutrition_facts_panel.dart';
+import 'package:macro_time/core/widgets/nutrition_facts_panel.dart';
 import '../../support/load_app_fonts.dart';
 import 'coach_test.dart' show FakeClient;
 import 'meal_plan_controller_test.dart' show FakeMealPlans;
@@ -17,9 +22,113 @@ import 'meal_preview_test.dart' show planFixture, previewFixture;
 Widget host(Widget child) =>
     MaterialApp(theme: AppTheme.light, home: Scaffold(body: child));
 
+class RestaurantTurn implements CoachTurnService {
+  @override
+  Future<CoachTurnResult> run(
+      Map<String, Object?> request, MealPlanPreview? current) async {
+    final row = {
+      'id': 'recorded-lunch',
+      'name': 'In-N-Out Burger Double-Double',
+      'slot': 'lunch',
+      'date': request['currentDate'],
+      'time': '12:30',
+      'serving': '1 burger (287 g)',
+      'nutrition': {'calories': 610, 'protein': 34, 'carbs': 42, 'fat': 34},
+    };
+    return CoachTurnResult.parse({
+      'schemaVersion': 1,
+      'requestId': request['requestId'],
+      'baseVersion': null,
+      'message': 'Logged your lunch.',
+      'kind': 'complete',
+      'planChanged': false,
+      'plan': null,
+      'goals': request['fallbackGoals'],
+      'temporaryGoals': true,
+      'focusMealIds': [],
+      'receipts': [
+        {'id': 'log', 'tool': 'log_restaurant_food', 'changedPlan': false}
+      ],
+      'localChanges': {
+        'upserts': [
+          {...row, 'planned': false, 'servings': 1}
+        ],
+        'deletes': []
+      },
+      'loggedMeals': [
+        {
+          ...row,
+          'loggedEntryId': row['id'],
+          'ingredients': [],
+          'instructions': [],
+          'source': {
+            'name': 'In-N-Out Burger',
+            'url': 'https://www.in-n-out.com/menu/nutrition-info'
+          },
+        }
+      ],
+    }, request, current);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  testWidgets('Coach records a restaurant meal and opens its read-only label',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final mealLog = CoachMealLog(open: () async => repository);
+    final controller = CoachController(FakeClient(),
+        turnService: RestaurantTurn(), mealLog: mealLog);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(host(AiCoachScreen(controller: controller)));
+    controller.send('I ate an In-N-Out Double-Double for lunch');
+    await tester.pumpAndSettle();
+    expect(controller.error, isNull);
+    final entry = (await repository.loadForDate(DateTime.now())).single;
+    expect(entry.nutritionPerServing.calories, 610);
+    expect(entry.hour, 12);
+    expect(entry.minute, 30);
+    expect(find.byType(MealPreviewCard), findsOneWidget);
+    await tester.tap(find.byType(MealPreviewCard));
+    await tester.pumpAndSettle();
+    expect(find.text('Nutrition Facts'), findsOneWidget);
+    expect(find.text('Nutrition source: In-N-Out Burger'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNothing);
+    expect(find.text('Instructions'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('saving a reviewed plan is idempotent and keeps actual meals', () async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final mealLog = CoachMealLog(open: () async => repository);
+    final plan = previewFixture();
+    final first = plan.meals.first;
+    await mealLog.apply({
+      'upserts': [
+        {
+          'id': 'actual',
+          'date': '2026-11-10',
+          'slot': first.slot,
+          'name': 'Already logged',
+          'serving': '1 bowl',
+          'servings': 1,
+          'time': '07:00',
+          'planned': false,
+          'nutrition': first.nutrition.values,
+        }
+      ],
+      'deletes': [],
+    }, {});
+    await mealLog.saveReviewedPlan(plan);
+    await mealLog.saveReviewedPlan(plan);
+    final entries = await repository.loadForDate(first.date!);
+    expect(entries.where((e) => e.id == 'actual').single.planned, isFalse);
+    expect(
+        entries.where((e) => e.planned).single.foodName, plan.meals.last.name);
+  });
+
   testWidgets(
       'compact card shows meal, slot, local time and macro summary as a button',
       (tester) async {
@@ -92,7 +201,7 @@ void main() {
       'totalSugars': 5
     });
     await tester.pumpWidget(host(SingleChildScrollView(
-        child: NutritionFactsPanel(nutrition: n, serving: '1 bowl'))));
+        child: NutritionFactsPanel(nutrition: n.values, serving: '1 bowl'))));
     expect(find.text('Nutrition Facts'), findsOneWidget);
     expect(find.text('Serving size 1 bowl'), findsOneWidget);
     expect(find.text('Calories'), findsOneWidget);
@@ -132,7 +241,8 @@ void main() {
       'potassium': 4700
     });
     await tester.pumpWidget(host(SingleChildScrollView(
-        child: NutritionFactsPanel(nutrition: n, serving: '1 serving'))));
+        child:
+            NutritionFactsPanel(nutrition: n.values, serving: '1 serving'))));
     expect(find.text('Vitamin D 20 mcg'), findsOneWidget);
     expect(find.text('Calcium 1300 mg'), findsOneWidget);
     expect(find.text('Iron 18 mg'), findsOneWidget);

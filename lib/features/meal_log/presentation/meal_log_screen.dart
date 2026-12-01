@@ -32,6 +32,9 @@ class MealLogScreen extends StatefulWidget {
   State<MealLogScreen> createState() => _MealLogScreenState();
 }
 
+final _defaultMealGoals =
+    NutritionGoals(calories: 2200, protein: 150, fat: 70, carbs: 250);
+
 class _MealLogScreenState extends State<MealLogScreen> {
   // Share these bounds between the arrows and picker to keep every date valid.
   static final _firstDate = DateTime(1900);
@@ -54,6 +57,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
   bool _busy = false;
   String? _error;
   int _request = 0;
+  int _loadedRevision = 0;
   bool _weekCollapsed = false;
   bool? _chosenMealView;
   final _loggedPhotoKey = GlobalKey();
@@ -83,7 +87,10 @@ class _MealLogScreenState extends State<MealLogScreen> {
   @override
   void didUpdateWidget(covariant MealLogScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) _loadGoals();
+    if (widget.active && !oldWidget.active) {
+      _loadGoals();
+      if ((_repository?.revision ?? 0) != _loadedRevision) _load();
+    }
   }
 
   @override
@@ -130,12 +137,9 @@ class _MealLogScreenState extends State<MealLogScreen> {
   }
 
   Future<void> _quickAdd() {
-    final hour = TimeOfDay.now().hour;
-    return _searchFood(
-      _categoryAt(hour),
-      _chosenMealView == true ? null : hour,
-      quickAdd: true,
-    );
+    final now = TimeOfDay.now();
+    return _searchFood(_categoryAt(now.hour), now.hour,
+        quickAddMinute: now.minute);
   }
 
   MealCategory _categoryAt(int hour) => switch (hour) {
@@ -148,7 +152,9 @@ class _MealLogScreenState extends State<MealLogScreen> {
   Future<void> _addAt(int hour) => _searchFood(_categoryAt(hour), hour);
 
   Future<void> _searchFood(MealCategory category, int? hour,
-      {bool quickAdd = false}) async {
+      {int? quickAddMinute}) async {
+    final quickAdd = quickAddMinute != null;
+    var minute = quickAddMinute;
     final repository = _repository;
     if (repository == null) return;
     final date = _date;
@@ -158,55 +164,25 @@ class _MealLogScreenState extends State<MealLogScreen> {
         builder: (_) => StatefulBuilder(
           builder: (searchContext, updatePicker) => FoodSearchScreen(
             hour: hour,
-            startInQuickAdd: quickAdd,
+            quickAdd: quickAdd,
             destinationControl: quickAdd
                 ? ActionChip(
-                    tooltip: hour == null ? 'Change meal' : 'Change log time',
-                    avatar: Icon(
-                        hour == null ? Icons.restaurant : Icons.schedule,
-                        size: 16),
-                    label: Text(hour == null
-                        ? categoryLabel(category)
-                        : _hourLabel(searchContext, hour!)),
+                    tooltip: 'Change log time',
+                    avatar: const Icon(Icons.schedule, size: 16),
+                    label: Text(MaterialLocalizations.of(searchContext)
+                        .formatTimeOfDay(
+                            TimeOfDay(hour: hour!, minute: minute!))),
                     onPressed: () async {
-                      if (hour == null) {
-                        final chosen = await showDialog<MealCategory>(
-                          context: searchContext,
-                          builder: (context) => SimpleDialog(
-                            title: const Text('Choose a meal'),
-                            children: [
-                              for (final meal in _mealOrder)
-                                SimpleDialogOption(
-                                  onPressed: () => Navigator.pop(context, meal),
-                                  child: Text(categoryLabel(meal)),
-                                ),
-                            ],
-                          ),
-                        );
-                        if (chosen != null && searchContext.mounted) {
-                          updatePicker(() => category = chosen);
-                        }
-                      } else {
-                        final chosen = await showDialog<int>(
-                          context: searchContext,
-                          builder: (context) => SimpleDialog(
-                            title: const Text('Choose an hour'),
-                            children: [
-                              for (var hour = 0; hour < 24; hour++)
-                                SimpleDialogOption(
-                                  onPressed: () => Navigator.pop(context, hour),
-                                  child: Text(_hourLabel(context, hour)),
-                                ),
-                            ],
-                          ),
-                        );
-                        if (chosen != null && searchContext.mounted) {
-                          updatePicker(() {
-                            hour = chosen;
-                            category = _categoryAt(chosen);
-                          });
-                        }
-                      }
+                      final chosen = await showTimePicker(
+                        context: searchContext,
+                        initialTime: TimeOfDay(hour: hour!, minute: minute!),
+                      );
+                      if (chosen == null || !searchContext.mounted) return;
+                      updatePicker(() {
+                        hour = chosen.hour;
+                        minute = chosen.minute;
+                        category = _categoryAt(chosen.hour);
+                      });
                     },
                   )
                 : null,
@@ -214,12 +190,14 @@ class _MealLogScreenState extends State<MealLogScreen> {
                 ? () => Navigator.of(searchContext).push<bool>(
                       MaterialPageRoute(
                         builder: (_) => BatchMealLogScreen(
-                            date: date, repository: repository),
+                            date: date,
+                            repository: repository,
+                            goals: _goals ?? _defaultMealGoals),
                       ),
                     )
                 : null,
             calories: _summary?.calories,
-            calorieGoal: _goals?.calories ?? 2200,
+            calorieGoal: (_goals ?? _defaultMealGoals).calories,
             repository: LocalFoodRepository(),
             onSaveDirect: (selection) async {
               final estimate = selection.food.source == 'meal_photo_estimate';
@@ -228,6 +206,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                 date: date,
                 category: category,
                 hour: hour,
+                minute: minute,
                 foodName: selection.food.name,
                 servingLabel: estimate
                     ? '${selection.portion} (est.)'
@@ -245,9 +224,11 @@ class _MealLogScreenState extends State<MealLogScreen> {
                   date: date,
                   category: category,
                   hour: hour,
+                  minute: minute,
                   food: selection?.food,
                   suggestedServingLabel: selection?.servingLabel,
                   reviewNote: selection?.reviewNote,
+                  goals: _goals ?? _defaultMealGoals,
                   onSave: repository.add,
                 ),
               ),
@@ -331,11 +312,13 @@ class _MealLogScreenState extends State<MealLogScreen> {
     try {
       _repository ??=
           widget.repository ?? await createDefaultMealLogRepository();
+      final revision = _repository!.revision;
       final entries = await _repository!.loadForDate(date);
       final summary = const NutritionCalculator().forDay(date, entries);
       final weeklySummary = await _repository!.loadWeeklySummary(date);
       if (!mounted || request != _request) return;
       setState(() {
+        _loadedRevision = revision;
         _entries = entries;
         _summary = summary;
         _weeklySummary = weeklySummary;
@@ -394,6 +377,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
           date: _date,
           category: entry.category,
           entry: entry,
+          goals: _goals ?? _defaultMealGoals,
           onDelete: (meal) => repository.delete(meal.id),
           onSave: repository.update,
         ),
@@ -857,17 +841,12 @@ class _MacroStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final targets = goals ?? _defaultMealGoals;
     final metrics = [
-      (
-        'Calories',
-        '🔥',
-        summary.calories,
-        goals?.calories ?? 2200,
-        AppColors.coral
-      ),
-      ('Protein', 'P', summary.protein, goals?.protein ?? 150, AppColors.gold),
-      ('Fat', 'F', summary.fat, goals?.fat ?? 70, AppColors.sage),
-      ('Carbs', 'C', summary.carbs, goals?.carbs ?? 250, AppColors.pine),
+      ('Calories', '🔥', summary.calories, targets.calories, AppColors.coral),
+      ('Protein', 'P', summary.protein, targets.protein, AppColors.gold),
+      ('Fat', 'F', summary.fat, targets.fat, AppColors.sage),
+      ('Carbs', 'C', summary.carbs, targets.carbs, AppColors.pine),
     ];
 
     return Semantics(
@@ -1220,6 +1199,11 @@ class _FoodCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final nutrients = const NutritionCalculator().forEntry(entry);
+    final minute = entry.minute;
+    final time = minute == null
+        ? null
+        : MaterialLocalizations.of(context)
+            .formatTimeOfDay(TimeOfDay(hour: entry.hour!, minute: minute));
     final radius = BorderRadius.circular(13);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -1245,7 +1229,9 @@ class _FoodCard extends StatelessWidget {
                       Text(
                         '${nutrients.calories.round()} cal · '
                         '${nutrients.protein.round()}P · ${nutrients.fat.round()}F · '
-                        '${nutrients.carbs.round()}C · ${entry.servings} × ${entry.servingLabel}',
+                        '${nutrients.carbs.round()}C · ${entry.servings} × ${entry.servingLabel}'
+                        '${time == null ? '' : ' · $time'}'
+                        '${entry.planned ? ' · Planned' : ''}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],

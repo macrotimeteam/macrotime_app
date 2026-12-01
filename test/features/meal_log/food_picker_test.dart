@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/meal_log/presentation/food_picker.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
+import 'package:macro_time/features/profile/data/food_data_central.dart';
 import 'package:macro_time/features/profile/data/in_memory_food_repository.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 
@@ -25,6 +26,9 @@ Map<String, dynamic> product(String code, String name) => {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
+  setUpAll(() async {
+    await FoodDataCentral.load();
+  });
 
   late InMemoryFoodRepository repository;
   late FoodLogSelection? reviewed;
@@ -50,7 +54,6 @@ void main() {
       theme: AppTheme.light,
       home: FoodPicker(
         repository: repository,
-        loadSavedFoods: () async {},
         onLog: (selection) async {
           reviewed = selection;
           return false;
@@ -78,7 +81,6 @@ void main() {
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => FoodPicker(
               repository: repository,
-              loadSavedFoods: () async {},
               onLog: (_) async => throw StateError('Unexpected review screen'),
               onSaveDirect: (selection) async => saved.add(selection),
               findBarcode: (code) async {
@@ -121,7 +123,7 @@ void main() {
       return [
         product('123', 'Roasted Chicken'),
         product('456', 'Chicken Thighs'),
-        product('123', 'Duplicate Chicken'),
+        product('123', 'Duplicate Chicken Pie'),
         {'code': '789', 'product_name': 'Missing nutrition'},
       ];
     });
@@ -138,10 +140,9 @@ void main() {
     expect(searches, ['chicken']);
     expect(find.text('Chicken Breast'), findsOneWidget);
     expect(find.text('Roasted Chicken'), findsOneWidget);
-    expect(find.text('Chicken Thighs'), findsOneWidget);
     expect(find.text('Saved foods'), findsNothing);
     expect(find.text('Open Food Facts'), findsNothing);
-    expect(find.text('Duplicate Chicken'), findsNothing);
+    expect(find.text('Duplicate Chicken Pie'), findsNothing);
     expect(find.text('Missing nutrition'), findsNothing);
 
     await tester.tap(find.text('Roasted Chicken'));
@@ -149,6 +150,11 @@ void main() {
     expect(reviewed?.food.source, 'open_food_facts');
     expect(reviewed?.food.calories, 150);
     expect(reviewed?.reviewNote, contains('Open Food Facts'));
+    final results = find.descendant(
+        of: find.byType(ListView), matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('Chicken Thighs'), 200,
+        scrollable: results);
+    expect(find.text('Chicken Thighs'), findsOneWidget);
   });
 
   testWidgets('an idle query looks up more foods without closing the keyboard',
@@ -186,17 +192,45 @@ void main() {
     expect(find.text('Chicken Breast'), findsNothing);
   });
 
-  testWidgets('public search failure leaves saved foods usable',
-      (tester) async {
+  testWidgets('public search failure leaves USDA foods usable', (tester) async {
     await showPicker(tester, (_) async => throw StateError('offline'));
-    await tester.enterText(find.byType(TextField), 'chicken');
+    await tester.enterText(find.byType(TextField), 'chicken breast');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Find'));
     await tester.pumpAndSettle();
     expect(find.text('Could not look up more foods. Retry'), findsOneWidget);
     await tester.tap(find.text('Chicken Breast'));
     await tester.pumpAndSettle();
-    expect(reviewed?.food.id, 'chicken');
+    expect(reviewed?.food.id, 'fdc_171477');
+  });
+
+  testWidgets('chicken breast ranks USDA first and excludes unrelated names',
+      (tester) async {
+    await showPicker(
+        tester,
+        (_) async => [
+              product('1', 'Chicken'),
+              product('2', 'Chicken Fillet'),
+              product('3', 'Chicken Breast'),
+              product('4', 'Breaded Chicken Breast with Rice'),
+              product('5', 'Breaded Chicken Breast with Rice'),
+              product('6', 'Chopped Chicken Breast'),
+            ]);
+    expect(find.text('Recommended'), findsOneWidget);
+    expect(find.textContaining('USDA FoodData Central'), findsWidgets);
+    await tester.enterText(find.byType(TextField), 'chicken breast');
+    await tester.pump();
+    await tester.tap(find.text('Find'));
+    await tester.pumpAndSettle();
+    final cards = tester.widgetList<ListTile>(find.byType(ListTile));
+    final titles = cards.map((tile) => (tile.title as Text).data).toList();
+    expect(titles.first, 'Chicken Breast');
+    expect(titles.take(5), everyElement(contains('Chicken Breast')));
+    expect(titles[5], 'Breaded Chicken Breast with Rice');
+    expect(titles, hasLength(6));
+    await tester.tap(find.text('Chicken Breast'));
+    await tester.pumpAndSettle();
+    expect(reviewed?.food.id, 'fdc_171477');
   });
 
   testWidgets('Quick Add computes energy and Library shows saved foods',

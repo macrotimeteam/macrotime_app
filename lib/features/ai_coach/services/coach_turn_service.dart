@@ -33,12 +33,16 @@ class CoachTurnResult {
       required this.kind,
       required this.planChanged,
       this.plan,
+      this.loggedMeals = const [],
+      this.localChanges,
       this.focusMealIds = const []});
   final String message;
   final CoachTurnKind kind;
   final bool planChanged;
   final MealPlanPreview? plan;
   final List<String> focusMealIds;
+  final List<MealPreview> loggedMeals;
+  final Map<String, dynamic>? localChanges;
 
   factory CoachTurnResult.parse(
       Object? raw, Map<String, Object?> request, MealPlanPreview? current) {
@@ -78,13 +82,24 @@ class CoachTurnResult {
     for (final entry in receipts) {
       final receipt = planObject(entry);
       if (!receiptIds.add(planText(receipt['id'], 100)) ||
-          !{...mutations, 'log_food'}.contains(receipt['tool'])) {
+          !{
+            ...mutations,
+            'log_food',
+            'log_manual_meal',
+            'log_restaurant_food',
+            'edit_logged_meal',
+            'move_logged_meal',
+            'delete_logged_meal'
+          }.contains(receipt['tool'])) {
         throw const FormatException('Unknown action receipt');
       }
     }
     final changed = root['planChanged'] as bool;
     if (changed !=
-            receipts.any((r) => mutations.contains((r as Map)['tool'])) ||
+            receipts.any((r) =>
+                mutations.contains((r as Map)['tool']) ||
+                (r['tool'] == 'log_restaurant_food' &&
+                    r['changedPlan'] == true)) ||
         (!changed && root['plan'] != null) ||
         (changed &&
             root['plan'] == null &&
@@ -107,11 +122,25 @@ class CoachTurnResult {
             .any((id) => !(available?.meals.any((m) => m.id == id) ?? false))) {
       throw const FormatException('Invalid focus context');
     }
+    final logged = root['loggedMeals'] ?? const [];
+    final changes = root['localChanges'];
+    if (logged is! List ||
+        logged.length > 20 ||
+        (changes != null &&
+            (root['kind'] != 'complete' || request['localMeals'] == null))) {
+      throw const FormatException('Unexpected Meal Log changes');
+    }
     return CoachTurnResult(
         message: planText(root['message'], 8000),
         kind: CoachTurnKind.values.byName(root['kind'] as String),
         planChanged: changed,
         plan: plan,
+        loggedMeals: [
+          for (final item in logged)
+            MealPreview.fromJson(item,
+                id: planText(planObject(item)['id'], 200))
+        ],
+        localChanges: changes == null ? null : planObject(changes),
         focusMealIds: List<String>.unmodifiable(focus));
   }
 }

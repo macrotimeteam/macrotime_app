@@ -10,12 +10,14 @@ import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
+import 'package:macro_time/features/meal_log/models/serving_unit.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/batch_meal_log_screen.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
 import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storage.dart';
 import 'package:macro_time/features/meal_log/services/meal_entry_id.dart';
+import 'package:macro_time/features/profile/data/food_data_central.dart';
 import '../../support/meal_log_directory.dart';
 // ignore: depend_on_referenced_packages
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -55,6 +57,10 @@ class _GalleryPhoto extends ImagePickerPlatform {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await FoodDataCentral.load();
+  });
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final day = DateTime(2026, 10, 11);
   MealEntry entry(String id) => MealEntry(
@@ -144,26 +150,28 @@ void main() {
     await scroll(tester, find.text('Save meal'), 200);
   }
 
-  testWidgets('Quick Add opens Add food and saves to the chosen hour',
+  testWidgets('Quick Add opens Search and saves the current hour and minute',
       (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
 
+    final before = TimeOfDay.now();
     await tap(tester, find.byTooltip('Quick add food'));
-    expect(find.text('Add food'), findsOneWidget);
-    expect(find.text('Known nutrition'), findsOneWidget);
+    final after = TimeOfDay.now();
+    expect(find.widgetWithText(AppBar, 'Quick Add'), findsOneWidget);
+    expect(find.text('Food name or brand'), findsOneWidget);
+    expect(find.text('Known nutrition'), findsNothing);
 
-    await tap(tester, find.byTooltip('Change log time'));
-    await tap(tester, find.widgetWithText(SimpleDialogOption, '9 AM'));
+    await tap(tester, find.widgetWithText(TextButton, 'Quick Add'));
     await tester.enterText(find.widgetWithText(TextField, 'Energy'), '90');
     await tap(tester, find.text('Review entry'));
     await scroll(tester, find.text('Save meal'), 200);
     await tap(tester, find.text('Save meal'));
 
-    final entries = await repository.loadForDate(day);
-    expect(entries.single.hour, 9);
-    expect(entries.single.category, MealCategory.breakfast);
-    expect(entries.single.nutritionPerServing.calories, 90);
+    final entry = (await repository.loadForDate(day)).single;
+    expect(TimeOfDay(hour: entry.hour!, minute: entry.minute!),
+        anyOf(before, after));
+    expect(entry.nutritionPerServing.calories, 90);
   });
 
   testWidgets('batch logging saves two meals together', (tester) async {
@@ -212,7 +220,7 @@ void main() {
   });
 
   testWidgets(
-      'searching saved foods prefills nutrition and saves to the selected hour',
+      'searching USDA foods prefills nutrition and saves to the selected hour',
       (tester) async {
     final repository = MealLogRepository(MemoryMealLogStorage());
     await show(tester, repository);
@@ -220,12 +228,95 @@ void main() {
     await tester.enterText(find.byType(TextField), 'salmon');
     await tester.pumpAndSettle(const Duration(milliseconds: 200));
     expect(find.text('Chicken Breast'), findsNothing);
-    await tap(tester, find.text('Salmon'));
+    await tap(tester, find.text('Salmon (Wild, Cooked)'));
+    expect(find.text('Impact on daily targets'), findsOneWidget);
+    expect(find.byKey(const ValueKey('meal-field-0')), findsNothing);
+    await tester.enterText(find.byKey(const ValueKey('meal-field-2')), '2');
+    await tester.pump();
+    expect(find.text('364'), findsOneWidget);
+    expect(find.text('17%'), findsOneWidget);
+    await tap(tester, find.text('Meal details'));
+    expect(find.text('Nutrition Facts'), findsOneWidget);
+    expect(find.text('Serving size 100 g'), findsOneWidget);
+    expect(find.text('182'), findsOneWidget);
+    expect(find.text('Dietary Fiber 0 g†'), findsOneWidget);
+    expect(find.text('Sodium 0 mg†'), findsOneWidget);
+    final sodiumRow = find
+        .ancestor(of: find.text('Sodium 0 mg†'), matching: find.byType(Row))
+        .first;
+    expect(find.descendant(of: sodiumRow, matching: find.text('0%')),
+        findsOneWidget);
+    expect(find.text('17% of your goal'), findsOneWidget);
+    await tap(tester, find.text('Edit details'));
+    final unit = find.byKey(const ValueKey('meal-serving-unit'));
+    final size = find.byKey(const ValueKey('meal-field-1'));
+    await tap(tester, unit);
+    expect(find.text('Custom label'), findsNothing);
+    await tap(tester, find.text('Cups').last);
+    expect(tester.widget<TextFormField>(size).controller!.text, isEmpty);
+    await tester.ensureVisible(size);
+    await tester.enterText(size, '0.75');
+    await tester.pumpAndSettle();
+    expect(find.text('Each: 0.75 cups'), findsOneWidget);
+    await tap(tester, unit);
+    await tap(tester, find.text('Pounds (lb)').last);
+    expect(find.text('Each: 0.22 lb'), findsOneWidget);
+    await tap(tester, unit);
+    await tap(tester, find.text('Ounces (oz)').last);
+    expect(tester.widget<TextFormField>(size).controller!.text, '3.527');
+    expect(find.text('Each: 3.527 oz'), findsOneWidget);
+    final fatField = find.byKey(const ValueKey('meal-field-6'));
+    await tester.ensureVisible(fatField);
+    await tester.enterText(fatField, '10');
+    await tap(tester, find.text('View nutrition facts'));
+    expect(find.text('Total Fat 10 g'), findsOneWidget);
+    expect(find.text('Serving size 3.527 oz'), findsOneWidget);
     await tap(tester, find.text('Save meal'));
     final saved = (await repository.loadForDate(day)).single;
-    expect(saved.foodName, 'Salmon');
+    expect(saved.foodName, 'Salmon (Wild, Cooked)');
     expect(saved.hour, 7);
-    expect(saved.nutritionPerServing.calories, 208);
+    expect(saved.servings, 2);
+    expect(saved.servingLabel, '3.527 oz');
+    expect(saved.servingUnit, ServingUnit.ounces);
+    expect(saved.nutritionPerServing.calories, 182);
+    expect(saved.nutritionPerServing.fat, 10);
+  });
+
+  testWidgets('USDA cup and item weights convert and survive editing',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    await show(tester, repository);
+    await tap(tester, addAt(7));
+    await tap(tester, find.text('Chicken Breast'));
+    await tap(tester, find.text('Meal details'));
+    await tap(tester, find.text('Edit details'));
+    final unit = find.byKey(const ValueKey('meal-serving-unit'));
+    Future<void> choose(String label) async {
+      await tap(tester, unit);
+      await tap(tester, find.text(label).last);
+    }
+
+    await choose('Items');
+    expect(find.text('Each: 0.581 items'), findsOneWidget);
+    expect(find.text('1 item (boneless, skinless breast) ≈ 172 g'),
+        findsOneWidget);
+    await choose('Cups');
+    expect(find.text('Each: 0.714 cups'), findsOneWidget);
+    expect(find.text('1 cup (chopped or diced) ≈ 140 g'), findsOneWidget);
+    await tap(tester, find.text('Save meal'));
+
+    final saved = (await repository.loadForDate(day)).single;
+    expect(saved.servingUnit, ServingUnit.cups);
+    expect(saved.servingGrams, 100);
+    expect(saved.referenceFoodId, 'fdc_171477');
+    expect(saved.nutritionPerServing.calories, 165);
+    await foodAction(tester, 'Edit', entryId: saved.id);
+    await tap(tester, find.text('Meal details'));
+    await tap(tester, find.text('Edit details'));
+    await choose('Grams (g)');
+    expect(find.text('Each: 100 g'), findsOneWidget);
+    await tap(tester, find.text('Save meal'));
+    expect((await repository.loadForDate(day)).single.servingLabel, '100 g');
   });
 
   testWidgets('week follows the finger and snaps before updating the date',
@@ -430,6 +521,8 @@ void main() {
     expect(find.text('200/2200'), findsOneWidget);
     expect(find.text('10/150'), findsOneWidget);
     await foodAction(tester, 'Edit');
+    await tap(tester, find.text('Meal details'));
+    await tap(tester, find.text('Edit details'));
     await tester.enterText(
         find.byKey(const ValueKey('meal-field-0')), 'Edited rice');
     await scroll(tester, find.text('Save meal'), 200);

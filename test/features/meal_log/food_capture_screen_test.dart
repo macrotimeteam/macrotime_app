@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
+import 'package:macro_time/features/meal_log/services/gemini_meal_photo.dart';
+import 'package:macro_time/features/profile/data/food_data_central.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 
 class _TestPhotos extends FoodPhotoService {
@@ -45,7 +47,58 @@ class _TestPhotos extends FoodPhotoService {
   }
 }
 
+class _GeminiReply extends GeminiMealPhoto {
+  @override
+  Future<Map<String, dynamic>> analyze(
+    Uint8List photo, {
+    required String description,
+    required String label,
+    required String modifiers,
+  }) async =>
+      {
+        'confidence': 'high',
+        'name': 'Apple pie, apple',
+        'portion': '1 slice',
+        'calories': 220,
+        'protein': 2,
+        'carbs': 32,
+        'fat': 9,
+      };
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    await FoodDataCentral.load();
+  });
+
+  test('Gemini cannot turn an intact apple into apple pie', () async {
+    const channel = MethodChannel('macrotime/food_vision');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final estimateCalls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      estimateCalls.add(call.method);
+      return {
+        'name': 'Apple',
+        'portion': '1 fruit',
+        'calories': 95,
+        'protein': .5,
+        'carbs': 25,
+        'fat': .3,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final service = FoodPhotoService(gemini: _GeminiReply());
+    final estimate = await service.estimate(
+        PhotoEvidence(const [], const ['food', 'fruit', 'apple'],
+            cloudPhoto: Uint8List(1)),
+        '');
+
+    expect(estimateCalls, ['estimate']);
+    expect(estimate?.food.name, 'Apple');
+  });
+
   Future<void> openPhoto(WidgetTester tester, FoodCaptureScreen screen) async {
     await tester.pumpWidget(MaterialApp(home: screen));
     await tester.pump();
@@ -157,6 +210,29 @@ void main() {
     expect(saved.single.food.calories, 45);
     expect(find.textContaining('Similar products'), findsNothing);
     expect(find.text('Almond milk matcha latte'), findsNothing);
+  });
+
+  testWidgets('a whole apple uses USDA nutrition without looking up apple pie',
+      (tester) async {
+    final entries = <FoodLogSelection>[];
+    final queries = <String>[];
+    await openPhoto(
+        tester,
+        FoodCaptureScreen(
+          photoService: _TestPhotos(
+              estimateAvailable: false,
+              photo: const PhotoEvidence([], ['food', 'fruit', 'apple'])),
+          onSaveEstimate: (selection) async => entries.add(selection),
+          searchPublicFoods: (query) async {
+            queries.add(query);
+            return [];
+          },
+        ));
+    await tester.tap(find.text('Analyze photo'));
+    await tester.pumpAndSettle();
+    expect(entries.single.food.name, 'Apple');
+    expect(entries.single.portion, '1 fruit (about 182 g)');
+    expect(queries, isEmpty);
   });
 
   testWidgets('a persimmon photo uses the visible fruit as one portion',

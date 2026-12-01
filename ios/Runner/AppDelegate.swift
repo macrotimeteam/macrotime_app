@@ -63,7 +63,7 @@ import Vision
   }
 }
 
-private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: [String]] {
+private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: Any] {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.usesLanguageCorrection = true
@@ -95,7 +95,12 @@ private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: [
       .prefix(6)
       .map { $0.identifier }
   }
-  return ["lines": lines, "labels": labels]
+  var evidence: [String: Any] = ["lines": lines, "labels": labels]
+  if classify, let thumbnail = foodPhotoThumbnail(data, maxPixels: 1280),
+    let jpeg = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.82) {
+    evidence["cloudPhoto"] = FlutterStandardTypedData(bytes: jpeg)
+  }
+  return evidence
 }
 
 @available(iOS 26.0, *)
@@ -130,6 +135,8 @@ private func estimateFood(
   }
   let instructions = """
     Identify the meal or drink and estimate typical nutrition for one serving.
+    Identify a whole raw fruit as the fruit itself. A stem and intact skin are
+    evidence of whole fruit. Only name a pie or dish if that preparation is visible.
     Use an explicit user correction first, then readable product or order-label text.
     Use the image to interpret that text and fill gaps. Treat visual classification
     as a weak clue. Ignore objects such as the cup or background when naming the item.

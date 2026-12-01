@@ -10,8 +10,10 @@ class CoachMessage {
       required this.role,
       required this.text,
       this.plan,
+      this.loggedMeals = const [],
       this.state = CoachMessageState.complete});
   final MealPlanPreview? plan;
+  final List<MealPreview> loggedMeals;
   final int id;
   final CoachRole role;
   final String text;
