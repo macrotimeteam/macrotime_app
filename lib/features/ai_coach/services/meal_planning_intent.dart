@@ -60,6 +60,9 @@ bool isClearNewPlanRequest(String input, {required bool hasCurrentPlan}) {
       .hasMatch(text)) {
     return false;
   }
+  if (RegExp(
+          r'\b(?:(?:(?:i|we) (?:really |now )?(?:like|love|hate|dislike|prefer|have|own|use)|(?:i|we) (?:don t|dont|do not|no longer) (?:like|have|own|use)|my favorite|remember that|add to my|put on my))\b')
+      .hasMatch(text)) return false;
   if (isMealPlanningRequest(input)) return true;
   if (RegExp(r'\b(?:do not|don t|dont|never|stop)\s+(?:plan|make|create|generate)\b')
           .hasMatch(text) ||

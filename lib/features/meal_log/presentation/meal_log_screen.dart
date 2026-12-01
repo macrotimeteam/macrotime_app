@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart' show Simulation;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:macro_time/core/theme/app_colors.dart';
+import 'package:macro_time/features/ai_coach/presentation/meal_details_screen.dart';
 import 'package:macro_time/features/meal_log/models/daily_nutrition_summary.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
@@ -24,10 +25,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// An injected repository supports tests; otherwise the platform factory is used.
 class MealLogScreen extends StatefulWidget {
   const MealLogScreen(
-      {super.key, this.repository, this.initialDate, this.active = true});
+      {super.key,
+      this.repository,
+      this.initialDate,
+      this.active = true,
+      this.savedPlanLocation});
   final MealLogRepository? repository;
   final DateTime? initialDate;
   final bool active;
+  final ({DateTime date, int revision})? savedPlanLocation;
   @override
   State<MealLogScreen> createState() => _MealLogScreenState();
 }
@@ -87,10 +93,18 @@ class _MealLogScreenState extends State<MealLogScreen> {
   @override
   void didUpdateWidget(covariant MealLogScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !oldWidget.active) {
-      _loadGoals();
-      if ((_repository?.revision ?? 0) != _loadedRevision) _load();
+    if (!widget.active) return;
+    if (!oldWidget.active) _loadGoals();
+    final location = widget.savedPlanLocation;
+    if (location != null &&
+        location != oldWidget.savedPlanLocation &&
+        DateUtils.dateOnly(location.date) != _date) {
+      _selectDate(DateUtils.dateOnly(location.date));
+      return;
     }
+    if ((!oldWidget.active ||
+            widget.savedPlanLocation != oldWidget.savedPlanLocation) &&
+        (_repository?.revision ?? 0) != _loadedRevision) _load();
   }
 
   @override
@@ -368,6 +382,19 @@ class _MealLogScreenState extends State<MealLogScreen> {
   DateTime _offsetDate(int days) =>
       DateTime(_date.year, _date.month, _date.day + days);
 
+  Future<void> _openDetails(MealEntry entry) async {
+    final repository = _repository;
+    if (repository == null) return;
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => MealDetailsScreen.logged(
+        entry: entry,
+        onSave: (updated) => repository.applyCoachChanges(
+            expected: {entry.id: entry}, upserts: [updated], deletes: const []),
+      ),
+    ));
+    if (saved == true && mounted) await _load();
+  }
+
   Future<void> _edit(MealEntry entry) async {
     final repository = _repository;
     if (repository == null) return;
@@ -633,6 +660,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                                 loggedPhotoId: _loggedPhotoId,
                                 loggedPhotoKey: _loggedPhotoKey,
                                 onAdd: () => _searchFood(meal, null),
+                                onOpen: _openDetails,
                                 onEdit: _edit,
                                 onDelete: _delete,
                               ),
@@ -647,6 +675,7 @@ class _MealLogScreenState extends State<MealLogScreen> {
                           loggedPhotoId: _loggedPhotoId,
                           loggedPhotoKey: _loggedPhotoKey,
                           onAdd: () => _addAt(hour),
+                          onOpen: _openDetails,
                           onEdit: _edit,
                           onDelete: _delete,
                         ),
@@ -1046,6 +1075,7 @@ class _HourRow extends StatelessWidget {
     required this.loggedPhotoId,
     required this.loggedPhotoKey,
     required this.onAdd,
+    required this.onOpen,
     required this.onEdit,
     required this.onDelete,
   });
@@ -1055,6 +1085,7 @@ class _HourRow extends StatelessWidget {
   final String? loggedPhotoId;
   final GlobalKey loggedPhotoKey;
   final VoidCallback onAdd;
+  final ValueChanged<MealEntry> onOpen;
   final ValueChanged<MealEntry> onEdit;
   final ValueChanged<MealEntry> onDelete;
 
@@ -1104,6 +1135,7 @@ class _HourRow extends StatelessWidget {
                     loggedPhotoId: loggedPhotoId,
                     loggedPhotoKey: loggedPhotoKey,
                     onAdd: onAdd,
+                    onOpen: onOpen,
                     onEdit: onEdit,
                     onDelete: onDelete,
                   ),
@@ -1124,6 +1156,7 @@ class _FoodEntries extends StatelessWidget {
     required this.loggedPhotoId,
     required this.loggedPhotoKey,
     required this.onAdd,
+    required this.onOpen,
     required this.onEdit,
     required this.onDelete,
   });
@@ -1133,6 +1166,7 @@ class _FoodEntries extends StatelessWidget {
   final String? loggedPhotoId;
   final GlobalKey loggedPhotoKey;
   final VoidCallback onAdd;
+  final ValueChanged<MealEntry> onOpen;
   final ValueChanged<MealEntry> onEdit;
   final ValueChanged<MealEntry> onDelete;
 
@@ -1149,6 +1183,7 @@ class _FoodEntries extends StatelessWidget {
             highlight: entry.id == loggedPhotoId,
             entry: entry,
             border: border,
+            onOpen: () => onOpen(entry),
             onEdit: () => onEdit(entry),
             onDelete: () => onDelete(entry),
           ),
@@ -1186,6 +1221,7 @@ class _FoodCard extends StatelessWidget {
     required this.entry,
     required this.highlight,
     required this.border,
+    required this.onOpen,
     required this.onEdit,
     required this.onDelete,
   });
@@ -1193,6 +1229,7 @@ class _FoodCard extends StatelessWidget {
   final MealEntry entry;
   final bool highlight;
   final Color border;
+  final VoidCallback onOpen;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
 
@@ -1215,7 +1252,7 @@ class _FoodCard extends StatelessWidget {
         ),
         child: InkWell(
           borderRadius: radius,
-          onTap: onEdit,
+          onTap: onOpen,
           child: Padding(
             padding: const EdgeInsets.only(left: 12, top: 6, bottom: 6),
             child: Row(

@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
@@ -480,6 +482,56 @@ void main() {
     expect(tester.widget<Switch>(toggle).value, isTrue);
     await tap(tester, toggle);
     expect(find.byKey(const ValueKey('meal-timeline')), findsOneWidget);
+  });
+
+  testWidgets('saved Coach recipes open details and scale servings',
+      (tester) async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final plan = MealPlanPreview.fromJson({
+      'schemaVersion': 1,
+      'meals': [
+        {
+          'name': 'Air-fryer chicken bowl',
+          'slot': 'breakfast',
+          'date': '2026-10-11',
+          'time': '07:00',
+          'serving': '1 bowl',
+          'ingredients': [
+            {
+              'name': 'Chicken, breast, cooked',
+              'displayName': 'Chicken breast',
+              'amount': 150,
+              'unit': 'g'
+            },
+          ],
+          'instructions': ['Prepare chicken | Pat it dry before seasoning.'],
+          'nutrition': {'calories': 250, 'protein': 30, 'carbs': 20, 'fat': 5},
+        },
+      ],
+    }, id: 'recipe');
+    await CoachMealLog(open: () async => repository).saveReviewedPlan(plan);
+    final saved = (await repository.loadForDate(day)).single;
+    expect(saved.details?.ingredients.single.displayName, 'Chicken breast');
+
+    await show(tester, repository);
+    final card = find.text('Air-fryer chicken bowl');
+    await scroll(tester, card, 120);
+    await tap(tester, card);
+    expect(find.text('Meal details'), findsOneWidget);
+    final servings = find.widgetWithText(TextFormField, 'Servings');
+    await tester.enterText(servings, '2');
+    await scroll(tester, find.text('Chicken breast'), 150);
+    expect(find.text('300 g'), findsOneWidget);
+    await scroll(tester, find.text('Prepare chicken'), 150);
+    expect(find.text('Pat it dry before seasoning.'), findsOneWidget);
+    await tap(tester, find.text('Save servings'));
+
+    final updated = (await repository.loadForDate(day)).single;
+    expect(updated.id, saved.id);
+    expect(updated.servings, 2);
+    expect(updated.details?.instructions, saved.details?.instructions);
+    await CoachMealLog(open: () async => repository).saveReviewedPlan(plan);
+    expect((await repository.loadForDate(day)).single.servings, 2);
   });
 
   testWidgets('zero servings prompts deletion confirmation', (tester) async {

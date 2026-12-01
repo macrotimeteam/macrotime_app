@@ -22,11 +22,13 @@ class AiCoachScreen extends StatefulWidget {
       this.controller,
       this.active = true,
       this.onOpenCoach,
+      this.onPlanSaved,
       this.reviewedPlanDestination});
   final CoachController? controller;
   final ReviewedMealPlanDestination? reviewedPlanDestination;
   final bool active;
   final VoidCallback? onOpenCoach;
+  final ValueChanged<DateTime>? onPlanSaved;
   @override
   State<AiCoachScreen> createState() => _AiCoachScreenState();
 }
@@ -112,6 +114,12 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
       await destination.saveReviewedPlan(plan);
       if (mounted) {
         setState(() => _savedPlanId = plan.id);
+        final dates = plan.meals
+            .where((meal) => meal.loggedEntryId == null)
+            .map((meal) => meal.date ?? DateTime.now())
+            .toList()
+          ..sort();
+        widget.onPlanSaved?.call(dates.isEmpty ? DateTime.now() : dates.first);
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Meal plan saved to Meal Log.')));
       }
@@ -201,14 +209,20 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Widget _backgroundPlanStatus() => Semantics(
+  Widget _backgroundPlanStatus() {
+    final progress = switch (_coach.progressKind) {
+      CoachProgressKind.generation => 'Building your meal plan…',
+      CoachProgressKind.adjustment ||
+      CoachProgressKind.schedule =>
+        'Updating your meal plan…',
+      CoachProgressKind.conversation => 'Coach is working…',
+    };
+    return Semantics(
       liveRegion: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AnimatedCoachStatus(_coach.planAccepted
-              ? 'Building your meal plan…'
-              : 'Starting your meal plan…'),
+          AnimatedCoachStatus(_coach.planAccepted ? progress : 'Starting…'),
           if (_coach.planAccepted) ...[
             const SizedBox(height: 8),
             const Text(
@@ -216,15 +230,19 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                 style: AppFonts.body),
             if (_coach.planNotificationsEnabled)
               const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('We’ll notify you when it’s ready.'))
+                padding: EdgeInsets.only(top: 8),
+                child: Text('We’ll notify you when your plan is ready.'),
+              )
             else if (FirebaseBackgroundCoachPlans.supportsNotifications)
               TextButton(
-                  onPressed: _askingNotifications ? null : _notifyWhenReady,
-                  child: const Text('Notify me')),
+                onPressed: _askingNotifications ? null : _notifyWhenReady,
+                child: const Text('Notify me'),
+              ),
           ],
         ],
-      ));
+      ),
+    );
+  }
 
   @override
   void dispose() {

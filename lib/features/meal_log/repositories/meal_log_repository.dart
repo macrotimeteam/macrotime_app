@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_codec.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_storage.dart';
@@ -34,6 +37,15 @@ class MealLogRepository {
             (await _load()).where((entry) => dates.contains(entry.date)));
       });
 
+  Future<Map<String, MealEntry>> loadByIds(Set<String> ids) =>
+      _serialize(() async => {
+            for (final entry in await _load())
+              if (ids.contains(entry.id)) entry.id: entry
+          });
+
+  static String entryVersion(MealEntry entry) =>
+      sha256.convert(utf8.encode(_codec.encode([entry]))).toString();
+
   /// Commits a Coach turn as one write. Concurrent edits to affected entries
   /// invalidate the turn, while retrying an already applied turn is harmless.
   Future<void> applyCoachChanges({
@@ -41,6 +53,7 @@ class MealLogRepository {
     required List<MealEntry> upserts,
     required List<String> deletes,
     bool avoidConsumedSlots = false,
+    Map<String, String?>? expectedVersions,
   }) =>
       _serialize(() async {
         final entries = {for (final entry in await _load()) entry.id: entry};
@@ -63,8 +76,13 @@ class MealLogRepository {
           }
         }
         for (final id in ids) {
-          if (!same(entries[id], expected[id]) &&
-              !same(entries[id], updates[id])) {
+          final current = entries[id];
+          final baselineMatches = expectedVersions == null
+              ? same(current, expected[id])
+              : expectedVersions.containsKey(id) &&
+                  (current == null ? null : entryVersion(current)) ==
+                      expectedVersions[id];
+          if (!baselineMatches && !same(entries[id], updates[id])) {
             throw StateError('Meal Log changed while Coach was working');
           }
         }

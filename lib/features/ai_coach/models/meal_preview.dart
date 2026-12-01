@@ -7,6 +7,8 @@ class PreviewIngredient {
   PreviewIngredient.fromJson(Object? raw) {
     final map = planObject(raw);
     name = planText(map['name'], 120);
+    displayName =
+        map['displayName'] == null ? null : planText(map['displayName'], 64);
     amount = planNumber(map['amount']);
     if (amount == 0) {
       throw const FormatException('Ingredient amount must be positive');
@@ -23,10 +25,11 @@ class PreviewIngredient {
   }
   late final String name, unit;
   late final double amount;
-  late final String? preparation;
+  late final String? preparation, displayName;
   late final int? fdcId;
   Map<String, Object?> toJson() => {
         'name': name,
+        if (displayName != null) 'displayName': displayName,
         'amount': amount,
         'unit': unit,
         if (preparation != null) 'preparation': preparation,

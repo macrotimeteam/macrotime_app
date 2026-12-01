@@ -364,3 +364,36 @@ test("provider failure keeps draft and logs uncommitted", async () => {
   await assert.rejects(api.handler(input()), e => e.code === "unavailable");
   assert.deepEqual(api.commits, []);
 });
+
+test("Gemini can remember food and equipment while changing only a recipe's cooking directions", async () => {
+  const changes = [
+    { operation: "dislike", items: ["Mushrooms"] },
+    { operation: "like", items: ["Brown rice"] },
+    { operation: "add_equipment", items: ["Air fryer", "Rice cooker"] },
+  ];
+  const instructions = ["Prepare | Pat the chicken dry and season it.", "Cook | Air fry and check for doneness."];
+  const api = backend([
+    call("update_preferences", { changes }),
+    call("update_cooking_instructions", { meals: [{ mealId: "meal-1", instructions }] }),
+    finish("Saved your preferences and updated the cooking directions."),
+  ], { intentOverride: { mode: "action", actions: [{ kind: "preferences" }, { kind: "recipe", mealIds: ["meal-1"] }] } });
+  const request = input("I dislike mushrooms, like brown rice, and have an air fryer and rice cooker. Air fry my lunch instead.");
+  const result = await api.handler(request);
+  assert.deepEqual(api.commits[0][5], changes);
+  assert.match(JSON.stringify(api.modelCalls[2].contents), /Rice cooker/);
+  assert.deepEqual(result.plan.meals[1], { ...request.data.current.plan.meals[1], instructions });
+  assert.equal(result.planChanged, true);
+});
+
+test("planning keeps display names apart from USDA references and nutrition", async () => {
+  const api = backend([
+    call("search_foods", { queries: ["chicken breast"] }),
+    call("replace_plan", { fullDay: false, meals: [newMeal([{ fdcId: 123, grams: 150, displayName: "Chicken breast" }])] }),
+    finish("Your meal plan is ready."),
+  ]);
+  const output = await api.handler(input("Make me a new lunch."));
+  assert.deepEqual(output.plan.meals[0].ingredients[0], {
+    name: "Chicken, cooked", displayName: "Chicken breast", amount: 150, unit: "g", fdcId: 123,
+  });
+  assert.equal(output.plan.meals[0].nutrition.calories, 247.5);
+});

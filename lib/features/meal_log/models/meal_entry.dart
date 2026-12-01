@@ -1,3 +1,4 @@
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/models/serving_unit.dart';
@@ -19,6 +20,7 @@ class MealEntry {
     this.referenceFoodId,
     this.servingGrams,
     this.planned = false,
+    this.details,
 
     /// Optional to support meals saved before serving units existed.
     required this.servings,
@@ -77,6 +79,7 @@ class MealEntry {
   /// Weight of one serving before rounding the displayed unit conversion.
   final double? servingGrams;
   final bool planned;
+  final MealPreview? details;
   final double servings;
   final NutritionValues nutritionPerServing;
 
@@ -108,6 +111,7 @@ class MealEntry {
         referenceFoodId: referenceFoodId,
         servingGrams: servingGrams,
         planned: planned,
+        details: foodName == null || foodName == this.foodName ? details : null,
         servings: servings ?? this.servings,
         nutritionPerServing: nutritionPerServing ?? this.nutritionPerServing,
       );

@@ -9,6 +9,7 @@ import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/repositories/default_meal_log_repository.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:macro_time/features/profile/models/user_food_profile.dart';
 
 class CoachMealLog implements ReviewedMealPlanDestination {
   CoachMealLog({Future<MealLogRepository> Function()? open})
@@ -41,11 +42,34 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     } catch (_) {
       // The Coach callable can still use its existing goal fallback.
     }
+    UserFoodProfile? foodProfile;
+    try {
+      foodProfile = await LocalProfileRepository()
+          .getFoodProfile(LocalProfileRepository.localUserId);
+    } catch (_) {
+      // The server still has preferences remembered through Coach.
+    }
     return (
       entries: {for (final entry in entries) entry.id: entry},
       context: {
         if (goals != null) 'localGoals': goals,
+        if (foodProfile != null)
+          'localFoodPreferences': {
+            'likes': foodProfile.likes
+                .where((food) => food.length <= 120)
+                .take(100)
+                .toList(),
+            'dislikes': foodProfile.dislikes
+                .where((food) => food.length <= 120)
+                .take(100)
+                .toList(),
+          },
         'currentTime': _clock(now.hour, now.minute),
+        if (request['backgroundTurn'] == true)
+          'localVersions': [
+            for (final entry in entries)
+              {'id': entry.id, 'version': MealLogRepository.entryVersion(entry)}
+          ],
         'localMeals': [
           for (final entry in entries)
             {
@@ -75,27 +99,42 @@ class CoachMealLog implements ReviewedMealPlanDestination {
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 
   Future<void> apply(
-      Map<String, dynamic> changes, Map<String, MealEntry> expected) async {
+      Map<String, dynamic> changes, Map<String, MealEntry> expected,
+      {Iterable<MealPreview> details = const [],
+      Map<String, String?>? expectedVersions}) async {
+    final byEntry = {
+      for (final meal in details)
+        if (meal.loggedEntryId != null) meal.loggedEntryId!: meal
+    };
     final upserts = changes['upserts'];
     final deletes = changes['deletes'];
     if (upserts is! List ||
         deletes is! List ||
         upserts.length + deletes.length > 32 ||
-        deletes.any((id) => !expected.containsKey(id))) {
+        deletes.any((id) =>
+            id is! String ||
+            (expectedVersions == null
+                ? !expected.containsKey(id)
+                : !expectedVersions.containsKey(id)))) {
       throw const FormatException('Invalid Meal Log changes');
     }
     if (upserts.isEmpty && deletes.isEmpty) return;
     final repository = await _open();
+    final entries = expectedVersions == null
+        ? expected
+        : await repository.loadByIds(expectedVersions.keys.toSet());
     await repository.applyCoachChanges(
-        expected: expected,
+        expected: entries,
+        expectedVersions: expectedVersions,
         deletes: deletes.cast<String>(),
         upserts: [
-          for (final item in upserts) _readEntry(planObject(item), expected),
+          for (final item in upserts)
+            _readEntry(planObject(item), entries, byEntry),
         ]);
   }
 
-  MealEntry _readEntry(
-      Map<String, dynamic> row, Map<String, MealEntry> expected) {
+  MealEntry _readEntry(Map<String, dynamic> row,
+      Map<String, MealEntry> expected, Map<String, MealPreview> details) {
     final id = planText(row['id'], 200);
     final date = planDate(row['date']);
     final time = row['time'];
@@ -110,6 +149,19 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     final old = expected[id];
     final sameServing =
         old?.foodName == row['name'] && old?.servingLabel == row['serving'];
+    final count = planNumber(row['servings']);
+    final card = details[id];
+    final retained =
+        sameServing && old?.planned == row['planned'] ? old?.details : null;
+    final preview = retained ??
+        (card == null
+            ? null
+            : MealPreview.fromJson({
+                ...card.toJson(),
+                'serving': row['serving'],
+                'nutrition': card.nutrition.values
+                    .map((key, amount) => MapEntry(key, amount / count)),
+              }, id: card.id));
     return MealEntry(
         id: id,
         date: date,
@@ -119,8 +171,9 @@ class CoachMealLog implements ReviewedMealPlanDestination {
         hour: time == null ? null : int.parse((time as String).substring(0, 2)),
         minute: time == null ? null : int.parse((time as String).substring(3)),
         nutritionPerServing: _nutrition(values),
-        servings: planNumber(row['servings']),
+        servings: count,
         planned: row['planned'] as bool,
+        details: preview,
         servingUnit: sameServing ? old?.servingUnit : null,
         referenceFoodId: sameServing ? old?.referenceFoodId : null,
         servingGrams: sameServing ? old?.servingGrams : null);
@@ -152,6 +205,7 @@ class CoachMealLog implements ReviewedMealPlanDestination {
               foodName: meal.name,
               servingLabel: meal.serving,
               planned: true,
+              details: meal,
               servings: 1,
               nutritionPerServing: _nutrition(meal.nutrition)),
     ];
@@ -159,10 +213,18 @@ class CoachMealLog implements ReviewedMealPlanDestination {
         await repository.loadForDates(proposals.map((m) => m.date).toSet());
     bool sameSlot(MealEntry a, MealEntry b) =>
         a.date == b.date && a.category == b.category;
+    final existingById = {for (final entry in entries) entry.id: entry};
     final allowed = proposals
         .where((meal) =>
             !entries.any((row) => !row.planned && sameSlot(meal, row)))
-        .toList();
+        .map((meal) {
+      final previous = existingById[meal.id];
+      if (previous == null ||
+          !previous.planned ||
+          previous.foodName != meal.foodName ||
+          previous.servingLabel != meal.servingLabel) return meal;
+      return meal.copyWith(servings: previous.servings);
+    }).toList();
     await repository.applyCoachChanges(
         expected: {for (final row in entries) row.id: row},
         upserts: allowed,

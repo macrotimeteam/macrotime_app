@@ -105,12 +105,15 @@ void main() {
     final h = AdjustmentHarness();
     addTearDown(h.coach.dispose);
     final destination = RecordingDestination();
+    final openedDates = <DateTime>[];
     h.seed();
     await tester.pump();
     final old = h.coach.currentPlan!;
     await tester.pumpWidget(host(
         AiCoachScreen(
-            controller: h.coach, reviewedPlanDestination: destination),
+            controller: h.coach,
+            reviewedPlanDestination: destination,
+            onPlanSaved: openedDates.add),
         disable: true));
     final oldState = tester.state(find.byType(MealPlanReview));
     h.coach.send("I don't like salmon");
@@ -131,6 +134,7 @@ void main() {
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tapAction(tester, 'Save Meal Plan');
     expect(destination.received.single, same(current));
+    expect(openedDates.single, current.meals.first.date);
     expect(destination.received.single, isNot(same(old)));
     await tester.pumpWidget(const SizedBox.shrink());
   });

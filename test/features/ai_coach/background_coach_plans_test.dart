@@ -2,9 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
 import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
+import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
+import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
+import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storage.dart';
 
 import '../../support/load_app_fonts.dart';
 import 'coach_test.dart' show tick;
@@ -40,7 +44,8 @@ class TestBackgroundPlans implements BackgroundCoachPlans {
       CoachPlanJob(
           id: request['requestId'] as String,
           message: request['message'] as String,
-          mode: request['planningMode'] as String,
+          mode: request['planningMode'] as String? ?? 'turn',
+          baseVersion: (request['current'] as Map?)?['versionId'] as String?,
           expiresAt: DateTime.now().add(const Duration(minutes: 5)),
           phase: phase,
           result: result);
@@ -90,6 +95,51 @@ void main() {
     await tester.pump();
     expect(find.text('Save Meal Plan'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('an appliance adjustment remains eligible for plan-ready notifications',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    final h = ToolHarness();
+    final plans = TestBackgroundPlans();
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final coach = CoachController(h.client,
+        turnService: h.coach.turnService,
+        backgroundPlans: plans,
+        mealLog: CoachMealLog(open: () async => repository));
+    addTearDown(h.coach.dispose);
+    addTearDown(coach.dispose);
+    addTearDown(plans.jobs.close);
+
+    expect(coach.send('Plan my meals today'), isTrue);
+    expect(coach.selectPlanningMode(PlanningMode.free), isTrue);
+    await tick();
+    expect(coach.error, isNull);
+    final creation = plans.requests.single;
+    plans.jobs.add(plans.job(creation, CoachPlanPhase.ready,
+        result: response(creation, plan: toolPlan())));
+    await tick();
+
+    expect(coach.send('Air fry my lunch instead'), isTrue);
+    await tick();
+    final adjustment = plans.requests.last;
+    expect(adjustment['backgroundTurn'], true);
+    expect(coach.planAccepted, true);
+    coach.cancel();
+    expect(coach.busy, true);
+    expect(
+        await coach.enablePlanNotifications(), CoachPlanNotification.enabled);
+    expect(plans.notifications, [adjustment['requestId']]);
+
+    final updated = toolPlan();
+    (updated['meals'] as List)[1]
+        ['instructions'] = ['Air fry | Place in the basket.'];
+    plans.jobs.add(plans.job(adjustment, CoachPlanPhase.ready,
+        result: response(adjustment,
+            plan: updated, tool: 'update_cooking_instructions')));
+    await tick();
+    expect(coach.currentPlan?.meals[1].instructions,
+        ['Air fry | Place in the basket.']);
   });
 
   test('a fresh controller restores the pending job and its completed plan',

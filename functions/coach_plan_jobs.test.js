@@ -129,3 +129,28 @@ test("the worker returns a database-grounded plan without a final model round or
   assert.equal(result.localChanges, undefined);
   assert.equal(result.receipts[0].tool, "replace_plan");
 });
+
+test("background adjustments notify only when they produce a plan and retain baselines for local changes", async () => {
+  const ownedEntry = { id: "saved-lunch", name: "Rice", date: data.currentDate, slot: "lunch", time: "13:00",
+    serving: "100 g", servings: 1, planned: true, nutrition: { calories: 130, protein: 2, carbs: 28, fat: 0 } };
+  const version = "a".repeat(64);
+  const { planningMode, ...base } = data;
+  const request = { ...base, backgroundTurn: true, localMeals: [ownedEntry],
+    localVersions: [{ id: ownedEntry.id, version }] };
+  const result = { kind: "complete", plan: { schemaVersion: 1, meals: [] },
+    localChanges: { upserts: [{ ...ownedEntry, time: "14:00" }], deletes: [] } };
+  const h = jobHarness(async () => result);
+  assert.deepEqual(await h.jobs.start({ auth: h.auth, data: request }), { requestId: data.requestId });
+  assert.equal(h.view().mode, "turn");
+  await h.jobs.registerNotification({ auth: h.auth, data: { requestId: data.requestId, token: "example_device_token" } });
+  await h.jobs.work(h.event);
+  assert.deepEqual(h.view().result, result);
+  assert.deepEqual(h.view().expectedVersions, { [ownedEntry.id]: version });
+  assert.deepEqual(h.notifications, ["example_device_token"]);
+
+  const noPlan = jobHarness(async () => ({ kind: "complete", plan: null }));
+  await noPlan.jobs.start({ auth: noPlan.auth, data: request });
+  await noPlan.jobs.registerNotification({ auth: noPlan.auth, data: { requestId: data.requestId, token: "example_device_token" } });
+  await noPlan.jobs.work(noPlan.event);
+  assert.deepEqual(noPlan.notifications, []);
+});

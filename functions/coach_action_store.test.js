@@ -31,6 +31,8 @@ test("owner context reads exactly that user's profile/goals/inventory/log, never
     'users/owner/profile/food_preferences': { allergies: ['peanut'], dietaryPreferences: [], likes: ['rice'], dislikes: [], allergiesEstablished: true },
     'users/owner/profile/nutrition_goals': { calories: 2000, protein: 150, carbs: 200, fat: 67 },
     'users/owner/kitchen/one': { name: 'rice', quantity: '2 bags', weightGrams: 450 },
+    'ai_usage/owner/coach_preferences/latest': { likes: ['Blueberries'], dislikes: [], equipment: ['Rice cooker'] },
+    'ai_usage/victim/coach_preferences/latest': { likes: ['PRIVATE'] },
     'users/victim/profile/food_preferences': { allergies: ['PRIVATE'] },
     'users/victim/meal_logs/2026-11-10': { entries: { lunch: [{ name: 'PRIVATE' }] } },
     'users/owner/meal_logs/2026-11-10': { entries: { lunch: [{ name: 'Chicken', portion: '100 g', ...nutrition }] } },
@@ -40,7 +42,8 @@ test("owner context reads exactly that user's profile/goals/inventory/log, never
   assert.equal(context.goals.calories, 2000); assert.equal(context.nutrition.consumed.protein, 31);
   assert.equal(context.inventory[0].name, 'rice');
   assert.equal(context.inventory[0].weightGrams, 450);
-  assert.ok(api.reads.every(path => path.startsWith('users/owner/')));
+  assert.deepEqual(context.coachPreferences.equipment, ['Rice cooker']);
+  assert.ok(api.reads.every(path => path.startsWith('users/owner/') || path === 'ai_usage/owner/coach_preferences/latest'));
   assert.doesNotMatch(JSON.stringify(context), /PRIVATE/);
 });
 test("malformed safety profile fails closed instead of dropping an allergy", async () => {
@@ -80,4 +83,18 @@ test("action request receipts explicitly deny all direct client access", () => {
 });
 test("request fingerprint binds all arguments, not just the id", () => {
   assert.notEqual(digest({ message: 'log', grams: 100 }), digest({ message: 'log', grams: 200 }));
+});
+
+test("preference updates persist across turns, replace conflicting food preferences and retry once", async () => {
+  const api = database();
+  const changes = [{ operation: "like", items: ["Eggplant"] }, { operation: "add_equipment", items: ["Air fryer"] }];
+  const result = { message: "Saved your preferences." };
+  await api.store.commit("owner", "first", "digest", [], result, changes);
+  await api.store.commit("owner", "second", "digest", [], result, [
+    { operation: "dislike", items: ["eggplant"] }, { operation: "add_equipment", items: ["Rice cooker"] },
+  ]);
+  await api.store.commit("owner", "first", "digest", [], result, changes);
+  const context = await api.store.context("owner", "2026-11-10");
+  assert.deepEqual(context.coachPreferences, { likes: [], dislikes: ["eggplant"], equipment: ["Air fryer", "Rice cooker"] });
+  assert.equal((await api.store.context("other", "2026-11-10")).coachPreferences, null);
 });

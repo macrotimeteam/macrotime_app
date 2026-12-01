@@ -72,6 +72,7 @@ class CoachTurnResult {
     const mutations = {
       'set_meal_times',
       'edit_meals',
+      'update_cooking_instructions',
       'adjust_ingredient_portions',
       'recalculate_nutrition',
       'replace_plan',
@@ -84,6 +85,7 @@ class CoachTurnResult {
       if (!receiptIds.add(planText(receipt['id'], 100)) ||
           !{
             ...mutations,
+            'update_preferences',
             'log_food',
             'log_manual_meal',
             'log_restaurant_food',
@@ -118,8 +120,8 @@ class CoachTurnResult {
     final available = plan ?? (changed ? null : current);
     if (focus is! List ||
         focus.length > 12 ||
-        focus
-            .any((id) => !(available?.meals.any((m) => m.id == id) ?? false))) {
+        focus.any((id) => !(available?.meals.any((m) => m.id == id) ??
+            (request['restoredBackgroundTurn'] == true && id is String)))) {
       throw const FormatException('Invalid focus context');
     }
     final logged = root['loggedMeals'] ?? const [];
@@ -141,7 +143,8 @@ class CoachTurnResult {
                 id: planText(planObject(item)['id'], 200))
         ],
         localChanges: changes == null ? null : planObject(changes),
-        focusMealIds: List<String>.unmodifiable(focus));
+        focusMealIds:
+            available == null ? const [] : List<String>.unmodifiable(focus));
   }
 }
 

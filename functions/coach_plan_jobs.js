@@ -27,8 +27,10 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
   async function start(request) {
     const uid = requireAuth(request);
     const data = request.data;
+    let parsed;
     try {
-      if (!data?.planningMode || !parseCoachActionRequest(data).local) throw Error("planning mode");
+      parsed = parseCoachActionRequest(data);
+      if ((!data?.planningMode && !data?.backgroundTurn) || !parsed.local) throw Error("planning mode");
     } catch (_) {
       throw new HttpsError("invalid-argument", "Choose how you want Coach to plan your meals.");
     }
@@ -48,8 +50,13 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
       const expiresAt = now() + lifetimeMs;
       transaction.set(job, { requestId: data.requestId, fingerprint, request: data,
         phase: "queued", attempts: 0, expiresAt });
-      transaction.set(view, { requestId: data.requestId, message: data.message, mode: data.planningMode,
-        baseVersion: data.current?.versionId ?? null, phase: "queued", expiresAt });
+      transaction.set(view, { requestId: data.requestId, message: data.message, mode: data.planningMode ?? "turn",
+        baseVersion: data.current?.versionId ?? null, phase: "queued", expiresAt,
+        ...(data.backgroundTurn && parsed.current ? {
+          basePlan: parsed.current.plan,
+          baseGoals: data.localGoals ?? data.fallbackGoals,
+          baseTemporaryGoals: data.localGoals == null,
+        } : {}) });
       transaction.create(event, {});
       return { requestId: data.requestId };
     });
@@ -61,7 +68,7 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
     const { db, job } = refs(uid);
     const token = await db.runTransaction(async transaction => {
       const state = (await transaction.get(job)).data();
-      if (state?.requestId !== requestId || state.phase !== "ready" ||
+      if (state?.requestId !== requestId || state.phase !== "ready" || state.notifyPlan === false ||
           !state.token || state.notified) return null;
       transaction.update(job, { notified: true, token: null });
       return state.token;
@@ -84,7 +91,7 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
     const { db, job } = refs(uid);
     const registered = await db.runTransaction(async transaction => {
       const state = (await transaction.get(job)).data();
-      if (state?.requestId !== requestId || (!active(state) && state.phase !== "ready")) return false;
+      if (state?.requestId !== requestId || (!active(state) && (state.phase !== "ready" || state.notifyPlan === false))) return false;
       if (!state.notified) transaction.update(job, { token });
       return true;
     });
@@ -138,12 +145,20 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
       await notify(uid, requestId);
       return;
     }
-    let result, phase, failure;
+    let result, phase, failure, notifyPlan, expectedVersions;
     try {
       result = await generate({ auth: { uid }, data: state.request });
       phase = ["kitchenEmpty", "clarification"].includes(result.kind) ? result.kind : "ready";
-      if (phase === "ready" && (result.kind !== "complete" || !result.plan || result.localChanges != null)) {
+      notifyPlan = result.kind === "complete" && !!result.plan;
+      if (!state.request.backgroundTurn && phase === "ready" && (!notifyPlan || result.localChanges != null)) {
         throw Error("Invalid background plan result");
+      }
+      if (state.request.backgroundTurn && result.localChanges) {
+        const { upserts, deletes } = result.localChanges;
+        const byId = new Map((state.request.localVersions ?? []).map(row => [row.id, row.version]));
+        const ids = [...upserts.map(row => row.id), ...deletes];
+        if (ids.length && !state.request.localVersions) throw Error("Missing Meal Log versions");
+        expectedVersions = Object.fromEntries(ids.map(id => [id, byId.get(id) ?? null]));
       }
     } catch (error) {
       console.warn("Meal plan job failed", { code: error.code ?? "unknown" });
@@ -168,10 +183,11 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
       // Discard the input, Meal Log snapshot, and notification token as soon
       // as they are no longer needed. The read-only view stores the result.
       transaction.set(job, { requestId, fingerprint: current.fingerprint, phase,
-        ...(phase === "ready" && current.token ? { token: current.token } : {}) });
+        ...(phase === "ready" ? { notifyPlan } : {}),
+        ...(notifyPlan && current.token ? { token: current.token } : {}) });
       // Existing apps already accept a clarification as a completed Coach result.
       transaction.update(view, { phase: phase === "clarification" ? "ready" : phase,
-        result, failure: failure ?? null });
+        result, failure: failure ?? null, ...(expectedVersions ? { expectedVersions } : {}) });
       transaction.delete(event);
     });
     await notify(uid, requestId);

@@ -19,6 +19,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _selectedIndex = 0;
+  ({DateTime date, int revision})? _savedPlanLocation;
   StreamSubscription<RemoteMessage>? _notificationTaps;
 
   @override
@@ -66,8 +67,20 @@ class _HomeShellState extends State<HomeShell> {
             onOpenCoach: _openCoach,
             onOpenKitchen: () => setState(() => _selectedIndex = 3),
           ),
-          AiCoachScreen(active: _selectedIndex == 1, onOpenCoach: _openCoach),
-          MealLogScreen(active: _selectedIndex == 2),
+          AiCoachScreen(
+            active: _selectedIndex == 1,
+            onOpenCoach: _openCoach,
+            onPlanSaved: (date) => setState(() {
+              _savedPlanLocation = (
+                date: date,
+                revision: (_savedPlanLocation?.revision ?? 0) + 1
+              );
+              _selectedIndex = 2;
+            }),
+          ),
+          MealLogScreen(
+              active: _selectedIndex == 2,
+              savedPlanLocation: _savedPlanLocation),
           const KitchenScreen(),
           const ProfileScreen(),
         ],

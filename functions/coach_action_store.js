@@ -2,6 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const { validateGoals } = require("./meal_plan_preview");
+const { applyPreferenceChanges } = require("./coach_preferences");
 const { nutritionContext } = require("./coach");
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
@@ -12,10 +13,12 @@ const digest = value => createHash("sha256").update(JSON.stringify(canonical(val
 const strings = value => Array.isArray(value) ? value.filter(s => typeof s === "string" && s.trim()).slice(0, 30).map(s => s.slice(0, 120)) : [];
 
 // All paths are derived here from requireAuth's uid. No tool or caller can
-// supply an owner, database path, or profile mutation. Existing Meal Log shape:
+// supply an owner, database path, or profile mutation. Coach preferences use a
+// private server document. Existing Meal Log shape:
 // users/{uid}/meal_logs/{date}.entries.{breakfast|lunch|dinner|snack} = foods[].
 function createActionStore(getFirestore) {
   const owner = uid => getFirestore().collection("users").doc(uid);
+  const preferences = uid => getFirestore().collection("ai_usage").doc(uid).collection("coach_preferences").doc("latest");
   const receipt = (uid, id) => getFirestore().collection("ai_usage").doc(uid).collection("coach_turns").doc(id);
   return {
     async cached(uid, id, fingerprint) {
@@ -27,10 +30,11 @@ function createActionStore(getFirestore) {
     async context(uid, date) {
       const user = owner(uid);
       const dates = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${date}T12:00:00Z`) - i * 86400000).toISOString().slice(0, 10));
-      const [profileDoc, goalsDoc, kitchen, ...logs] = await Promise.all([
+      const [profileDoc, goalsDoc, kitchen, coachPreferences, ...logs] = await Promise.all([
         user.collection("profile").doc("food_preferences").get(),
         user.collection("profile").doc("nutrition_goals").get(),
         user.collection("kitchen").limit(201).get(),
+        preferences(uid).get(),
         ...dates.map(day => user.collection("meal_logs").doc(day).get()),
       ]);
       const raw = profileDoc.data();
@@ -55,7 +59,7 @@ function createActionStore(getFirestore) {
           ...Object.fromEntries(["calories", "protein", "carbs", "fat"].filter(k => Number.isFinite(food?.[k]) && food[k] >= 0 && food[k] <= 100000).map(k => [k, food[k]])) })) };
       });
       if (kitchen.docs.length > 200) throw Error("Kitchen inventory exceeds planning limit");
-      return { profile, goals, nutrition, mealHistory, inventory: kitchen.docs.map(d => {
+      return { profile, goals, nutrition, mealHistory, coachPreferences: coachPreferences.data() ?? null, inventory: kitchen.docs.map(d => {
         const item = d.data();
         return { id: d.id, name: String(item.name ?? "").slice(0, 200),
           quantity: String(item.quantity ?? "").slice(0, 100),
@@ -63,8 +67,8 @@ function createActionStore(getFirestore) {
             ? item.weightGrams : null };
       }).filter(item => item.name), capabilities: { draftPlans: true, foodLogging: true, savedPlans: false } };
     },
-    async commit(uid, id, fingerprint, logs, result) {
-      if (!logs.length) return result; // Draft/chat turns do not persist private data.
+    async commit(uid, id, fingerprint, logs, result, preferenceChanges = []) {
+      if (!logs.length && !preferenceChanges.length) return result; // Draft/chat turns do not persist private data.
       const db = getFirestore(), ref = receipt(uid, id);
       return db.runTransaction(async transaction => {
         const previous = (await transaction.get(ref)).data();
@@ -73,6 +77,8 @@ function createActionStore(getFirestore) {
           return previous.result;
         }
         const dates = [...new Set(logs.map(log => log.date))];
+        const preferenceRef = preferenceChanges.length ? preferences(uid) : null;
+        const previousPreferences = preferenceRef ? (await transaction.get(preferenceRef)).data() : null;
         const docs = await Promise.all(dates.map(date => transaction.get(owner(uid).collection("meal_logs").doc(date))));
         dates.forEach((date, i) => {
           const entries = { ...(docs[i].data()?.entries ?? {}) };
@@ -85,6 +91,7 @@ function createActionStore(getFirestore) {
           }
           transaction.set(owner(uid).collection("meal_logs").doc(date), { entries }, { merge: true });
         });
+        if (preferenceRef) transaction.set(preferenceRef, applyPreferenceChanges(previousPreferences, preferenceChanges));
         // Server-only idempotency receipt: retries cannot duplicate logged food.
         transaction.set(ref, { fingerprint, result, createdAt: new Date() });
         return result;

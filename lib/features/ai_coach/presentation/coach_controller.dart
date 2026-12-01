@@ -59,7 +59,7 @@ class CoachController extends ChangeNotifier {
   final BackgroundCoachPlans? backgroundPlans;
   StreamSubscription<CoachPlanJob?>? _planJobs;
   CoachPlanJob? _latestPlanJob;
-  String? _backgroundId, _seenPlanJob;
+  String? _backgroundId, _seenPlanJob, _finishingBackgroundId;
   Timer? _jobExpiry;
   bool _planAccepted = false;
   bool _notificationsEnabled = false;
@@ -94,7 +94,6 @@ class CoachController extends ChangeNotifier {
     _planAccepted = true;
     _startJobExpiry(const Duration(minutes: 11));
     notifyListeners();
-    unawaited(_registerPlanNotification(requestPermission: false));
   }
 
   void _observePlanJob(CoachPlanJob? job, {bool recoverRunning = false}) {
@@ -128,17 +127,46 @@ class CoachController extends ChangeNotifier {
       return;
     }
     _jobExpiry?.cancel();
-    _backgroundId = null;
+    if (_finishingBackgroundId == job.id) return;
     if (job.phase == CoachPlanPhase.failed) {
+      _backgroundId = null;
       _fail(_request,
           job.failure ?? "Coach couldn't finish this meal plan. Try again.");
       return;
     }
+    _finishingBackgroundId = job.id;
+    unawaited(_finishBackgroundTurn(job, _request));
+  }
+
+  Future<void> _finishBackgroundTurn(CoachPlanJob job, int request) async {
     try {
-      _applyToolResult(job.readResult(_toolBase));
+      final result = job.readResult(_toolBase);
+      if (result.localChanges case final changes?) {
+        final target = mealLog;
+        final versions = job.expectedVersions;
+        if (target == null || versions == null) {
+          throw const FormatException('Missing Meal Log context');
+        }
+        await target.apply(changes, const {},
+            expectedVersions: versions, details: _detailsFor(result));
+      }
+      if (_active(request)) {
+        _backgroundId = null;
+        _applyToolResult(result);
+      }
+    } on StateError {
+      _fail(request,
+          'Meal Log changed while Coach was working. Send the request again to use the latest entries.');
     } catch (_) {
-      _fail(_request, 'Coach returned an invalid meal plan. Please try again.');
+      _fail(request, 'Coach could not apply the result. Please try again.');
+    } finally {
+      if (_finishingBackgroundId == job.id) _finishingBackgroundId = null;
     }
+  }
+
+  Iterable<MealPreview> _detailsFor(CoachTurnResult result) sync* {
+    yield* result.loggedMeals;
+    yield* result.plan?.meals ?? const [];
   }
 
   void _startJobExpiry(Duration remaining) {
@@ -157,13 +185,29 @@ class CoachController extends ChangeNotifier {
     _backgroundId = job.id;
     _planAccepted = false;
     _notificationsEnabled = false;
+    final restored = job.basePlan;
+    if (_messages.isEmpty && restored != null) {
+      _currentPlan = restored;
+      _currentPlanMessageId = _id;
+      _messages.add(CoachMessage(
+        id: _id++,
+        role: CoachRole.assistant,
+        text: 'Your meal plan',
+        state: CoachMessageState.complete,
+        plan: restored,
+      ));
+    }
     _toolBase = _currentPlan;
     _mealLogExpected = null;
     _lastPrompt = job.message;
     _toolRequest = {
       ..._makeToolRequest(job.message, job.id),
-      'planningMode': job.mode,
-    }..remove('offerPlanningChoice');
+      if (job.mode == 'turn')
+        'backgroundTurn': true
+      else
+        'planningMode': job.mode,
+    };
+    if (job.mode != 'turn') _toolRequest!.remove('offerPlanningChoice');
     if (_messages.isNotEmpty &&
         _messages.last.role == CoachRole.assistant &&
         _messages.last.state == CoachMessageState.pending) {
@@ -171,19 +215,23 @@ class CoachController extends ChangeNotifier {
     }
     _messages
         .add(CoachMessage(id: _id++, role: CoachRole.user, text: job.message));
-    _messages.add(CoachMessage(
-        id: _id++,
-        role: CoachRole.user,
-        text: job.mode == PlanningMode.free.name
-            ? 'Plan Freely'
-            : 'Use Kitchen Only'));
+    if (job.mode != 'turn') {
+      _messages.add(CoachMessage(
+          id: _id++,
+          role: CoachRole.user,
+          text: job.mode == PlanningMode.free.name
+              ? 'Plan Freely'
+              : 'Use Kitchen Only'));
+    }
     _messages.add(CoachMessage(
         id: _id++,
         role: CoachRole.assistant,
         text: '',
         state: CoachMessageState.pending));
     planningChoice = null;
-    progressKind = CoachProgressKind.generation;
+    progressKind = job.mode == 'turn'
+        ? _activityHint(job.message)
+        : CoachProgressKind.generation;
     error = null;
     errorReason = null;
     busy = true;
@@ -220,7 +268,7 @@ class CoachController extends ChangeNotifier {
         return CoachProgressKind.schedule;
       }
       if (RegExp(
-              r'\b(?:change|adjust|replace|swap|less|fewer|more|vegetarian|portion|carbs|protein)\b',
+              r'\b(?:change|adjust|replace|swap|less|fewer|more|vegetarian|portion|carbs|protein|cook|bake|air fry|roast|grill)\b',
               caseSensitive: false)
           .hasMatch(text)) {
         return CoachProgressKind.adjustment;
@@ -450,12 +498,16 @@ class CoachController extends ChangeNotifier {
     _replace('', CoachMessageState.pending);
     if (_toolTurn) {
       if (backgroundPlans != null &&
-          _toolRequest?['planningMode'] != null &&
+          _usesBackgroundTurn &&
           _latestPlanJob?.id == _toolRequest?['requestId']) {
         _toolRequest = {
           ..._makeToolRequest(_lastPrompt!, _newToolId()),
-          'planningMode': _toolRequest!['planningMode'],
-        }..remove('offerPlanningChoice');
+          if (_toolRequest!['backgroundTurn'] == true) 'backgroundTurn': true,
+          if (_toolRequest!['planningMode'] case final mode?)
+            'planningMode': mode,
+        };
+        if (_toolRequest!['planningMode'] != null)
+          _toolRequest!.remove('offerPlanningChoice');
         _mealLogExpected = null;
       }
       _startToolTurn();
@@ -479,6 +531,13 @@ class CoachController extends ChangeNotifier {
     final requestId = _newToolId();
     _backgroundId = null;
     _toolRequest = _makeToolRequest(text, requestId);
+    if (backgroundPlans != null &&
+        mealLog != null &&
+        (_currentPlan != null ||
+            progressKind != CoachProgressKind.conversation ||
+            _couldReplan(text))) {
+      _toolRequest!['backgroundTurn'] = true;
+    }
     _lastPrompt = text;
     _messages.add(CoachMessage(id: _id++, role: CoachRole.user, text: text));
     _messages.add(CoachMessage(
@@ -497,6 +556,15 @@ class CoachController extends ChangeNotifier {
     }
     return true;
   }
+
+  bool _couldReplan(String text) =>
+      RegExp(r'\b(?:plan|replan|rework|rebalance|adjust|work around)\b',
+              caseSensitive: false)
+          .hasMatch(text);
+
+  bool get _usesBackgroundTurn =>
+      _toolRequest?['planningMode'] != null ||
+      _toolRequest?['backgroundTurn'] == true;
 
   String _newToolId() => 'turn-${DateTime.now().microsecondsSinceEpoch}-$_id';
 
@@ -536,7 +604,7 @@ class CoachController extends ChangeNotifier {
     errorReason = null;
     status = 'Thinking…';
     final request = ++_request;
-    if (backgroundPlans != null && _toolRequest?['planningMode'] != null) {
+    if (backgroundPlans != null && _usesBackgroundTurn) {
       _backgroundId = _toolRequest!['requestId'] as String;
       _planAccepted = false;
       _notificationsEnabled = false;
@@ -567,7 +635,8 @@ class CoachController extends ChangeNotifier {
       final result = await turnService!.run(_toolRequest!, _toolBase);
       if (!_active(request)) return;
       if (result.localChanges case final changes?) {
-        await mealLog!.apply(changes, _mealLogExpected!);
+        await mealLog!
+            .apply(changes, _mealLogExpected!, details: _detailsFor(result));
       }
       if (!_active(request)) return;
       if (_latestPlanJob case final job?

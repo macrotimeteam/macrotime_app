@@ -345,6 +345,9 @@ class _MealEntryFormState extends State<MealEntryForm> {
           referenceFoodId: _referenceFoodId,
           servingGrams: _servingGrams,
           planned: widget.entry?.planned ?? false,
+          details: widget.entry?.foodName == _fields[0].text.trim()
+              ? widget.entry?.details
+              : null,
           servings: double.parse(_fields[2].text),
           nutritionPerServing: NutritionValues(
               calories: double.parse(_fields[3].text),

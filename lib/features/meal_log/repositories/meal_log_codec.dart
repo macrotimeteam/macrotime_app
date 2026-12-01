@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
@@ -33,6 +34,8 @@ class MealLogCodec {
                   if (entry.servingGrams != null)
                     'servingGrams': entry.servingGrams,
                   if (entry.planned) 'planned': true,
+                  if (entry.details case final details?)
+                    'details': details.toJson(),
                   'servings': entry.servings,
                   'nutritionPerServing': {
                     'calories': entry.nutritionPerServing.calories,
@@ -89,6 +92,9 @@ class MealLogCodec {
               ? null
               : _number(data, 'servingGrams'),
           planned: (data['planned'] as bool?) ?? false,
+          details: data['details'] == null
+              ? null
+              : MealPreview.fromJson(data['details'], id: _string(data, 'id')),
           servings: _number(data, 'servings'),
           nutritionPerServing: NutritionValues(
             calories: _number(nutrition, 'calories'),

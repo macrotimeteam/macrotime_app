@@ -58,6 +58,7 @@ function validatePlan(raw) {
         const ingredient = object(rawIngredient);
         return { name: text(ingredient.name, 120), amount: number(ingredient.amount, true),
           unit: text(ingredient.unit, 30),
+          ...(ingredient.displayName == null ? {} : { displayName: text(ingredient.displayName, 64) }),
           ...(ingredient.preparation == null ? {} : { preparation: text(ingredient.preparation, 120) }) };
       }),
       instructions: (readOnlySource ? [] : list(meal.instructions, 20)).map((step) => text(step, 1000)), nutrition,

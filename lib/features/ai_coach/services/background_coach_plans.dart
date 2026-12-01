@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/services/coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
@@ -23,7 +24,9 @@ class CoachPlanJob {
       required this.phase,
       required this.expiresAt,
       this.baseVersion,
+      this.basePlan,
       this.result,
+      this.expectedVersions,
       this.failure});
 
   factory CoachPlanJob.fromJson(Map<String, dynamic> data) => CoachPlanJob(
@@ -34,7 +37,15 @@ class CoachPlanJob {
         expiresAt:
             DateTime.fromMillisecondsSinceEpoch(data['expiresAt'] as int),
         baseVersion: data['baseVersion'] as String?,
+        basePlan: data['basePlan'] == null
+            ? null
+            : MealPlanPreview.fromToolResult(data['basePlan'],
+                id: data['baseVersion'] as String,
+                goals: MealPlanningGoals.fromJson(data['baseGoals']),
+                temporaryGoals: data['baseTemporaryGoals'] == true),
         result: data['result'],
+        expectedVersions:
+            (data['expectedVersions'] as Map?)?.cast<String, String?>(),
         failure: data['failure'] as String?,
       );
 
@@ -42,7 +53,9 @@ class CoachPlanJob {
   final CoachPlanPhase phase;
   final DateTime expiresAt;
   final String? baseVersion, failure;
+  final MealPlanPreview? basePlan;
   final Object? result;
+  final Map<String, String?>? expectedVersions;
 
   bool get pending =>
       phase == CoachPlanPhase.queued || phase == CoachPlanPhase.running;
@@ -52,7 +65,9 @@ class CoachPlanJob {
           result,
           {
             'requestId': id,
-            'current': {'versionId': baseVersion}
+            'current': {'versionId': baseVersion},
+            if (mode == 'turn') 'localMeals': const [],
+            if (mode == 'turn') 'restoredBackgroundTurn': previous == null,
           },
           previous);
 }
