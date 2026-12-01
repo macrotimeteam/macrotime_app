@@ -23,7 +23,7 @@ class LiveDashboardRepository implements DashboardRepository {
   Future<DashboardSummary> load(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
     final dates = List.generate(7, (index) => DateTime(day.year, day.month, day.day - 6 + index));
-    final entries = await meals.loadMealsForDates(dates);
+    final entries = await meals.loadForDates(dates);
     final goal = await profile.getConfirmedNutritionGoals(userId); //
     final consumed = entries.where((entry) => !entry.planned).toList();
     final totals = _calculator.forDay(day, consumed).totals;
@@ -92,20 +92,23 @@ class LiveDashboardRepository implements DashboardRepository {
   }
 
     String _timeLabel(MealEntry entry) {
-    if (entry.hour == null || entry.minute == null) {
-        return 'Time unknown';
-    }
-    final displayHour = hour % 12 == 0 ? 12: hour % 12; //returns the hour in 12hour format with 12 instead of 0 for midnight and noon
-    final minute = (entry.minute! ?? 0).toString().padLeft(2, '0');
-    return '$displayHour:$minute ${entry.hour! < 12 ? 'AM' : 'PM'}';
+        final hour = entry.hour;
+        final minute = entry.minute;
 
-    }
-    String _number(double value) {
-    if (value == value.roundToDouble()) {
-        return value.toInt().toString();
-    } else {
-        return value.toString();
+        if (hour == null || minute == null) {
+            return 'Time unknown';
+        }
 
-    }
-    }
+        final displayHour = hour % 12 == 0 ? 12 : hour % 12;
+        final minuteText = minute.toString().padLeft(2, '0');
+
+        return '$displayHour:$minuteText ${hour < 12 ? 'AM' : 'PM'}';
+        }
 }
+    String _number(double value) {
+        if (value == value.roundToDouble()) {
+            return value.toInt().toString();
+        }
+
+        return value.toString();
+        }
