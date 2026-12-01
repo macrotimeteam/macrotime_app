@@ -322,7 +322,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const restaurantFoods = new Map(), restaurantSearches = new Map();
     const searchCache = new Map(), loggedMeals = [];
     let orderStaged = false;
-    let restaurantEstimateNote = "";
+    const estimatedRestaurantNames = new Set();
     const completingPartialOrder = data.history?.at(-1)?.role === "assistant" &&
       /^Logged [\s\S]*I couldn't find sourced nutrition for /.test(data.history.at(-1).text);
     async function searchRestaurant(restaurant, item) {
@@ -563,6 +563,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           focus = [target?.id ?? card.id]; changed = true;
         }
         loggedMeals.push(card);
+        if (menuItem.source.estimated) estimatedRestaurantNames.add(menuItem.name);
         receipt(name, { logEntryId: row.id, changedPlan });
         return { staged: true, loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), currentPlan: plan };
       }
@@ -846,8 +847,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         kind: "complete", planChanged: true, plan, goals, temporaryGoals, focusMealIds: focus, receipts };
     }
     async function completeTurn(kind, message) {
+      const estimateNote = estimatedRestaurantNames.size
+        ? ` Nutrition for ${[...estimatedRestaurantNames].join(", ")} is estimated.`
+        : "";
       const output = { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
-        message: message + restaurantEstimateNote, kind, planChanged: changed, plan: changed ? plan : null,
+        message: message + estimateNote, kind, planChanged: changed, plan: changed ? plan : null,
         goals, temporaryGoals, focusMealIds: focus, receipts,
         ...(kind === "complete" && kitchenEquipment && initialEquipment !== kitchenEquipment
           ? { kitchenEquipmentUpdate: { previous: initialEquipment, next: kitchenEquipment } } : {}),
@@ -873,12 +877,14 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       ...(proteinBudget ? { proteinBudget: proteinContext() } : {}),
       ...(kitchenEquipment ? { kitchenEquipment } : {}),
       ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), interpretedActions: interpretation?.actions } : {}) } }) });
+    const restaurantOrderTools = tools.filter(tool =>
+      tool.name !== "search_restaurant_foods" && !tool.name.startsWith("log_"));
     for (let round = 0; round < 12; round++) {
       const runRound = () => callGemini({ contents: conversation,
         systemInstruction: proteinBudget ? instruction + "\nUse search_foods and replace_plan to get as close as practical to the protein target subject to the hard calorie limit. Change draft recipes only. Keep existing meal times and slots where feasible. Use verified ingredients and reasonable portions. Never claim the plan meets the calorie limit if it exceeds it."
           : fastDraft && interpretation ? instruction + "\nCreate the draft with replace_plan. After a valid replacement the app presents it automatically." : instruction,
         functionDeclarations: !interpretation ? [intentTool] : proteinBudget ? [...planningTools, tools.at(-1)] : fastDraft ? planningTools :
-          orderStaged ? tools.filter(tool => !tool.name.startsWith("log_")) : tools,
+          orderStaged ? restaurantOrderTools : tools,
         timeoutMs: remaining(), ...(backgroundPlanning ? { providerTimeoutMs: 65000 } : {}) });
       let result;
       try {
@@ -898,7 +904,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         let response;
         try {
           if (fastDraft && interpretation && !planningTools.some(tool => tool.name === name)) throw Error("unsupported tool");
-          if (orderStaged && name.startsWith("log_")) throw Error("tool does not match interpreted request");
+          if (orderStaged && !restaurantOrderTools.some(tool => tool.name === name)) {
+            throw Error("tool does not match interpreted request");
+          }
           if (!interpretation) {
             if (functions.length !== 1 || name !== "interpret_request") throw Error("interpret the request before selecting execution tools");
             if (data.planningMode && !reportedMeal && !backgroundPlanning) {
@@ -948,8 +956,6 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
                   await execute("log_restaurant_food", { restaurantId: item.id, date: order.date, slot: order.slot, servings });
                 }
               }
-              const estimates = items.filter(item => item?.source.estimated && !previousNames.has(item.name)).map(item => item.name);
-              restaurantEstimateNote = estimates.length ? ` Nutrition for ${estimates.join(", ")} is estimated.` : "";
               if (missing.length) {
                 const names = items.filter(Boolean).map(item => item.name);
                 const allSaved = names.every(name => previousNames.has(name));

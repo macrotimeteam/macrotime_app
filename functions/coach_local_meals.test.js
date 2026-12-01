@@ -251,8 +251,19 @@ test("a Gemini ingredient estimate completes an order and its replan when there 
   assert.deepEqual(result.plan.meals.map(meal => [meal.slot, meal.nutrition.calories]),
     [["lunch", 610], ["lunch", 630], ["dinner", 400]]);
   assert.match(result.message, /Animal Style Fries is estimated/);
+  assert.equal(api.modelCalls[1].functionDeclarations.some(tool => tool.name === "search_restaurant_foods"), false);
   const tool = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;
   assert.equal(tool.remainingGoalsByDate[day].remaining.calories, 960);
+});
+
+test("restaurant logging tools label estimated nutrition in the finished turn", async () => {
+  const api = harness([interpret({ kind: "log" }),
+    call("search_restaurant_foods", { restaurant: "In-N-Out", item: "Animal Style Fries" }),
+    call("log_restaurant_food", { restaurantId: onlineFries.id, servings: 1, date: day, slot: "lunch" }),
+    finish], onlineFries);
+  const result = await api.run({ message: "Log the Animal Style Fries for lunch." });
+  assert.match(result.message, /Animal Style Fries is estimated/);
+  assert.equal(result.loggedMeals[0].source.estimated, true);
 });
 
 test("an unclear item or inconsistent component nutrition has no Gemini estimate", async () => {
