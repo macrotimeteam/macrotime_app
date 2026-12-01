@@ -194,7 +194,7 @@ test("Gemini web lookup accepts a source-grounded item from a restaurant outside
 test("Gemini may ground an exact customized menu estimate in a third-party nutrition database", async () => {
   const item = "Animal Style Fries";
   const url = "https://foods.example.com/nutrition/animal-style-fries";
-  const json = JSON.stringify({ name: item, serving: "1 serving", sourceHost: "foods.example.com",
+  const json = JSON.stringify({ name: "In-N-Out " + item, serving: "1 serving", sourceHost: "foods.example.com",
     sourceType: "estimate", nutrition: { calories: 740, protein: 18, carbs: 55, fat: 42 } });
   const lookup = createRestaurantLookup({ callGemini: async options => {
     assert.match(options.systemInstruction, /mark it estimate/);
@@ -203,7 +203,8 @@ test("Gemini may ground an exact customized menu estimate in a third-party nutri
       groundingSupports: [{ groundingChunkIndices: [0] }],
     } };
   } });
-  const side = await lookup("In-N-Out", item, 20000);
+  const side = await lookup("In-N-Out Burger", item, 20000);
+  assert.equal(side.name, "In-N-Out Burger Animal Style Fries");
   assert.equal(side.source.estimated, true);
   const order = harness([orderIntent("In-N-Out", ["Double-Double", item], "lunch")],
     name => name === item ? side : onlineBurger);
