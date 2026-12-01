@@ -267,6 +267,49 @@ test("restaurant logging tools label estimated nutrition in the finished turn", 
   assert.equal(result.loggedMeals[0].source.estimated, true);
 });
 
+test("a fresh order replans with two separate entries after both lookups need recovery", async () => {
+  const side = "Animal Style Fries", main = "Double-Double";
+  const lookup = createRestaurantLookup({ callGemini: async options => {
+    const fries = options.parts[0].text.includes(side);
+    if (options.googleSearch) {
+      if (fries) throw new HttpsError("unavailable", "Temporary search outage");
+      return { text: "null" };
+    }
+    if (!options.responseJsonSchema) {
+      if (fries) throw new HttpsError("internal", "Unreadable result", { reason: "unreadable-response" });
+      return '{"name":"Double-Double","serving":"1 burger","components":[]}';
+    }
+    assert.deepEqual(options.responseJsonSchema.properties.nutrition.required, ["calories", "protein", "carbs", "fat"]);
+    return JSON.stringify({ name: fries ? side : main, serving: "1 order",
+      nutrition: fries ? onlineFries.nutrition : onlineBurger.nutrition });
+  } });
+  const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
+    ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
+  const menu = new Map(await Promise.all([side, main].map(async item => [item, await lookup("In-N-Out", item, 60000)])));
+  const api = harness([orderIntent("In-N-Out", [side, main], "lunch", { kind: "generation" }),
+    call("search_foods", { queries: ["Chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [dinner] }), finish], name => menu.get(name),
+    { backgroundPlanning: true });
+  const output = await api.run({ message: "I ate animal fries and a double double for lunch can you readjust my meal plan?",
+    backgroundTurn: true, localMeals: [], history: [] });
+  assert.deepEqual(output.localChanges.upserts.map(row => [row.name, row.slot, row.nutrition.calories]),
+    [["In-N-Out Animal Style Fries", "lunch", 750], ["In-N-Out Double-Double", "lunch", 610]]);
+  assert.deepEqual(output.plan.meals.map(meal => meal.slot), ["lunch", "lunch", "dinner"]);
+  assert.equal(output.plan.meals.slice(0, 2).every(meal => meal.source.estimated), true);
+  const tool = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;
+  assert.equal(tool.remainingGoalsByDate[day].remaining.calories, 840);
+});
+
+test("an unresolved item in a replan preserves the whole order for clarification", async () => {
+  const api = harness([orderIntent("In-N-Out", ["Double-Double", "Unknown Fries"], "lunch", { kind: "generation" })],
+    name => name === "Double-Double" ? onlineBurger : null);
+  const output = await api.run({ message: "Replan around an In-N-Out Double-Double and Unknown Fries for lunch." });
+  assert.equal(output.kind, "clarification");
+  assert.match(output.message, /Unknown Fries/);
+  assert.equal(output.localChanges, undefined);
+  assert.equal(api.commits.length, 0);
+});
+
 test("an unclear item or inconsistent component nutrition has no Gemini estimate", async () => {
   const impossible = JSON.stringify({ name: "Special meal", serving: "1 plate", components: [
     { name: "Unknown", grams: 100, nutrition: { calories: 500, protein: 1, carbs: 1, fat: 1 } },
@@ -284,7 +327,7 @@ test("a missing side does not prevent the sourced items from logging", async () 
   const result = await api.run({ message: "double double with animal fries" });
   assert.equal(result.kind, "complete");
   assert.equal(result.localChanges.upserts.length, 1);
-  assert.match(result.message, /Logged In-N-Out Double-Double.*couldn't find sourced nutrition for Animal Style Fries/);
+  assert.match(result.message, /Logged In-N-Out Double-Double.*couldn’t identify a usable serving estimate for Animal Style Fries/);
 });
 
 test("plain today planning checks and acknowledges Meal Log before asking for a planning mode", async () => {

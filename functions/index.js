@@ -492,7 +492,7 @@ async function enforceRateLimit(uid, bucket, countToAdd = 1) {
   }
 }
 
-async function callGemini({ parts, contents, systemInstruction, jsonResponse, functionDeclarations,
+async function callGemini({ parts, contents, systemInstruction, jsonResponse, responseJsonSchema, functionDeclarations,
   onStreamEvent, signal, googleSearch = false, timeoutMs = GEMINI_TIMEOUT_MS, providerTimeoutMs = GEMINI_TIMEOUT_MS }) {
   const body = {
     contents: contents ?? [{ role: "user", parts }],
@@ -503,7 +503,7 @@ async function callGemini({ parts, contents, systemInstruction, jsonResponse, fu
     ...(functionDeclarations ? { tools: [{ functionDeclarations }],
       toolConfig: { functionCallingConfig: { mode: "ANY" } } } : {}),
     ...(jsonResponse || onStreamEvent ? { generationConfig: {
-      ...(jsonResponse ? { responseMimeType: "application/json" } : {}),
+      ...(jsonResponse ? { responseMimeType: "application/json", ...(responseJsonSchema ? { responseJsonSchema } : {}) } : {}),
       ...(onStreamEvent ? { thinkingConfig: { includeThoughts: true } } : {}),
     } } : {}),
   };

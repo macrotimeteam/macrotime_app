@@ -324,7 +324,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     let orderStaged = false;
     const estimatedRestaurantNames = new Set();
     const completingPartialOrder = data.history?.at(-1)?.role === "assistant" &&
-      /^Logged [\s\S]*I couldn't find sourced nutrition for /.test(data.history.at(-1).text);
+      /^(?:Already logged|Logged) [\s\S]*I (?:couldn't find sourced nutrition|couldn’t identify a usable serving estimate) for /.test(data.history.at(-1).text);
     async function searchRestaurant(restaurant, item) {
       const key = JSON.stringify([restaurant.toLowerCase(), item.toLowerCase()]);
       if (!restaurantSearches.has(key)) {
@@ -940,8 +940,10 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
               if (!date(order.date)) throw Error("meal date/slot");
               const items = await Promise.all(order.items.map(item => searchRestaurant(order.restaurant.trim(), item.name.trim())));
               const missing = order.items.filter((_, index) => !items[index]).map(item => item.name.trim());
-              const unresolved = missing.length ? `I couldn't find sourced nutrition for ${missing.join(", ")}. Share the nutrition label if you have it.` : "";
-              if (missing.length === items.length) return passiveResult("clarification", unresolved);
+              const unresolved = missing.length ? `I couldn’t identify a usable serving estimate for ${missing.join(", ")}. Which version or portion did you have?` : "";
+              if (missing.length && (wantsGeneration || missing.length === items.length)) {
+                return passiveResult("clarification", unresolved);
+              }
               const previousNames = new Set();
               for (const [index, item] of items.entries()) {
                 if (!item) continue;
@@ -959,8 +961,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
               if (missing.length) {
                 const names = items.filter(Boolean).map(item => item.name);
                 const allSaved = names.every(name => previousNames.has(name));
-                const replanNote = wantsGeneration ? " I’ll need the missing nutrition to account for the full order when replanning." : "";
-                return await completeTurn("complete", `${allSaved ? "Already logged" : "Logged"} ${names.join(", ")}. ${unresolved}${replanNote}`);
+                return await completeTurn("complete", `${allSaved ? "Already logged" : "Logged"} ${names.join(", ")}. ${unresolved}`);
               }
               if (interpretation.actions.every(action => action.kind === "log")) {
                 const message = previousNames.size
