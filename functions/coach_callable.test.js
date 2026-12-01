@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { HttpsError } = require("firebase-functions/v2/https");
 
-function backend(response, { timeout = false, limited = false, toolStore } = {}) {
+function backend(response, { timeout = false, limited = false, usage, toolStore } = {}) {
   const requests = [], urls = [], logs = [], writes = [];
   const dependencies = {
     "firebase-functions/v2/https": { onCall: (_, handler) => handler, HttpsError },
@@ -18,10 +18,20 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
       getFirestore: () => ({
         collection: (name) => ({ doc: (uid) => name + "/" + uid }),
         runTransaction: async (callback) => callback({
-          get: async () => ({ data: () => limited ? {
+          get: async () => ({ data: () => usage?.value ?? (limited ? {
             hourKey: new Date().toISOString().slice(0, 13), counts: { ai: 60 },
-          } : {} }),
-          set: (path) => writes.push(path),
+          } : {}) }),
+          set: (path, data, options) => {
+            writes.push(path);
+            if (!usage) return;
+            usage.value = {
+              ...usage.value,
+              ...data,
+              counts: options.merge
+                ? { ...usage.value.counts, ...data.counts }
+                : { ...data.counts },
+            };
+          },
         }),
       }),
       FieldValue: { serverTimestamp: () => null },
@@ -56,9 +66,10 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
     AbortController, clearTimeout,
     setTimeout: timeout ? (callback) => setTimeout(callback, 1) : setTimeout,
   };
-  vm.runInNewContext(fs.readFileSync(require.resolve("./index"), "utf8"), sandbox);
+  vm.runInNewContext(fs.readFileSync(require.resolve("./index"), "utf8") +
+    "\nexports.testRateLimit = enforceRateLimit;", sandbox);
   return { actions: sandbox.exports.coachActions, adjust: sandbox.exports.coachMealPlanAdjust,
-    preview: sandbox.exports.coachMealPlanPreview,
+    preview: sandbox.exports.coachMealPlanPreview, rateLimit: sandbox.exports.testRateLimit,
     chat: sandbox.exports.coachChat, photo: sandbox.exports.analyzeFoodPhoto,
     mealLogPhoto: sandbox.exports.analyzeMealLogPhoto,
     label: sandbox.exports.scanNutritionLabel, setup: sandbox.exports.foodProfileSetup, requests, urls, logs, writes };
@@ -68,6 +79,25 @@ const success = { status: 200, ok: true, json: async () => ({
     { thought: true, text: "Private reasoning" }, { text: "Hello! " }, { text: "How can I help?" },
   ] } }],
 }) };
+
+test("the first call of a new hour clears every older quota bucket", async () => {
+  const usage = { value: { hourKey: "2026-01-01T00", counts: { ai: 60, search: 400, coachSearch: 400 } } };
+  const api = backend(success, { usage });
+  await api.rateLimit("test-user", "ai");
+  assert.deepEqual(usage.value.counts, { ai: 1 });
+  await api.rateLimit("test-user", "coachSearch", 2);
+  assert.deepEqual(usage.value.counts, { ai: 1, coachSearch: 2 });
+});
+
+test("Coach food usage is separate from manual searches and reports the next reset", async () => {
+  const usage = { value: { hourKey: new Date().toISOString().slice(0, 13), counts: { search: 400 } } };
+  const api = backend(success, { usage });
+  await api.rateLimit("test-user", "coachSearch", 400);
+  assert.deepEqual(usage.value.counts, { search: 400, coachSearch: 400 });
+  await assert.rejects(api.rateLimit("test-user", "coachSearch"),
+    error => error.code === "resource-exhausted" && error.details.reason === "coach-search-limit" &&
+      error.details.retryAfterMinutes >= 1 && error.details.retryAfterMinutes <= 60);
+});
 
 test("production action callable uses native Gemini function declarations, responses and verified completion", async () => {
   let index = 0;

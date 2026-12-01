@@ -59,6 +59,7 @@ const HOURLY_LIMITS = {
   schedulePhoto: 20,
   guestSchedulePhoto: 30,
   search: 400,
+  coachSearch: 400,
 };
 
 /** Callable request payloads cap at 32MB; stay well clear of it. */
@@ -447,18 +448,19 @@ function requireImage(data) {
  * so old windows fall away on their own rather than needing cleanup.
  */
 async function enforceRateLimit(uid, bucket, countToAdd = 1) {
-  const hourKey = new Date().toISOString().slice(0, 13); // YYYY-MM-DDTHH
   const firestore = getFirestore();
   const reference = firestore.collection("ai_usage").doc(uid);
 
-  const allowed = await firestore.runTransaction(async (transaction) => {
+  const retryAfterMinutes = await firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(reference);
+    const now = new Date();
+    const hourKey = now.toISOString().slice(0, 13); // YYYY-MM-DDTHH
     const data = snapshot.data() ?? {};
     // A new hour resets every bucket at once.
     const counts = data.hourKey === hourKey ? data.counts ?? {} : {};
     const count = counts[bucket] ?? 0;
 
-    if (count + countToAdd > HOURLY_LIMITS[bucket]) return false;
+    if (count + countToAdd > HOURLY_LIMITS[bucket]) return 60 - now.getUTCMinutes();
 
     transaction.set(
       reference,
@@ -467,12 +469,20 @@ async function enforceRateLimit(uid, bucket, countToAdd = 1) {
         counts: { ...counts, [bucket]: count + countToAdd },
         updatedAt: FieldValue.serverTimestamp(),
       },
-      { merge: true }
+      { mergeFields: ["hourKey", "counts", "updatedAt"] }
     );
-    return true;
+    return null;
   });
 
-  if (!allowed) {
+  if (retryAfterMinutes != null) {
+    if (bucket === "coachSearch") {
+      const unit = retryAfterMinutes === 1 ? "minute" : "minutes";
+      throw new HttpsError(
+        "resource-exhausted",
+        `Coach reached its hourly food lookup limit. Try again in ${retryAfterMinutes} ${unit}.`,
+        { reason: "coach-search-limit", retryAfterMinutes }
+      );
+    }
     throw new HttpsError(
       "resource-exhausted",
       bucket === "search"

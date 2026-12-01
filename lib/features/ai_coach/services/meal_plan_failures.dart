@@ -34,7 +34,8 @@ CoachFailure mealPlanFailure(CoachFailureReason reason,
 
 CoachFailure mealPlanFirebaseFailure(FirebaseFunctionsException error,
     {bool adjustment = true}) {
-  final detail = error.details is Map ? error.details['reason'] : null;
+  final details = error.details;
+  final detail = details is Map ? details['reason'] : null;
   final reason = switch (detail) {
     'macro-targets-not-met' => CoachFailureReason.macroTargets,
     'semantic-target-invalid' => CoachFailureReason.semanticTarget,
@@ -60,6 +61,15 @@ CoachFailure mealPlanFirebaseFailure(FirebaseFunctionsException error,
         'Your Kitchen is empty. Would you like to Plan Freely?');
   }
   if (error.code == 'resource-exhausted') {
+    final minutes = details is Map ? details['retryAfterMinutes'] : null;
+    if (detail == 'coach-search-limit' &&
+        minutes is int &&
+        minutes >= 1 &&
+        minutes <= 60) {
+      final unit = minutes == 1 ? 'minute' : 'minutes';
+      return CoachFailure(
+          'Coach reached its hourly food lookup limit. Try again in $minutes $unit.');
+    }
     return const CoachFailure('Coach is busy. Please try again later.');
   }
   return mealPlanFailure(reason,

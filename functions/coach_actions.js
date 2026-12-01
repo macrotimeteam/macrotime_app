@@ -69,6 +69,10 @@ earlier than the start is on the next day, including break times after midnight.
 schedule outside the shift. For breakOnly, meals within the shift must start within the saved break.
 For anytime, a portable meal during that block is fine. When mealTiming has a breakfast, lunch or dinner entry
 and the block overlaps that meal’s normal window, honor during, outside, before, after, or skip for that meal.
+The normal windows are 07:00–10:00 for breakfast, 11:30–14:00 for lunch, and 17:00–20:00 for dinner.
+For school classes on the same date, treat passing gaps of up to 15 minutes as part of the block when the next
+class starts inside or at the end of that meal window. Apply a shared meal choice across the full block,
+including the gap, when the classes have no conflicting saved choices.
 Skip means leave the meal out on that affected date. Do not pack missed breakfast and lunch into the evening just
 to hit a daily target. An explicitly requested time takes precedence for
 a timing edit. Leave logged meal times intact unless asked to edit that entry. If the time remaining
@@ -309,7 +313,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       if (!restaurantSearches.has(key)) {
         if (restaurantSearches.size >= 8) throw Error("database lookup limit");
         restaurantSearches.set(key, (async () => {
-          await enforceRateLimit(uid, "search");
+          await enforceRateLimit(uid, "coachSearch");
           return restaurantLookup ? restaurantLookup(restaurant, item, remaining()) : null;
         })());
       }
@@ -376,7 +380,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     async function food(id) {
       if (!foodCache.has(id)) {
         if (!current?.plan.meals.some(m => m.ingredients.some(i => i.fdcId === id))) throw Error("search for the actual food first");
-        await enforceRateLimit(uid, "search");
+        await enforceRateLimit(uid, "coachSearch");
         const entry = safeFood(await foodDatabase.get(id, remaining()));
         if (entry.fdcId !== id) throw Error("database record");
         foodCache.set(id, entry);
@@ -496,7 +500,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         const queries = list(args.queries, 8).map(q => text(q, 200));
         if (foodCache.size > 120) throw Error("database lookup limit");
         const pending = new Map(queries.map(query => [query.toLowerCase(), query]).filter(([key]) => !searchCache.has(key)));
-        if (pending.size) await enforceRateLimit(uid, "search", pending.size);
+        if (pending.size) await enforceRateLimit(uid, "coachSearch", pending.size);
         for (const [key, query] of pending) searchCache.set(key,
           foodDatabase.search(query, remaining()).then(foods => foods.map(safeFood))
             .catch(error => { searchCache.delete(key); throw error; }));

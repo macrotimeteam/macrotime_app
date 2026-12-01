@@ -349,6 +349,66 @@ void main() {
     expect(saved.mealTiming, {MealCategory.lunch: ScheduleMealTiming.after});
   });
 
+  testWidgets('back-to-back school classes show the saved breakfast policy',
+      (tester) async {
+    final day = DateTime(2026, 11, 30);
+    await DailyTrackingRepository.instance.saveSchedules([
+      ScheduleBlock(
+        id: 'first',
+        kind: ScheduleKind.school,
+        label: 'First class',
+        hours: WorkShift(
+            date: day,
+            start: 510,
+            end: 585,
+            mealAccess: WorkMealAccess.anytime),
+        repeat: ScheduleRepeat.weekly,
+        weekdays: const {1, 3},
+        mealTiming: const {MealCategory.breakfast: ScheduleMealTiming.outside},
+      ),
+      for (final (id, name, weekday) in [
+        ('second', 'Second class', 1),
+        ('different-day', 'Different day', 2),
+      ])
+        ScheduleBlock(
+          id: id,
+          kind: ScheduleKind.school,
+          label: name,
+          hours: WorkShift(
+              date: day,
+              start: 600,
+              end: 675,
+              mealAccess: WorkMealAccess.anytime),
+          repeat: ScheduleRepeat.weekly,
+          weekdays: {weekday},
+        ),
+    ]);
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: const ScheduleScreen(kind: ScheduleKind.school),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Breakfast · 7:00 AM – 10:00 AM'), findsOneWidget);
+    expect(find.text('Lunch · 11:30 AM – 2:00 PM'), findsOneWidget);
+    expect(find.text('Dinner · 5:00 PM – 8:00 PM'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Second class'),
+        matching: find.textContaining(
+            'Breakfast · I can’t eat during these hours (back-to-back classes)'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'Different day'),
+        matching: find.textContaining('Breakfast'),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('school photos share dates and ask only about conflicting meals',
       (tester) async {
     final today = scheduleDay(DateTime.now());

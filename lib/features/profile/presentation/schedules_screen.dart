@@ -22,6 +22,11 @@ String _hours(BuildContext context, int start, int end) =>
     '${_time(context, start)} – ${_time(context, end)}'
     '${end < start ? ' next day' : ''}';
 
+String _mealWindow(BuildContext context, MealCategory meal) {
+  final (start, end) = scheduleMealWindows[meal]!;
+  return _hours(context, start, end);
+}
+
 String _scheduleDates(BuildContext context, ScheduleBlock block) {
   final start = _date(context, block.hours.date);
   if (block.repeat == ScheduleRepeat.once) return start;
@@ -160,6 +165,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ),
             if (_reading) const LinearProgressIndicator(),
             const SizedBox(height: 16),
+            Text('Meal windows', style: Theme.of(context).textTheme.titleSmall),
+            for (final meal in scheduleMealWindows.keys)
+              Text(
+                  '${scheduleMealLabel(meal)} · ${_mealWindow(context, meal)}'),
+            const SizedBox(height: 16),
             FutureBuilder<List<ScheduleBlock>>(
               future: _items,
               builder: (context, snapshot) {
@@ -191,7 +201,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                             if (entry.repeat != ScheduleRepeat.once)
                               _daysLabel(entry.weekdays),
                             _scheduleDates(context, entry),
-                            ..._mealLabels(context, entry),
+                            ..._mealLabels(context, entry, entries),
                           ].join('\n')),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: _reading ? null : () => _edit(entry),
@@ -213,7 +223,11 @@ String _daysLabel(Set<int> weekdays) {
   return sorted.map((day) => _weekdayLabels[day - 1]).join(', ');
 }
 
-Iterable<String> _mealLabels(BuildContext context, ScheduleBlock block) sync* {
+Iterable<String> _mealLabels(
+  BuildContext context,
+  ScheduleBlock block,
+  Iterable<ScheduleBlock> entries,
+) sync* {
   if (block.mealTiming.isEmpty) {
     if (block.hours.mealAccess == WorkMealAccess.breakOnly) {
       yield 'Meal break ${_hours(context, block.hours.breakStart!, block.hours.breakEnd!)}';
@@ -221,8 +235,13 @@ Iterable<String> _mealLabels(BuildContext context, ScheduleBlock block) sync* {
       yield 'Meals before or after ${block.kind.place}';
     }
   }
-  for (final entry in block.mealTiming.entries) {
-    yield '${scheduleMealLabel(entry.key)} · ${entry.value.label(entry.key)}';
+  for (final meal in scheduleMealWindows.keys) {
+    final saved = block.mealTiming[meal];
+    final choice = saved ?? block.adjacentClassMealTiming(meal, entries);
+    if (choice != null) {
+      final contextLabel = saved == null ? ' (back-to-back classes)' : '';
+      yield '${scheduleMealLabel(meal)} · ${choice.label(meal)}$contextLabel';
+    }
   }
 }
 
@@ -941,8 +960,10 @@ class _ScheduleMealPreferencesState extends State<_ScheduleMealPreferences> {
                   child: DropdownButtonFormField<ScheduleMealTiming>(
                     key: ValueKey(meal),
                     initialValue: _selected[meal],
-                    decoration:
-                        InputDecoration(labelText: scheduleMealLabel(meal)),
+                    decoration: InputDecoration(
+                      labelText: scheduleMealLabel(meal),
+                      helperText: _mealWindow(context, meal),
+                    ),
                     isExpanded: true,
                     items: [
                       const DropdownMenuItem(child: Text('No preference')),

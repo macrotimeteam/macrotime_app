@@ -91,6 +91,22 @@ void main() {
         details: const {'reason': 'semantic-target-invalid'}));
     expect(targeted.reason, CoachFailureReason.semanticTarget);
   });
+  test('Coach lookup limit shows a bounded retry time', () {
+    final failure = mealPlanFirebaseFailure(FirebaseFunctionsException(
+      code: 'resource-exhausted',
+      message: 'server quota response',
+      details: const {'reason': 'coach-search-limit', 'retryAfterMinutes': 1},
+    ));
+    expect(failure.message,
+        'Coach reached its hourly food lookup limit. Try again in 1 minute.');
+    expect(failure.retryable, isFalse);
+    final invalid = mealPlanFirebaseFailure(FirebaseFunctionsException(
+      code: 'resource-exhausted',
+      message: 'server quota response',
+      details: const {'reason': 'coach-search-limit', 'retryAfterMinutes': 61},
+    ));
+    expect(invalid.message, 'Coach is busy. Please try again later.');
+  });
   test('old backend rejects a selected mode with a clear service error',
       () async {
     final service = FirebaseCoachTurnService(
