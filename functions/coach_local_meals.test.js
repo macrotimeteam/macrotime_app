@@ -120,6 +120,60 @@ test("a multi-action turn edits, moves and deletes by saved identity", async () 
     [["edit", "breakfast", day, "08:30", 2], ["move", "lunch", "2026-12-01", "14:15", 1]]);
 });
 
+test("correcting half a restaurant serving updates its quota and keeps both lunch entries", async () => {
+  const burger = row("burger", { slot: "lunch", time: "13:00", name: onlineBurger.name,
+    savedSource: onlineBurger.source, serving: onlineBurger.serving, nutrition: onlineBurger.nutrition });
+  const fries = row("fries", { slot: "lunch", time: "13:00", name: onlineFries.name,
+    savedSource: onlineFries.source, serving: onlineFries.serving, nutrition: onlineFries.nutrition });
+  const entryCard = (row, source) => ({ ...recipe, ...row, id: "card-" + row.id, loggedEntryId: row.id,
+    source, ingredients: [], instructions: [] });
+  const dinner = { ...recipe, slot: "dinner", time: "19:00", ingredients: [{ fdcId: 1, grams: 100 }] };
+  delete dinner.id;
+  delete dinner.nutrition;
+  const resultFor = meal => call("replace_plan", { fullDay: false, meals: [meal] });
+  const api = harness([
+    interpret({ kind: "edit_log", mealIds: ["fries"], servings: .5 }, { kind: "generation" }),
+    resultFor(dinner),
+    call("edit_logged_meal", { id: "fries", servings: 1 }),
+    call("edit_logged_meal", { id: "fries", servings: .5 }),
+    call("search_foods", { queries: ["Chicken"] }),
+    resultFor({ ...dinner, date: "2026-12-01" }),
+    resultFor(dinner),
+    finish,
+  ], onlineBurger, { backgroundPlanning: true });
+  const result = await api.run({ currentDate: "2026-12-01", backgroundTurn: true,
+    message: "I only ate half of the animal fries. Adjust the meal plan around that.",
+    current: { versionId: "prior", plan: { schemaVersion: 1, meals: [
+      entryCard(burger, burger.savedSource), entryCard(fries, fries.savedSource),
+    ] } },
+    localMeals: [burger, fries] });
+  assert.deepEqual(result.localChanges.upserts.map(entry => [entry.id, entry.servings, entry.nutrition.calories]),
+    [["fries", .5, 750]]);
+  assert.deepEqual(result.plan.meals.slice(0, 2).map(meal => [meal.loggedEntryId, meal.nutrition.calories]),
+    [["burger", 610], ["fries", 375]]);
+  assert.equal(result.plan.meals[1].source.estimated, true);
+  assert.equal(result.plan.meals[1].serving, "0.5 × 1 order");
+  assert.equal(result.plan.meals[2].date, day);
+  assert.deepEqual(api.restaurantCalls, []);
+  const afterEdit = api.modelCalls[4].contents.at(-1).parts[0].functionResponse.response;
+  assert.equal(afterEdit.remainingGoalsByDate[day].remaining.calories, 1215);
+  assert.equal(afterEdit.requestedPlanDate, day);
+});
+
+test("new daily planning rejects macro overages, then improves the safe draft", async () => {
+  const meal = grams => ({ date: day, slot: "dinner", time: "19:00", name: "Chicken bowl", serving: "1 bowl",
+    ingredients: [{ fdcId: 1, grams }], instructions: ["Cook the chicken."] });
+  const replace = grams => call("replace_plan", { fullDay: true, meals: [meal(grams)] });
+  const api = harness([call("search_foods", { queries: ["Chicken"] }),
+    replace(400), replace(140)], onlineBurger, { backgroundPlanning: true });
+  const logged = row("lunch", { slot: "lunch", nutrition: { calories: 1500, protein: 90, carbs: 140, fat: 78 } });
+  const result = await api.run({ planningMode: "free", localMeals: [logged] });
+  assert.equal(result.plan.meals[0].nutrition.calories, 560);
+  const rejected = api.modelCalls[2].contents.at(-1).parts[0].functionResponse.response;
+  assert.deepEqual(rejected.daily[0].over, { calories: 900, protein: 60, carbs: 50 });
+  assert.equal(rejected.daily[0].fixed.fat, 78);
+});
+
 test("replanning after a restaurant lunch keeps both cards and uses its exact budget impact", async () => {
   const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
     ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
@@ -379,7 +433,7 @@ test("replanning a saved restaurant dinner restores a side without a card in the
   const oldCard = { ...recipe, ...dinner, id: "draft-burger", loggedEntryId: "saved-burger",
     name: onlineBurger.name, serving: onlineBurger.serving, nutrition: onlineBurger.nutrition,
     ingredients: [], instructions: [], source: onlineBurger.source };
-  const result = await api.run({ message: "Adjust the meal plan around the double double and animal fries",
+  const result = await api.run({ message: "Plan a snack around the double double and animal fries",
     current: { versionId: "old", plan: { schemaVersion: 1, meals: [oldCard] } }, planningMode: "free",
     localMeals: [
       row("saved-burger", { ...dinner, name: onlineBurger.name, serving: onlineBurger.serving, nutrition: onlineBurger.nutrition }),
@@ -404,7 +458,7 @@ test("a request for closer protein rejects an over-budget draft and checks the r
   const api = harness([
     call("search_foods", { queries: ["Chicken"] }),
     call("replace_plan", { fullDay: false, meals: [item(750)] }),
-    call("replace_plan", { fullDay: false, meals: [item(420)] }),
+    call("replace_plan", { fullDay: false, meals: [item(404)] }),
   ], onlineBurger, { per100g: { calories: 120, protein: 25, carbs: 0, fat: 2 } });
   const output = await api.run({ message: "is this the closest you can get to my protein goals without going over my calories?",
     current: { versionId: "old", plan: { schemaVersion: 1, meals: [original, tomorrow] } },
@@ -414,8 +468,8 @@ test("a request for closer protein rejects an over-budget draft and checks the r
     ] });
   assert.match(JSON.stringify(api.modelCalls[2].contents.at(-1)), /exceeds the calorie limit/);
   assert.equal(output.kind, "complete");
-  assert.match(output.message, /154 g of protein and 1,864 calories, 336 under/);
-  assert.deepEqual(output.plan.meals.filter(meal => meal.date === day).map(meal => meal.nutrition.calories), [610, 750, 504]);
+  assert.match(output.message, /150 g of protein and 1,844.8 calories, 355.2 under/);
+  assert.deepEqual(output.plan.meals.filter(meal => meal.date === day).map(meal => meal.nutrition.calories), [610, 750, 484.8]);
   assert.deepEqual(output.plan.meals.at(-1), tomorrow);
   assert.deepEqual(output.localChanges, { upserts: [], deletes: [] });
 });

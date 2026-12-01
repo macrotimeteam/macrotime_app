@@ -77,7 +77,7 @@ Treat a request for a new draft as generation, distinct from editing current mea
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
 If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. Keep each distinct dish, side, and drink on its own restaurantOrder.items entry. Do not request combined nutrition for a meal with multiple specified items. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up published nutrition for each exact item and serving, or estimate it from likely ingredients and portions. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
-For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for both logged and already scheduled food, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
+For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for logged and saved planned food. Work towards calories, protein, carbs and fat together, aiming close to all four without exceeding each target. If fixed food already exceeds a target, minimize further amounts of that nutrient and fill the other targets as closely as practical. Honor requests to reduce a particular nutrient. When increasing one nutrient on a draft, keep the other daily targets in view and avoid worsening excesses. For a replan around a logged serving correction, update that entry first and use the refreshed remaining goals. Keep the other reported items and their portions. For new meals reuse suitable search results and batch ingredient queries.
 Use workShifts to schedule new meals and adjust a draft's timing. All times are local. An end earlier than the start
 is on the next day, including break times after midnight. For kind=school, schedule meals outside the class block.
 School blocks include passing gaps of up to 15 minutes between classes on the same date. This applies to every meal
@@ -317,7 +317,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     let interpretation = explicitProteinBudget
       ? { mode: "action", actions: [{ kind: "protein_budget" }] }
       : fastDraft || (local && data.planningMode && isClearNewPlanRequest(data.message, !!current))
-      ? { mode: "action", actions: [{ kind: "generation", completeDay: /\b(?:meals|meal plan|whole day|full day)\b/i.test(data.message) }] }
+      ? { mode: "action", actions: [{ kind: "generation", completeDay: isCompleteDayRequest(data.message) }] }
       : null;
     const restaurantFoods = new Map(), restaurantSearches = new Map();
     const searchCache = new Map(), loggedMeals = [];
@@ -351,7 +351,40 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     };
     let plan = current?.plan ?? null, changed = false, fullDay = false, focus = data.focusMealIds ?? [], calls = 0;
     let proteinBudget;
+    let correctedDate;
+    let checkedPlans = 0;
+    let bestBudgetScore;
+    let bestBudgetDates;
     const onDate = meal => meal.date ?? data.currentDate;
+    function budgetCheck(draft, { baseline = null, preserveExcess = false } = {}) {
+      const fixed = local?.scheduled() ?? [];
+      const editable = (rows, day) => rows.filter(meal => !meal.loggedEntryId && onDate(meal) === day &&
+        !fixed.some(row => row.date === day && row.slot === meal.slot));
+      const days = [...new Set(draft.filter(meal => !meal.loggedEntryId).map(onDate))];
+      const reduced = new Set(interpretation?.actions.filter(action => action.kind === "nutrition" &&
+        action.direction === "decrease").map(action => action.nutrient) ?? []);
+      return days.map(date => {
+        const fixedTotals = totals(fixed.filter(meal => meal.date === date));
+        const dayTotals = totals([...fixed.filter(meal => meal.date === date), ...editable(draft, date)]);
+        const before = baseline ? totals(editable(baseline, date)) : null;
+        const over = {};
+        const deficits = {};
+        let score = 0;
+        for (const key of macros) {
+          const prior = before ? fixedTotals[key] + before[key] : 0;
+          const threshold = Math.max(goals[key], prior);
+          const alreadyOver = fixedTotals[key] > goals[key] + 1e-6;
+          if ((preserveExcess || !alreadyOver) && dayTotals[key] > threshold + 1e-6) {
+            over[key] = dayTotals[key] - threshold;
+          }
+          const extra = Math.max(0, dayTotals[key] - Math.max(goals[key], fixedTotals[key]));
+          deficits[key] = Math.max(0, goals[key] - dayTotals[key]);
+          score += (extra * 2 + (reduced.has(key) ? 0 : deficits[key])) / goals[key];
+        }
+        return { date, totals: dayTotals, fixed: fixedTotals, over, deficits, score,
+          close: macros.every(key => reduced.has(key) || deficits[key] <= goals[key] * .02) };
+      });
+    }
     function proteinTotals(candidate, day) {
       const fixed = local?.scheduled().filter(row => row.date === day) ??
         (current?.plan.meals ?? []).filter(meal => meal.loggedEntryId && onDate(meal) === day);
@@ -584,6 +617,12 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         keys(args, ["id", ...allowed], ["id"]);
         assertScope(interpretation, name, [args.id]);
         const { id, fdcId, grams, ...patch } = args;
+        const before = local.list().find(row => row.id === id);
+        const portionEdit = interpretation.actions.find(action =>
+          action.kind === "edit_log" && action.mealIds.includes(id) && action.servings != null);
+        if (portionEdit && (patch.servings !== portionEdit.servings || Object.keys(patch).length !== 1 || fdcId != null || grams != null)) {
+          return { error: "Set only the requested serving count on the existing entry.", servings: portionEdit.servings };
+        }
         if (patch.nutrition != null) {
           keys(patch.nutrition, macros, []);
           if (fdcId != null || !Object.keys(patch.nutrition).length) throw Error("arguments");
@@ -596,8 +635,22 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         }
         if (allowed.length && !Object.keys(patch).length) throw Error("arguments");
         local.change(id, allowed.length ? patch : null);
+        if (name === "edit_logged_meal" && patch.servings != null && Object.keys(patch).length === 1) {
+          correctedDate = before.date;
+          const card = plan?.meals.find(meal => meal.loggedEntryId === id);
+          if (card) {
+            const ratio = patch.servings / before.servings;
+            const scaledServing = `${patch.servings} × ${before.serving}`;
+            const serving = patch.servings === 1 || scaledServing.length > 120 ? before.serving : scaledServing;
+            plan = { ...plan, meals: plan.meals.map(meal => meal === card ? { ...card, serving,
+              nutrition: Object.fromEntries(Object.entries(card.nutrition).map(([key, value]) => [key, value * ratio])) } : meal) };
+            changed = true;
+            focus = [card.id];
+          }
+        }
         receipt(name, { mealIds: [id] });
-        return { staged: true, loggedMeals: local.consumed() };
+        return { staged: true, loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), currentPlan: plan,
+          ...(correctedDate && !/\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/i.test(data.message) ? { requestedPlanDate: correctedDate } : {}) };
       }
       if (name === "set_meal_times") {
         keys(args, ["updates"]);
@@ -709,6 +762,14 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         assertScope(interpretation, name);
         if (typeof args.fullDay !== "boolean") throw Error("scope");
         const requestedMeals = list(args.meals);
+        const pendingEdits = interpretation.actions.filter(action => action.kind === "edit_log")
+          .flatMap(action => action.mealIds)
+          .filter(id => !receipts.some(receipt => receipt.tool === "edit_logged_meal" && receipt.mealIds.includes(id)));
+        if (pendingEdits.length) return { error: "Apply the logged serving correction before replanning.", mealIds: pendingEdits };
+        if (correctedDate && !/\b(?:today|tomorrow|\d{4}-\d{2}-\d{2})\b/i.test(data.message) &&
+            requestedMeals.some(meal => meal.date !== correctedDate)) {
+          return { error: "Replan the date of the corrected meal.", requestedPlanDate: correctedDate };
+        }
         if (proteinBudget && requestedMeals.some(meal => meal.date !== proteinBudget.day)) {
           return { error: "Update draft meals only on the date with the protein target.", date: proteinBudget.day };
         }
@@ -755,7 +816,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (card.loggedEntryId) sources.set(card.loggedEntryId, card);
         }
         const plannedDates = new Set(meals.map(meal => meal.date));
-        const unchanged = proteinBudget ? (plan?.meals ?? []).filter(meal => onDate(meal) !== proteinBudget.day) : [];
+        const unchanged = (proteinBudget || correctedDate) ? (plan?.meals ?? []).filter(meal => !plannedDates.has(onDate(meal))) : [];
         for (const row of consumed) {
           if (unchanged.length + meals.length + cards.length >= mealPlanLimit) break;
           if (!plannedDates.has(row.date)) continue;
@@ -778,6 +839,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
             (a.time ?? slotTimes[a.slot]).localeCompare(b.time ?? slotTimes[b.slot]));
         }
         const next = { schemaVersion: 1, meals: combined };
+        const daily = local ? budgetCheck(next.meals.filter(meal => plannedDates.has(onDate(meal)))) : [];
         if (proteinBudget) {
           validatePlan(next);
           const { total } = proteinTotals(next, proteinBudget.day);
@@ -785,11 +847,29 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (total.calories > goals.calories + 1e-6) {
             return { error: "This candidate exceeds the calorie limit. Adjust the draft portions or choose leaner proteins.", total, calorieLimit: goals.calories, proteinGoal: goals.protein };
           }
+          if (daily.some(day => Object.keys(day.over).length)) {
+            return { error: "This candidate exceeds a daily nutrition target. Look for portions that stay within all remaining targets.", daily };
+          }
           if (compare.calories <= goals.calories + 1e-6 &&
               Math.abs(goals.protein - total.protein) >= Math.abs(goals.protein - compare.protein) - 1e-6) {
             return { error: "This candidate is farther from the protein goal. Keep the best verified plan and try another candidate.", total, best: compare };
           }
           proteinBudget.best = total;
+        }
+        if (local && !proteinBudget) {
+          checkedPlans++;
+          if (daily.some(day => Object.keys(day.over).length)) {
+            return { error: "The draft exceeds the available daily nutrition budget. Adjust portions and ingredients, then check all four targets.", daily };
+          }
+          if (bestBudgetDates && [...bestBudgetDates].some(date => !plannedDates.has(date))) {
+            return { error: "Keep every date from the prior draft when improving its nutrition.", dates: [...bestBudgetDates] };
+          }
+          const score = daily.reduce((sum, day) => sum + day.score, 0) / daily.length;
+          if (bestBudgetScore != null && score > bestBudgetScore + 1e-6) {
+            return { error: "This draft is farther from the daily nutrition goals. Keep the closer verified draft.", daily };
+          }
+          bestBudgetScore = score;
+          bestBudgetDates = plannedDates;
         }
         plan = next; focus = meals.map(m => m.id); changed = true;
         receipt(name, { mealIds: focus });
@@ -1018,6 +1098,13 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
                 })) throw Error("use a moderate change; larger daily cuts need a reviewed plan");
               }
             }
+            if (!response && local && plan && changed && !proteinBudget &&
+                receipts.some(receipt => ["edit_meals", "adjust_ingredient_portions"].includes(receipt.tool))) {
+              const daily = budgetCheck(plan.meals, { baseline: current?.plan.meals, preserveExcess: true });
+              if (daily.some(day => Object.keys(day.over).length)) {
+                response = { error: "This change increases an excess or exceeds another daily target. Adjust the selected meals while respecting the requested change.", daily };
+              }
+            }
             if (!response) return await completeTurn(args.kind,
               proteinBudget?.best ? proteinMessage(proteinBudget.best, true) : message);
           } else {
@@ -1033,10 +1120,16 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
                   next: "This fits the calorie limit. Try to get closer to the protein goal if feasible before finishing." };
               }
             }
-            if (!proteinBudget && fastDraft && name === "replace_plan" && changed && !response?.error) {
-              const completed = planningResult();
-              if (!completed.error) return completed;
-              response = completed;
+            if (!proteinBudget && name === "replace_plan" && changed && local && bestBudgetScore != null) {
+              const daily = budgetCheck(plan.meals.filter(meal => bestBudgetDates.has(onDate(meal))));
+              if (fastDraft && (!fullDay || checkedPlans >= 2 || daily.every(day => day.close))) {
+                const completed = planningResult();
+                if (!completed.error) return completed;
+                response = completed;
+              } else if (!response?.error) {
+                response = { ...response, daily,
+                  next: "Use this verified draft. If feasible, improve any material gaps across the four targets without adding excess. Keep the closer candidate." };
+              }
             }
           }
         } catch (error) {

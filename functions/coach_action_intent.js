@@ -30,7 +30,7 @@ function isClearNewPlanRequest(message, hasCurrentPlan) {
 }
 const intentTool = {
   name: "interpret_request",
-  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. For a request to get closer to the daily protein goal while keeping calories within the daily goal, select protein_budget when a current plan exists. The user asking whether the current plan is the closest can request that improvement. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. For a reported restaurant meal with no dish or order, choose clarification with missing_menu_item before any logging or replanning. The restaurant name alone is not a dish. If the last Coach question asked what the user ordered, interpret their reply with the original restaurant, meal slot, date, and any requested plan adjustment. Record persistent food likes, dislikes and cooking equipment as a preferences action when stated, including when the same message also requests planning or a recipe change. A one-time preference or a comment about the current plan is not a lasting preference. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
+  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. For a request to get closer to the daily protein goal while keeping calories within the daily goal, select protein_budget when a current plan exists. The user asking whether the current plan is the closest can request that improvement. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. A correction to the amount already eaten uses edit_log with the existing Meal Log ID and the requested new serving count. Resolve the original meal’s date from the log and chat, even after midnight. Include generation when the user also wants the remaining meals rebalanced. Only use a new log action when it is a separate meal entry. Infer ordinary lunch/dinner AM/PM from context. For a reported restaurant meal with no dish or order, choose clarification with missing_menu_item before any logging or replanning. The restaurant name alone is not a dish. If the last Coach question asked what the user ordered, interpret their reply with the original restaurant, meal slot, date, and any requested plan adjustment. Record persistent food likes, dislikes and cooking equipment as a preferences action when stated, including when the same message also requests planning or a recipe change. A one-time preference or a comment about the current plan is not a lasting preference. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
   parameters: { type: "OBJECT", properties: {
     mode: { type: "STRING", enum: ["action", "conversation", "clarification"] },
     actions: { type: "ARRAY", items: { type: "OBJECT", properties: {
@@ -39,6 +39,7 @@ const intentTool = {
       nutrient: { type: "STRING", enum: ["calories", "protein", "carbs", "fat"] },
       direction: { type: "STRING", enum: ["decrease", "increase"] },
       time: { type: "STRING", description: "Exact requested meal time, when known, in HH:mm." },
+      servings: { type: "NUMBER", description: "For edit_log only, the new absolute serving count explicitly reported by the user (half is 0.5)." },
       completeDay: { type: "BOOLEAN", description: "For freely generated complete-day plans only." },
     }, required: ["kind"] } },
     clarificationReason: { type: "STRING", enum: ["unclear_change", "conflicting_time", "missing_portion", "missing_menu_item", "conflicting_date", "medical_safety", "unavailable_capability"] },
@@ -47,7 +48,7 @@ const intentTool = {
         restaurant: { type: "STRING" },
         items: { type: "ARRAY", items: { type: "OBJECT", properties: {
           name: { type: "STRING", description: "One dish, side, or drink per entry with its exact size and customization. Split combo components the user names into separate items with their own servings." },
-          servings: { type: "NUMBER" },
+          servings: { type: "NUMBER", description: "How much of one normal order the user actually ate. Half an order is 0.5; keep the menu item name separate from quantity." },
         }, required: ["name", "servings"] } },
         date: { type: "STRING", description: "YYYY-MM-DD using the original meal request" },
         slot: { type: "STRING", enum: ["breakfast", "lunch", "dinner", "snack"] },
@@ -62,13 +63,15 @@ function validateIntent(raw, current, localMeals = []) {
       (raw.mode === "clarification" && !intentTool.parameters.properties.clarificationReason.enum.includes(raw.clarificationReason))) throw Error("semantic request");
   for (const action of raw.actions) {
     if (!action || !kinds.includes(action.kind) || Object.keys(action).some(k =>
-      !["kind", "mealIds", "nutrient", "direction", "time", "completeDay"].includes(k))) throw Error("semantic action");
+      !["kind", "mealIds", "nutrient", "direction", "time", "servings", "completeDay"].includes(k))) throw Error("semantic action");
     if (action.mealIds != null && (!Array.isArray(action.mealIds) || action.mealIds.length > 12 ||
         new Set(action.mealIds).size !== action.mealIds.length || action.mealIds.some(id => !(action.kind.endsWith("_log") ? localMeals : current?.meals)?.some(m => m.id === id)))) throw Error("semantic target");
     if (["schedule", "nutrition", "recipe", "recalculate", "edit_log", "move_log", "delete_log"].includes(action.kind) && !action.mealIds?.length) throw Error("select current meals automatically");
     if (action.kind === "nutrition" && (!["calories", "protein", "carbs", "fat"].includes(action.nutrient) ||
         !["decrease", "increase"].includes(action.direction))) throw Error("nutrition objective");
     if (action.time != null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(action.time)) throw Error("semantic clock");
+    if (action.servings != null && (action.kind !== "edit_log" || !Number.isFinite(action.servings) ||
+        action.servings <= 0 || action.servings > 20 || action.mealIds.length !== 1)) throw Error("semantic serving count");
     if (action.kind === "generation" && action.completeDay != null &&
         typeof action.completeDay !== "boolean") throw Error("generation scope");
   }

@@ -134,7 +134,7 @@ test("the worker returns a database-grounded plan without a final model round or
       }] });
     },
   });
-  const result = await generate({ auth: { uid: "owner" }, data });
+  const result = await generate({ auth: { uid: "owner" }, data: { ...data, message: "Plan dinner today" } });
   assert.equal(result.planChanged, true);
   assert.equal(result.plan.meals[0].nutrition.calories, 195);
   assert.equal(result.localChanges, undefined);
