@@ -186,7 +186,8 @@ test("Gemini web lookup accepts a source-grounded item from a restaurant outside
   const result = await lookup("Harbor Cafe", name, 20000);
   assert.deepEqual(result.source, { name: "www.example.com", url: reference, brand: "Harbor Cafe" });
   assert.deepEqual(result.nutrition, nutrition);
-  const ungrounded = createRestaurantLookup({ callGemini: async () => ({ text: json }) });
+  const ungrounded = createRestaurantLookup({ callGemini: async options =>
+    options.googleSearch ? { text: json } : "null" });
   assert.equal(await ungrounded("Harbor Cafe", name, 20000), null);
 });
 
@@ -212,6 +213,59 @@ test("Gemini may ground an exact customized menu estimate in a third-party nutri
   assert.match(result.message, /Animal Style Fries is estimated/);
   assert.equal(result.loggedMeals[1].source.estimated, true);
 });
+test("a Gemini ingredient estimate completes an order and its replan when there is no published label", async () => {
+  const item = "Animal Style Fries";
+  const lookup = createRestaurantLookup({ callGemini: async options => {
+    if (options.googleSearch) return { text: "null" };
+    assert.equal(options.jsonResponse, true);
+    assert.match(options.parts[0].text, /In-N-Out.*Animal Style Fries/);
+    return JSON.stringify({ name: item, serving: "1 order", components: [
+      { name: "Fries", grams: 125, nutrition: { calories: 360, protein: 6, carbs: 49, fat: 15 } },
+      { name: "Cheese, grilled onions, and spread", grams: 85,
+        nutrition: { calories: 270, protein: 11, carbs: 8, fat: 22 } },
+    ] });
+  } });
+  const side = await lookup("In-N-Out", item, 20000);
+  assert.deepEqual(side.nutrition, { calories: 630, protein: 17, carbs: 57, fat: 37 });
+  assert.equal(side.source.name, "Gemini (ingredient estimate)");
+  assert.equal(side.source.estimated, true);
+
+  const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
+    ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
+  const api = harness([orderIntent("In-N-Out", ["Double-Double", item], "lunch", { kind: "generation" }),
+    call("search_foods", { queries: ["Chicken"] }),
+    call("replace_plan", { fullDay: true, meals: [dinner] }), finish],
+    name => name === item ? side : { ...onlineBurger, source: { ...onlineBurger.source, brand: "In-N-Out" } });
+  const burger = row("saved-burger", { name: "In-N-Out Burger Double-Double®", date: day, slot: "lunch", time: "12:30",
+    nutrition: onlineBurger.nutrition, serving: onlineBurger.serving,
+    savedSource: { ...onlineBurger.source, brand: "In-N-Out Burger" } });
+  const result = await api.run({
+    message: "Use the Animal Style Fries and Double-Double to replan my meals.",
+    history: [{ role: "assistant", text: "Logged In-N-Out Double-Double. I couldn't find sourced nutrition for Animal Style Fries." }],
+    localMeals: [burger], current: { versionId: "draft", plan: { schemaVersion: 1, meals: [
+      { ...recipe, name: burger.name, nutrition: burger.nutrition, serving: burger.serving,
+        loggedEntryId: burger.id, source: burger.savedSource, instructions: [], ingredients: [] },
+    ] } },
+  });
+  assert.deepEqual(result.localChanges.upserts.map(meal => [meal.name, meal.time]), [[side.name, "12:30"]]);
+  assert.deepEqual(result.plan.meals.map(meal => [meal.slot, meal.nutrition.calories]),
+    [["lunch", 610], ["lunch", 630], ["dinner", 400]]);
+  assert.match(result.message, /Animal Style Fries is estimated/);
+  const tool = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;
+  assert.equal(tool.remainingGoalsByDate[day].remaining.calories, 960);
+});
+
+test("an unclear item or inconsistent component nutrition has no Gemini estimate", async () => {
+  const impossible = JSON.stringify({ name: "Special meal", serving: "1 plate", components: [
+    { name: "Unknown", grams: 100, nutrition: { calories: 500, protein: 1, carbs: 1, fat: 1 } },
+  ] });
+  for (const candidate of ["null", impossible]) {
+    const lookup = createRestaurantLookup({ callGemini: async options =>
+      options.googleSearch ? { text: "null" } : candidate });
+    assert.equal(await lookup("Generic Cafe", "Special meal", 20000), null);
+  }
+});
+
 test("a missing side does not prevent the sourced items from logging", async () => {
   const api = harness([orderIntent("In-N-Out", ["Double-Double", "Animal Style Fries"], "lunch")],
     name => name === "Double-Double" ? onlineBurger : null);

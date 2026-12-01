@@ -42,7 +42,7 @@ const intentTool = {
       completeDay: { type: "BOOLEAN", description: "For freely generated complete-day plans only." },
     }, required: ["kind"] } },
     clarificationReason: { type: "STRING", enum: ["unclear_change", "conflicting_time", "missing_portion", "missing_menu_item", "conflicting_date", "medical_safety", "unavailable_capability"] },
-    restaurantOrder: { type: "OBJECT", description: "For a restaurant meal the user says they ate, Include this field for every reported restaurant meal once the items, date and slot are known, including a reply to Coach's clarification. Leave out items when asking which dish they had.",
+    restaurantOrder: { type: "OBJECT", description: "For a restaurant meal the user says they ate, Include this field for every reported restaurant meal once the items, date and slot are known, including a reply to Coach's clarification. If Coach previously logged part of the order and asked about the rest, use the original restaurant, slot and date, retain any requested replanning, and include only the outstanding items. Infer the restaurant from a distinctive menu name when clear. Leave out items when asking which dish they had.",
       properties: {
         restaurant: { type: "STRING" },
         items: { type: "ARRAY", items: { type: "OBJECT", properties: {

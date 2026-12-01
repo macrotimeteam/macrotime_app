@@ -13,6 +13,20 @@ const { digest } = require("./coach_action_store");
 const { intentTool, isClearNewPlanRequest, isMealReport, isProteinBudgetRequest, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
 const macros = ["calories", "protein", "carbs", "fat"];
 const optionalNutrients = ["saturatedFat", "transFat", "cholesterol", "sodium", "fiber", "totalSugars", "addedSugars", "vitaminD", "calcium", "iron", "potassium"];
+function menuWords(value) {
+  return value.replace(/[®™]/g, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function sameRestaurantItem(row, item) {
+  const saved = menuWords(row.name), found = menuWords(item.name);
+  if (saved === found) return true;
+  const savedBrand = menuWords(row.savedSource?.brand ?? "");
+  const foundBrand = menuWords(item.source.brand ?? "");
+  return savedBrand && foundBrand && saved.startsWith(savedBrand + " ") && found.startsWith(foundBrand + " ") &&
+    (savedBrand === foundBrand || savedBrand.startsWith(foundBrand + " ") || foundBrand.startsWith(savedBrand + " ")) &&
+    saved.slice(savedBrand.length) === found.slice(foundBrand.length);
+}
+
 function recipeNutrition(items) {
   const result = {};
   for (const key of [...macros, ...optionalNutrients]) {
@@ -43,7 +57,7 @@ const tools = [
   declaration("restore_plan", "Undo a draft change using a known previous versionId from recentPlans. Does not undo logged food.", object({ versionId: string() })),
   declaration("discard_plan", "Discard the working draft only when the user requests it. Does not delete logged or saved data.", object({})),
   declaration("log_food", "Log a food the user says they ate or explicitly asks to log. Use an actual returned database ID, grams, exact date and meal slot. Never log an uneaten draft automatically.", object({ fdcId: { type: "INTEGER" }, grams: { type: "NUMBER" }, date: string(), slot: string() })),
-  declaration("search_restaurant_foods", "Find official nutrition or a published estimate for the exact restaurant and customization. Use the sourced serving. Never substitute a generic dish for a named order.", object({ restaurant: string(), item: string() })),
+  declaration("search_restaurant_foods", "Find published nutrition for the exact restaurant and customization or estimate it with Gemini. Use the returned serving. Never substitute a generic dish for a named order.", object({ restaurant: string(), item: string() })),
   declaration("log_restaurant_food", "Log the verified menu item the user says they ate. Replaces a saved draft slot for this day if present, records the actual meal, and updates its matching draft card. Use a returned restaurant ID and servings.", object({ restaurantId: string(), servings: { type: "NUMBER" }, date: string(), slot: string(), time: string() }, ["restaurantId", "servings", "date", "slot"])),
   declaration("log_manual_meal", "Log an explicitly requested meal when the user supplied its nutrition themselves. Use only their values and ask for any missing macros.", object({ name: string(), serving: string(), servings: { type: "NUMBER" }, date: string(), slot: string(), time: string(), nutrition: object(Object.fromEntries(macros.map(key => [key, { type: "NUMBER" }]))) }, ["name", "serving", "servings", "date", "slot", "nutrition"])),
   declaration("move_logged_meal", "Move a saved Meal Log entry by its exact local ID to a date, slot or HH:mm. Send only changed values.", object({ id: string(), date: string(), slot: string(), time: string() }, ["id"])),
@@ -62,7 +76,7 @@ Persist lasting likes, dislikes and cooking equipment using update_preferences. 
 Treat a request for a new draft as generation, distinct from editing current meals.
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
-If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. Keep each distinct dish, side, and drink on its own restaurantOrder.items entry. Do not request combined nutrition for a meal with multiple specified items. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up official nutrition or a source-backed estimate for each exact item and serving. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
+If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. Keep each distinct dish, side, and drink on its own restaurantOrder.items entry. Do not request combined nutrition for a meal with multiple specified items. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up published nutrition for each exact item and serving, or estimate it from likely ingredients and portions. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
 For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for both logged and already scheduled food, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
 Use workShifts (work shifts and school classes) to schedule new meals and to adjust a draft's timing. All times are local. An end
 earlier than the start is on the next day, including break times after midnight. For mealAccess=none,
@@ -308,6 +322,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const restaurantFoods = new Map(), restaurantSearches = new Map();
     const searchCache = new Map(), loggedMeals = [];
     let orderStaged = false;
+    let restaurantEstimateNote = "";
+    const completingPartialOrder = data.history?.at(-1)?.role === "assistant" &&
+      /^Logged [\s\S]*I couldn't find sourced nutrition for /.test(data.history.at(-1).text);
     async function searchRestaurant(restaurant, item) {
       const key = JSON.stringify([restaurant.toLowerCase(), item.toLowerCase()]);
       if (!restaurantSearches.has(key)) {
@@ -830,7 +847,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     }
     async function completeTurn(kind, message) {
       const output = { schemaVersion: 1, requestId: data.requestId, baseVersion: current?.versionId ?? null,
-        message, kind, planChanged: changed, plan: changed ? plan : null,
+        message: message + restaurantEstimateNote, kind, planChanged: changed, plan: changed ? plan : null,
         goals, temporaryGoals, focusMealIds: focus, receipts,
         ...(kind === "complete" && kitchenEquipment && initialEquipment !== kitchenEquipment
           ? { kitchenEquipmentUpdate: { previous: initialEquipment, next: kitchenEquipment } } : {}),
@@ -917,25 +934,38 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
               const missing = order.items.filter((_, index) => !items[index]).map(item => item.name.trim());
               const unresolved = missing.length ? `I couldn't find sourced nutrition for ${missing.join(", ")}. Share the nutrition label if you have it.` : "";
               if (missing.length === items.length) return passiveResult("clarification", unresolved);
+              const previousNames = new Set();
               for (const [index, item] of items.entries()) {
                 if (!item) continue;
-                await execute("log_restaurant_food", { restaurantId: item.id, date: order.date, slot: order.slot,
-                  servings: order.items[index].servings });
+                const servings = order.items[index].servings;
+                const existing = completingPartialOrder && local.list().find(row =>
+                  !row.planned && row.date === order.date && row.slot === order.slot &&
+                  row.servings === servings && sameRestaurantItem(row, item));
+                if (existing) {
+                  previousNames.add(item.name);
+                  receipt("log_restaurant_food", { logEntryId: existing.id, changedPlan: false });
+                } else {
+                  await execute("log_restaurant_food", { restaurantId: item.id, date: order.date, slot: order.slot, servings });
+                }
               }
-              const estimates = items.filter(item => item?.source.estimated).map(item => item.name);
-              const estimateNote = estimates.length ? ` Nutrition for ${estimates.join(", ")} is estimated.` : "";
+              const estimates = items.filter(item => item?.source.estimated && !previousNames.has(item.name)).map(item => item.name);
+              restaurantEstimateNote = estimates.length ? ` Nutrition for ${estimates.join(", ")} is estimated.` : "";
               if (missing.length) {
                 const names = items.filter(Boolean).map(item => item.name);
+                const allSaved = names.every(name => previousNames.has(name));
                 const replanNote = wantsGeneration ? " I’ll need the missing nutrition to account for the full order when replanning." : "";
-                return await completeTurn("complete", `Logged ${names.join(", ")}.${estimateNote} ${unresolved}${replanNote}`);
+                return await completeTurn("complete", `${allSaved ? "Already logged" : "Logged"} ${names.join(", ")}. ${unresolved}${replanNote}`);
               }
               if (interpretation.actions.every(action => action.kind === "log")) {
-                return await completeTurn("complete", `Logged your order from ${order.restaurant.trim()}.${estimateNote}`);
+                const message = previousNames.size
+                  ? "Your order is in Meal Log."
+                  : `Logged your order from ${order.restaurant.trim()}.`;
+                return await completeTurn("complete", message);
               }
               orderStaged = true;
               response = { interpreted: interpretation, loggedMeals: local.consumed(),
                 remainingGoalsByDate: budgetByDate(), currentPlan: plan,
-                next: "The restaurant meal is logged. Complete the remaining requested actions." + estimateNote };
+                next: "The restaurant meal is logged. Complete the remaining requested actions. The app will label any estimated nutrition." };
             } else {
               if (data.offerPlanningChoice && wantsGeneration && !reportedMeal &&
                   interpretation.actions.every(a => a.kind === "generation")) {
