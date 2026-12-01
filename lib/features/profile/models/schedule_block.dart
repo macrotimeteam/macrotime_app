@@ -97,48 +97,6 @@ class ScheduleBlock {
         (hours.overnight && end > 1440 + from);
   }
 
-  ScheduleMealTiming? adjacentClassMealTiming(
-    MealCategory meal,
-    Iterable<ScheduleBlock> classes,
-  ) {
-    if (kind != ScheduleKind.school) return null;
-    final (from, until) = scheduleMealWindows[meal]!;
-    final choices = <ScheduleMealTiming>{};
-    for (final other in classes) {
-      final choice = other.mealTiming[meal];
-      if (other.id == id ||
-          other.kind != ScheduleKind.school ||
-          choice == null ||
-          other.hours.start >= until ||
-          !_sharesScheduleDay(other)) {
-        continue;
-      }
-      final (first, second) = hours.start <= other.hours.start
-          ? (hours, other.hours)
-          : (other.hours, hours);
-      final firstEnd = first.end + (first.overnight ? 1440 : 0);
-      if (firstEnd > from &&
-          second.start > from &&
-          second.start <= until &&
-          second.start - firstEnd <= 15) {
-        choices.add(choice);
-      }
-    }
-    return choices.length == 1 ? choices.single : null;
-  }
-
-  bool _sharesScheduleDay(ScheduleBlock other) {
-    final start =
-        hours.date.isAfter(other.hours.date) ? hours.date : other.hours.date;
-    for (var offset = 0; offset < 7; offset++) {
-      final date = scheduleDay(start, offset);
-      if (occurrenceOn(date) != null && other.occurrenceOn(date) != null) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   ScheduleBlock withMealTiming(Map<MealCategory, ScheduleMealTiming> timing) =>
       ScheduleBlock(
         id: id,

@@ -20,7 +20,7 @@ function dayStart(day) {
 function parseWorkSchedule(raw) {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 500) throw Error("work schedule");
-  return raw.map(shift => {
+  const schedule = raw.map(shift => {
     if (!shift || typeof shift !== "object" || Array.isArray(shift) ||
         Object.keys(shift).some(key => !fields.has(key)) || !date(shift.date) ||
         (Object.hasOwn(shift, "kind") && !["work", "school"].includes(shift.kind)) ||
@@ -35,6 +35,10 @@ function parseWorkSchedule(raw) {
     let end = day + minutes(shift.end);
     if (end === start) throw Error("work shift length");
     if (end < start) end += dayMinutes;
+    if (shift.kind === "school") {
+      return { shift: { date: shift.date, start: shift.start, end: shift.end,
+        kind: "school", mealAccess: "none" }, start, end };
+    }
     let breakStart, breakEnd;
     if (shift.mealAccess === "breakOnly") {
       breakStart = day + minutes(shift.breakStart);
@@ -49,6 +53,19 @@ function parseWorkSchedule(raw) {
     }
     return { shift, start, end, breakStart, breakEnd };
   });
+  const classes = schedule.filter(entry => entry.shift.kind === "school").sort((a, b) => a.start - b.start);
+  const classBlocks = [];
+  for (const entry of classes) {
+    const previous = classBlocks.at(-1);
+    if (previous && previous.shift.date === entry.shift.date &&
+        entry.start <= previous.end + schoolPassingMinutes && entry.end - previous.start < dayMinutes) {
+      if (entry.end > previous.end) {
+        previous.end = entry.end;
+        previous.shift.end = entry.shift.end;
+      }
+    } else classBlocks.push(entry);
+  }
+  return [...classBlocks, ...schedule.filter(entry => entry.shift.kind !== "school")];
 }
 
 function timingConflict(choice, meal, start, end) {
@@ -61,45 +78,14 @@ function timingConflict(choice, meal, start, end) {
   }
 }
 
-function schoolMealConflict(schedule, day, dateStart, window, slot, meal) {
-  const from = dateStart + window[0], until = dateStart + window[1];
-  const classes = schedule.filter(({ shift, start, end }) =>
-    shift.kind === "school" && shift.date === day && start <= until && end > from)
-    .sort((a, b) => a.start - b.start);
-  const groups = [];
-  for (const entry of classes) {
-    const last = groups.at(-1);
-    if (last && entry.start > from && entry.start <= last.latest.end + schoolPassingMinutes) {
-      last.entries.push(entry);
-      if (entry.end > last.latest.end) last.latest = entry;
-    } else {
-      groups.push({ entries: [entry], latest: entry });
-    }
-  }
-  for (const { entries, latest } of groups) {
-    if (entries.length < 2) continue;
-    const [first] = entries;
-    const choices = new Set(entries.filter(({ start }) => start < until)
-      .map(({ shift }) => shift.mealTiming?.[slot]).filter(Boolean));
-    if (choices.size !== 1) continue;
-    const [choice] = choices;
-    if (timingConflict(choice, meal, first.start, latest.end)) {
-      return { date: day, start: first.shift.start, end: latest.shift.end,
-        kind: "school", mealAccess: "anytime", mealTiming: { [slot]: choice } };
-    }
-  }
-  return null;
-}
-
 function conflictingShift(schedule, day, time, slot) {
   if (!schedule.length || !date(day) || typeof time !== "string" || !clockPattern.test(time)) return null;
   const dateStart = dayStart(day);
   const meal = dateStart + minutes(time);
   const window = Object.hasOwn(mealWindows, slot) ? mealWindows[slot] : null;
-  const schoolConflict = window && schoolMealConflict(schedule, day, dateStart, window, slot, meal);
-  if (schoolConflict) return schoolConflict;
   return schedule.find(({ shift, start, end, breakStart, breakEnd }) => {
     const during = meal >= start && meal < end;
+    if (shift.kind === "school") return during;
     if (window && start < dateStart + window[1] && end > dateStart + window[0]) {
       const blocked = timingConflict(shift.mealTiming?.[slot], meal, start, end);
       if (blocked !== undefined) return blocked;

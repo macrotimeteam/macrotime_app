@@ -311,7 +311,9 @@ void main() {
     expect(find.text('Saturated Fat —'), findsOneWidget);
     expect(find.text('Vitamin D —'), findsOneWidget);
     expect(find.text('Includes Added Sugars —'), findsOneWidget);
-    expect(find.textContaining('unavailable, not zero'), findsOneWidget);
+    expect(find.text('A dash indicates unavailable nutrient data.'),
+        findsOneWidget);
+    expect(find.textContaining('†'), findsNothing);
     final sugarRow = find
         .ancestor(of: find.text('Total Sugars 5 g'), matching: find.byType(Row))
         .first;

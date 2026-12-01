@@ -153,8 +153,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         leading: const Icon(Icons.restaurant_outlined,
                             color: AppColors.pine),
                         title: const Text('Food Preferences'),
-                        subtitle:
-                            const Text('Allergies, diets, likes, and dislikes'),
+                        subtitle: const Text(
+                            'Allergies, dietary restrictions, likes, and dislikes'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: _opening ? null : _editPreferences,
                       ),

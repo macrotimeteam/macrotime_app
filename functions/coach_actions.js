@@ -72,25 +72,22 @@ Use the application tools dynamically. Do not require command words, a mode, or 
 An existing draft does not turn every question into an edit: answer non-actionable conversation usefully.
 Cooking questions are conversation unless the user asks to change how a meal is cooked. Use update_cooking_instructions for a method-only change. If a user explicitly asks for a different appliance, use it on that request. Don't assume they own a tool just because they asked about it.
 When writing a recipe, provide numbered steps through the card's array, one action per entry in the format "Short title | Directions". Include prep, how to season (with the recipe's actual amounts), appliance settings, heat or temperature, approximate cooking times, and doneness cues wherever they apply. Cover each major ingredient from its starting state; give cooking directions from raw or dry when nutrition is calculated from cooked weights, and say to weigh the portion after cooking. Only use reheating when the user actually has ready-cooked food or is planning leftovers. Include oil, seasonings and sauces as individual ingredient rows when used, respecting dietary constraints and equipment. Use one concise displayName per database ingredient rather than copying the USDA description.
-Persist lasting likes, dislikes and cooking equipment using update_preferences. Use it before other actions so the current request can use the updated lists. coachPreferences contains updates remembered in chat. Use profileFoodPreferences for other foods. A remembered Coach preference takes precedence if the same food appears in both. Prefer liked foods when they fit the request and goals, and avoid disliked foods in new or changed recipes unless the user asks to include them this time. Never treat a dislike as an allergy. If no Profile cooking tools are supplied, prefer equipment remembered in chat. If equipment is unknown, prefer ordinary methods and mention alternatives only when useful. Resolve preferences from the conversation; do not invent them.
+Persist lasting likes, dislikes and cooking equipment using update_preferences. Use it before other actions so the current request can use the updated lists. coachPreferences contains updates remembered in chat. Use profileFoodPreferences for other foods. Always honor profileFoodPreferences.dietaryPreferences as restrictions on new and changed recipes, including seasonings, sauces, stocks and toppings. A remembered Coach preference takes precedence if the same food appears in both. Prefer liked foods when they fit the request and goals, and avoid disliked foods in new or changed recipes unless the user asks to include them this time. Never treat a dislike as an allergy. If no Profile cooking tools are supplied, prefer equipment remembered in chat. If equipment is unknown, prefer ordinary methods and mention alternatives only when useful. Resolve preferences from the conversation; do not invent them.
 Treat a request for a new draft as generation, distinct from editing current meals.
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
 If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. Keep each distinct dish, side, and drink on its own restaurantOrder.items entry. Do not request combined nutrition for a meal with multiple specified items. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up published nutrition for each exact item and serving, or estimate it from likely ingredients and portions. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
 For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for both logged and already scheduled food, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
-Use workShifts (work shifts and school classes) to schedule new meals and to adjust a draft's timing. All times are local. An end
-earlier than the start is on the next day, including break times after midnight. For mealAccess=none,
-schedule outside the shift. For breakOnly, meals within the shift must start within the saved break.
-For anytime, a portable meal during that block is fine. When mealTiming has a breakfast, lunch or dinner entry
-and the block overlaps that meal’s normal window, honor during, outside, before, after, or skip for that meal.
-The normal windows are 07:00–10:00 for breakfast, 11:30–14:00 for lunch, and 17:00–20:00 for dinner.
-For school classes on the same date, treat passing gaps of up to 15 minutes as part of the block when the next
-class starts inside or at the end of that meal window. Apply a shared meal choice across the full block,
-including the gap, when the classes have no conflicting saved choices.
-Skip means leave the meal out on that affected date. Do not pack missed breakfast and lunch into the evening just
-to hit a daily target. An explicitly requested time takes precedence for
-a timing edit. Leave logged meal times intact unless asked to edit that entry. If the time remaining
-cannot accommodate every remaining meal, propose what fits and acknowledge the scheduling constraint.
+Use workShifts to schedule new meals and adjust a draft's timing. All times are local. An end earlier than the start
+is on the next day, including break times after midnight. For kind=school, schedule meals outside the class block.
+School blocks include passing gaps of up to 15 minutes between classes on the same date. This applies to every meal
+and snack. Do not ask for a meal preference for class time. Leave logged meal times intact unless asked to edit the entry.
+For work, mealAccess=none means schedule outside the shift. For breakOnly, meals during the shift must start within
+the saved break. For anytime, a portable meal during the shift is fine. Honor a saved breakfast, lunch or dinner
+mealTiming choice when the work shift overlaps that meal’s normal window. The windows are 07:00–10:00 for breakfast,
+11:30–14:00 for lunch, and 17:00–20:00 for dinner. Skip means omit that meal on the affected date.
+Do not pack missed breakfast and lunch into the evening to hit a daily target. A specifically requested time can
+override work preferences on a timing edit. If time cannot accommodate all remaining meals, propose what fits.
 When kitchenEquipment.onlyAvailable is true, use only kitchenEquipment.tools in newly planned or revised cooking
 directions, regardless of free or inventory planning mode. Include equipment on every recipe and cooking-method update
 in this mode, even when empty. An empty tool list means no-cook meals. Assume ordinary bowls, cutlery and utensils.
@@ -219,9 +216,9 @@ function parseCoachActionRequest(data) {
   fallbackGoals = validateGoals(data.fallbackGoals);
   if (data.localGoals != null) fallbackGoals = validateGoals(data.localGoals);
   if (data.localFoodPreferences != null) {
-    keys(data.localFoodPreferences, ["likes", "dislikes"]);
-    for (const values of Object.values(data.localFoodPreferences)) {
-      if (!Array.isArray(values) || values.length > 100) throw Error("food preferences");
+    keys(data.localFoodPreferences, ["likes", "dislikes", "dietaryPreferences"], ["likes", "dislikes"]);
+    for (const [type, values] of Object.entries(data.localFoodPreferences)) {
+      if (!Array.isArray(values) || values.length > (type === "dietaryPreferences" ? 30 : 100)) throw Error("food preferences");
       values.forEach(value => text(value, 120));
     }
   }
@@ -268,8 +265,10 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const profile = context.profile;
     const initialEquipment = kitchenEquipment;
     let coachPreferences = applyPreferenceChanges(context.coachPreferences, []);
-    const profileFoodPreferences = data.localFoodPreferences ?? {
-      likes: profile?.likes ?? [], dislikes: profile?.dislikes ?? [],
+    const profileFoodPreferences = {
+      likes: data.localFoodPreferences?.likes ?? profile?.likes ?? [],
+      dislikes: data.localFoodPreferences?.dislikes ?? profile?.dislikes ?? [],
+      dietaryPreferences: data.localFoodPreferences?.dietaryPreferences ?? profile?.dietaryPreferences ?? [],
     };
     const preferenceChanges = [];
     const inventory = context.inventory;
@@ -308,7 +307,8 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     let banned;
     try {
       banned = restrictions({ allergiesEstablished: true, dietaryPreferencesEstablished: true,
-        allergies: profile?.allergies ?? [], dietaryPreferences: profile?.dietaryPreferences ?? [], likes: [], dislikes: [] });
+        allergies: profile?.allergies ?? [], dietaryPreferences: profileFoodPreferences.dietaryPreferences, likes: [], dislikes: [] },
+        { allowCustomDiets: data.localFoodPreferences?.dietaryPreferences != null });
     } catch (_) { throw new HttpsError("failed-precondition", "Your dietary restrictions need review before Coach can act."); }
     const foodCache = new Map(), receipts = [], logs = [], failures = new Set(), grounded = new Map();
     const reportedMeal = isMealReport(data.message);
@@ -610,9 +610,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (!meal || ids.has(update.mealId)) throw Error("unknown/duplicate meal");
           const exactTimeRequested = interpretation.actions.some(action =>
             action.kind === "schedule" && action.time === update.time && action.mealIds.includes(meal.id));
-          if (!meal.loggedEntryId && !exactTimeRequested) {
+          if (!meal.loggedEntryId) {
             const conflict = workConflict(meal.date ?? data.currentDate, update.time, meal.slot);
-            if (conflict) return conflict;
+            if (conflict && (!exactTimeRequested || conflict.shift.kind === "school")) return conflict;
           }
           ids.add(update.mealId);
         }
@@ -873,7 +873,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     conversation.at(-1).parts.push({ text: JSON.stringify({ applicationContext: { ...context, profileFoodPreferences, coachPreferences, goals, temporaryGoals,
       current: current ?? null, recentPlans: recent, focusMealIds: focus, currentDate: data.currentDate,
       planningMode: data.planningMode ?? null, currentTime: data.currentTime ?? null, requestedPlanDate: planDay,
-      ...(workSchedule.length ? { workShifts: data.workShifts } : {}),
+      ...(workSchedule.length ? { workShifts: workSchedule.map(({ shift }) => shift) } : {}),
       ...(proteinBudget ? { proteinBudget: proteinContext() } : {}),
       ...(kitchenEquipment ? { kitchenEquipment } : {}),
       ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), interpretedActions: interpretation?.actions } : {}) } }) });

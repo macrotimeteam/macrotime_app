@@ -7,6 +7,7 @@ import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_nutrition_summary_card.dart';
+import 'package:macro_time/features/meal_log/presentation/meal_serving_footer.dart';
 
 class MealDetailsScreen extends StatefulWidget {
   const MealDetailsScreen({super.key, required MealPreview meal})
@@ -63,6 +64,7 @@ class _MealDetailsScreenState extends State<MealDetailsScreen> {
     if (_saving || !_form.currentState!.validate()) return;
     final entry = widget.entry!;
     final updated = entry.copyWith(servings: _quantity);
+    FocusScope.of(context).unfocus();
     setState(() => _saving = true);
     try {
       await widget.onSave!(updated);
@@ -140,31 +142,14 @@ class _MealDetailsScreenState extends State<MealDetailsScreen> {
                         fontWeight: FontWeight.w700, color: AppColors.pine)),
                 if (day != null)
                   Text(MaterialLocalizations.of(context).formatFullDate(day)),
-                const SizedBox(height: 6),
-                Text(entry == null || !adjustable
-                    ? 'Serving: $portion'
-                    : 'One serving: $serving'),
+                if (!adjustable) ...[
+                  const SizedBox(height: 6),
+                  Text('Serving: $portion'),
+                ],
                 if (source != null)
                   Text(source.estimated
                       ? 'Estimated nutrition from ${source.name}'
                       : 'Nutrition source: ${source.name}'),
-                if (adjustable) ...[
-                  const SizedBox(height: 12),
-                  Form(
-                    key: _form,
-                    child: TextFormField(
-                      controller: _servings,
-                      enabled: !_saving,
-                      decoration: const InputDecoration(labelText: 'Servings'),
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => setState(() {}),
-                      validator: (_) => _quantity == null
-                          ? 'Enter a number greater than 0.'
-                          : null,
-                    ),
-                  ),
-                ],
               ],
             )),
             if (widget.meal != null && hasRecipe)
@@ -244,19 +229,45 @@ class _MealDetailsScreenState extends State<MealDetailsScreen> {
               serving: portion,
               sourceNote:
                   hasRecipe ? 'Estimated from food database values.' : null,
-              showMissingAsZero: true,
             ),
           ],
         ),
       ),
       bottomNavigationBar: adjustable
-          ? SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                child: FilledButton(
-                  onPressed:
-                      _saving || _quantity == entry.servings ? null : _save,
-                  child: Text(_saving ? 'Saving…' : 'Save servings'),
+          ? Padding(
+              padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewInsetsOf(context).bottom),
+              child: SafeArea(
+                top: false,
+                child: Form(
+                  key: _form,
+                  child: MealServingFooter(
+                    field: TextFormField(
+                      controller: _servings,
+                      enabled: !_saving,
+                      decoration: InputDecoration(
+                        labelText: 'Servings',
+                        helperText: 'Each: $serving',
+                        helperMaxLines: 3,
+                        errorMaxLines: 3,
+                        filled: true,
+                        fillColor: AppColors.ivory,
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 14),
+                      ),
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                      validator: (_) => _quantity == null
+                          ? 'Enter a number greater than 0.'
+                          : null,
+                    ),
+                    onSave:
+                        _saving || _quantity == entry.servings ? null : _save,
+                    saveLabel: _saving ? 'Saving…' : 'Save servings',
+                  ),
                 ),
               ),
             )

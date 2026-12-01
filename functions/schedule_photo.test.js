@@ -38,40 +38,43 @@ test("schedule import sends the original image to Gemini and omits work labels",
   await assert.rejects(analyze({ data: { kind: "school" } }));
 });
 
-test("Coach applies meal-break restrictions to school and legacy work blocks", () => {
-  const school = { kind: "school", date: "2026-11-30", start: "09:00", end: "15:00",
-    mealAccess: "breakOnly", breakStart: "12:00", breakEnd: "12:30" };
-  const work = { date: "2026-11-30", start: "22:00", end: "06:00", mealAccess: "none" };
+test("school hours block all meals and snacks even with a legacy school meal break", () => {
+  const day = "2026-11-30";
+  const school = { kind: "school", date: day, start: "09:00", end: "15:00", mealAccess: "breakOnly",
+    breakStart: "12:00", breakEnd: "12:30", mealTiming: { lunch: "during" } };
+  const work = { date: day, start: "22:00", end: "06:00", mealAccess: "none" };
   const schedule = parseWorkSchedule([school, work]);
-  assert.equal(conflictingShift(schedule, school.date, "11:00"), school);
-  assert.equal(conflictingShift(schedule, school.date, "12:15"), null);
+  assert.deepEqual(conflictingShift(schedule, day, "12:15", "lunch"),
+    { kind: "school", date: day, start: "09:00", end: "15:00", mealAccess: "none" });
+  assert.equal(conflictingShift(schedule, day, "14:30", "snack")?.kind, "school");
+  assert.equal(conflictingShift(schedule, day, "15:00", "dinner"), null);
   assert.equal(conflictingShift(schedule, "2026-12-01", "05:15"), work);
 });
 
-test("meal preferences apply only to the matching meal and overlapping date", () => {
+test("work meal preferences apply to the matching meal and overlapping date", () => {
   const day = "2026-11-30";
   const nextDay = "2026-12-01";
-  const classHours = { kind: "school", date: day, start: "09:00", end: "13:00", mealAccess: "anytime",
+  const shift = { kind: "work", date: day, start: "09:00", end: "13:00", mealAccess: "anytime",
     mealTiming: { breakfast: "before", lunch: "skip" } };
   const nightShift = { kind: "work", date: day, start: "22:00", end: "08:00", mealAccess: "anytime",
     mealTiming: { breakfast: "after" } };
-  const schedule = parseWorkSchedule([classHours, nightShift]);
+  const schedule = parseWorkSchedule([shift, nightShift]);
   assert.equal(conflictingShift(schedule, day, "08:45", "breakfast"), null);
-  assert.equal(conflictingShift(schedule, day, "13:30", "breakfast"), classHours);
-  assert.equal(conflictingShift(schedule, day, "15:00", "lunch"), classHours);
+  assert.equal(conflictingShift(schedule, day, "13:30", "breakfast"), shift);
+  assert.equal(conflictingShift(schedule, day, "15:00", "lunch"), shift);
   assert.equal(conflictingShift(schedule, day, "18:30", "dinner"), null);
   assert.equal(conflictingShift(schedule, nextDay, "07:30", "breakfast"), nightShift);
   assert.equal(conflictingShift(schedule, nextDay, "08:00", "breakfast"), null);
   assert.equal(conflictingShift(schedule, nextDay, "12:00", "lunch"), null);
 });
 
-test("school passing time extends breakfast availability through the next class", () => {
+test("passing time blocks meals between consecutive same-day classes", () => {
   const day = "2026-11-30";
   const first = { kind: "school", date: day, start: "08:30", end: "09:45", mealAccess: "anytime",
     mealTiming: { breakfast: "outside" } };
   const next = { kind: "school", date: day, start: "10:00", end: "11:15", mealAccess: "anytime" };
-  const lunch = { ...next, start: "11:30", end: "12:45", mealTiming: { lunch: "after" } };
-  const schedule = parseWorkSchedule([next, lunch, first]);
+  const last = { ...next, start: "11:31", end: "12:45", mealTiming: { lunch: "skip" } };
+  const schedule = parseWorkSchedule([next, last, first]);
   for (const time of ["08:30", "09:50", "10:30"]) {
     const conflict = conflictingShift(schedule, day, time, "breakfast");
     assert.equal(conflict.start, "08:30");
@@ -79,11 +82,20 @@ test("school passing time extends breakfast availability through the next class"
   }
   assert.equal(conflictingShift(schedule, day, "08:29", "breakfast"), null);
   assert.equal(conflictingShift(schedule, day, "11:15", "breakfast"), null);
-  assert.equal(conflictingShift(schedule, day, "11:20", "lunch"), lunch);
+  assert.equal(conflictingShift(schedule, day, "11:20", "lunch"), null);
+  assert.equal(conflictingShift(schedule, day, "12:30", "lunch")?.kind, "school");
   assert.equal(conflictingShift(schedule, day, "12:45", "lunch"), null);
 
   for (const change of [{ date: "2026-12-01" }, { kind: "work" }, { start: "10:01" }]) {
     const unrelated = parseWorkSchedule([first, { ...next, ...change }]);
-    assert.equal(conflictingShift(unrelated, day, "10:30", "breakfast"), null);
+    assert.equal(conflictingShift(unrelated, day, "09:50", "snack"), null);
   }
+});
+
+test("a class that runs past midnight blocks the following date only until it ends", () => {
+  const schedule = parseWorkSchedule([
+    { kind: "school", date: "2026-11-30", start: "22:30", end: "00:45", mealAccess: "anytime" },
+  ]);
+  assert.equal(conflictingShift(schedule, "2026-12-01", "00:05", "snack")?.kind, "school");
+  assert.equal(conflictingShift(schedule, "2026-12-01", "00:45", "breakfast"), null);
 });

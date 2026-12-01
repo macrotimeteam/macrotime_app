@@ -26,7 +26,6 @@ class NutritionFactsPanel extends StatelessWidget {
     required this.serving,
     this.servingsDescription,
     this.sourceNote,
-    this.showMissingAsZero = false,
     this.proteinGoal,
   });
 
@@ -34,11 +33,10 @@ class NutritionFactsPanel extends StatelessWidget {
   final String serving;
   final String? servingsDescription;
   final String? sourceNote;
-  final bool showMissingAsZero;
   final double? proteinGoal;
 
   String _amountLabel(double? value, [String unit = '']) {
-    if (value == null) return showMissingAsZero ? '0$unit†' : '—';
+    if (value == null) return '—';
     final decimals = value == value.roundToDouble() ? 0 : 1;
     return '${value.toStringAsFixed(decimals)}$unit';
   }
@@ -60,7 +58,7 @@ class NutritionFactsPanel extends StatelessWidget {
         : dailyValue == null
             ? null
             : amount == null
-                ? (showMissingAsZero ? '0%' : '—')
+                ? '—'
                 : '${(amount / (dailyValue / 100)).toStringAsFixed(0)}%';
     return Column(children: [
       _rule(1),
@@ -115,9 +113,7 @@ class NutritionFactsPanel extends StatelessWidget {
                   Text(
                       serving.isNotEmpty
                           ? 'Serving size $serving'
-                          : showMissingAsZero
-                              ? 'Serving size unavailable'
-                              : 'Serving size —',
+                          : 'Serving size unavailable',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   _rule(8),
                   const Text('Amount per serving',
@@ -150,8 +146,7 @@ class NutritionFactsPanel extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                       '${sourceNote == null ? '' : '$sourceNote '}'
-                      '${showMissingAsZero ? '† No nutrient data was supplied. These zeros are placeholders.' : '— means unavailable, not zero.'}'
-                      ' This is not a certified food label.',
+                      'A dash indicates unavailable nutrient data.',
                       style: const TextStyle(fontSize: 11)),
                 ])),
       );

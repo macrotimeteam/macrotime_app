@@ -241,13 +241,14 @@ void main() {
     expect(find.text('Nutrition Facts'), findsOneWidget);
     expect(find.text('Serving size 100 g'), findsOneWidget);
     expect(find.text('182'), findsOneWidget);
-    expect(find.text('Dietary Fiber 0 g†'), findsOneWidget);
-    expect(find.text('Sodium 0 mg†'), findsOneWidget);
+    expect(find.text('Dietary Fiber —'), findsOneWidget);
+    expect(find.text('Sodium —'), findsOneWidget);
     final sodiumRow = find
-        .ancestor(of: find.text('Sodium 0 mg†'), matching: find.byType(Row))
+        .ancestor(of: find.text('Sodium —'), matching: find.byType(Row))
         .first;
-    expect(find.descendant(of: sodiumRow, matching: find.text('0%')),
+    expect(find.descendant(of: sodiumRow, matching: find.text('—')),
         findsOneWidget);
+    expect(find.textContaining('†'), findsNothing);
     expect(find.text('17% of your goal'), findsOneWidget);
     await tap(tester, find.text('Edit details'));
     final unit = find.byKey(const ValueKey('meal-serving-unit'));
@@ -519,12 +520,33 @@ void main() {
     await tap(tester, card);
     expect(find.text('Meal details'), findsOneWidget);
     final servings = find.widgetWithText(TextFormField, 'Servings');
+    final save = find.widgetWithText(FilledButton, 'Save servings');
+    final height =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    final fieldRect = tester.getRect(servings);
+    expect(fieldRect.left, lessThan(tester.getRect(save).left));
+    expect(fieldRect.top, greaterThan(height * 0.75));
+    expect(find.text('Each: 1 bowl'), findsOneWidget);
+
     await tester.enterText(servings, '2');
+    const keyboardHeight = 180.0;
+    tester.view.viewInsets =
+        FakeViewPadding(bottom: keyboardHeight * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(save).bottom, lessThan(height - keyboardHeight));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+
     await scroll(tester, find.text('Chicken breast'), 150);
     expect(find.text('300 g'), findsOneWidget);
     await scroll(tester, find.text('Prepare chicken'), 150);
     expect(find.text('Pat it dry before seasoning.'), findsOneWidget);
-    await tap(tester, find.text('Save servings'));
+    expect(tester.getRect(servings), fieldRect);
+    await scroll(tester, find.text('Nutrition Facts'), 150);
+    expect(find.text('Sodium —'), findsOneWidget);
+    expect(find.textContaining('†'), findsNothing);
+    await tap(tester, save);
 
     final updated = (await repository.loadForDate(day)).single;
     expect(updated.id, saved.id);

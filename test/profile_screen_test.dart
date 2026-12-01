@@ -226,6 +226,48 @@ void main() {
     expect(saved?.allergiesEstablished, true);
   });
 
+  testWidgets('dietary restrictions are selectable and sent to Coach',
+      (tester) async {
+    await open(tester);
+    await tap(tester, find.text('Food Preferences'));
+    await tap(tester, find.text('Dietary restrictions'));
+    expect(find.byType(TextField), findsNothing);
+    await tap(tester, find.widgetWithText(CheckboxListTile, 'Pescatarian'));
+    await tap(tester, find.widgetWithText(CheckboxListTile, 'Dairy-free'));
+    await tap(tester, find.text('Done'));
+    await tap(tester, find.text('Save preferences'));
+
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final coach = CoachMealLog(open: () async => repository);
+    final context = await coach.readContext({
+      'currentDate': '2026-11-30',
+      'message': 'Plan my lunch',
+    });
+    expect(
+        (context.context['localFoodPreferences'] as Map)['dietaryPreferences'],
+        ['Pescatarian', 'Dairy-free']);
+
+    await tap(tester, find.text('Food Preferences'));
+    await tap(tester, find.text('Dietary restrictions'));
+    expect(
+        tester
+            .widget<CheckboxListTile>(
+                find.widgetWithText(CheckboxListTile, 'Pescatarian'))
+            .value,
+        true);
+    await tap(tester,
+        find.widgetWithText(CheckboxListTile, 'No dietary restrictions'));
+    await tap(tester, find.text('Done'));
+    await tap(tester, find.text('Save preferences'));
+    final cleared = await coach.readContext({
+      'currentDate': '2026-11-30',
+      'message': 'Plan my lunch',
+    });
+    expect(
+        (cleared.context['localFoodPreferences'] as Map)['dietaryPreferences'],
+        isEmpty);
+  });
+
   testWidgets('daily weight reopens and can be updated without changing goals',
       (tester) async {
     await open(tester);
@@ -349,9 +391,9 @@ void main() {
     expect(saved.mealTiming, {MealCategory.lunch: ScheduleMealTiming.after});
   });
 
-  testWidgets('back-to-back school classes show the saved breakfast policy',
+  testWidgets('school cards hide old meal choices and save edits directly',
       (tester) async {
-    final day = DateTime(2026, 11, 30);
+    final day = scheduleDay(DateTime.now());
     await DailyTrackingRepository.instance.saveSchedules([
       ScheduleBlock(
         id: 'first',
@@ -362,26 +404,8 @@ void main() {
             start: 510,
             end: 585,
             mealAccess: WorkMealAccess.anytime),
-        repeat: ScheduleRepeat.weekly,
-        weekdays: const {1, 3},
-        mealTiming: const {MealCategory.breakfast: ScheduleMealTiming.outside},
+        mealTiming: const {MealCategory.breakfast: ScheduleMealTiming.during},
       ),
-      for (final (id, name, weekday) in [
-        ('second', 'Second class', 1),
-        ('different-day', 'Different day', 2),
-      ])
-        ScheduleBlock(
-          id: id,
-          kind: ScheduleKind.school,
-          label: name,
-          hours: WorkShift(
-              date: day,
-              start: 600,
-              end: 675,
-              mealAccess: WorkMealAccess.anytime),
-          repeat: ScheduleRepeat.weekly,
-          weekdays: {weekday},
-        ),
     ]);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.light,
@@ -389,27 +413,18 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    expect(find.text('Breakfast · 7:00 AM – 10:00 AM'), findsOneWidget);
-    expect(find.text('Lunch · 11:30 AM – 2:00 PM'), findsOneWidget);
-    expect(find.text('Dinner · 5:00 PM – 8:00 PM'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.widgetWithText(ListTile, 'Second class'),
-        matching: find.textContaining(
-            'Breakfast · I can’t eat during these hours (back-to-back classes)'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.widgetWithText(ListTile, 'Different day'),
-        matching: find.textContaining('Breakfast'),
-      ),
-      findsNothing,
-    );
+    expect(find.text('Meal windows'), findsNothing);
+    expect(find.textContaining('Breakfast'), findsNothing);
+    await tap(tester, find.text('First class'));
+    await tap(tester, find.text('Save class'));
+    expect(find.text('Meal preferences'), findsNothing);
+    final saved =
+        (await DailyTrackingRepository.instance.loadSchedules()).single;
+    expect(saved.hours.mealAccess, WorkMealAccess.none);
+    expect(saved.mealTiming, isEmpty);
   });
 
-  testWidgets('school photos share dates and ask only about conflicting meals',
+  testWidgets('school photos save after date review without meal questions',
       (tester) async {
     final today = scheduleDay(DateTime.now());
     final end = scheduleDay(today, 45);
@@ -464,14 +479,8 @@ void main() {
         find.text('End date · ${locale.formatShortDate(end)}'), findsOneWidget);
     expect(find.text('Meal preferences'), findsNothing);
 
-    await tap(tester, find.text('Continue'));
-    expect(find.text('Meal preferences'), findsOneWidget);
-    expect(find.byKey(const ValueKey(MealCategory.dinner)), findsNothing);
-    await chooseMealPreference(
-        tester, MealCategory.breakfast, ScheduleMealTiming.outside);
-    await chooseMealPreference(
-        tester, MealCategory.lunch, ScheduleMealTiming.skip);
-    await tap(tester, find.text('Save preferences'));
+    await tap(tester, find.text('Save schedule'));
+    expect(find.text('Meal preferences'), findsNothing);
     final blocks = await DailyTrackingRepository.instance.loadSchedules();
     expect(blocks.map((block) => block.endDate), everyElement(end));
     expect(blocks.map((block) => block.hours.date), everyElement(today));
@@ -479,10 +488,9 @@ void main() {
         blocks.map((block) => block.kind), everyElement(ScheduleKind.school));
     final chemistry = blocks.singleWhere((block) => block.label == 'Chemistry');
     expect(chemistry.weekdays, {1, 3, 5});
-    expect(chemistry.mealTiming,
-        {MealCategory.breakfast: ScheduleMealTiming.outside});
-    expect(blocks.singleWhere((block) => block.label == 'Algebra').mealTiming,
-        {MealCategory.lunch: ScheduleMealTiming.skip});
+    expect(blocks.map((block) => block.mealTiming), everyElement(isEmpty));
+    expect(blocks.map((block) => block.hours.mealAccess),
+        everyElement(WorkMealAccess.none));
 
     final log = MealLogRepository(MemoryMealLogStorage());
     final coach = await CoachMealLog(open: () async => log).readContext({
@@ -490,10 +498,12 @@ void main() {
       'message': 'Plan meals around my classes',
     });
     final rows = (coach.context['workShifts'] as List).cast<Map>();
+    expect(rows, isNotEmpty);
     expect(
-        rows.any((row) =>
+        rows.every((row) =>
             row['kind'] == 'school' &&
-            (row['mealTiming'] as Map?)?['lunch'] == 'skip'),
+            row['mealAccess'] == 'none' &&
+            !row.containsKey('mealTiming')),
         isTrue);
   });
 

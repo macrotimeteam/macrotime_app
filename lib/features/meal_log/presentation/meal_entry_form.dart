@@ -7,6 +7,7 @@ import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_nutrition_summary_card.dart';
+import 'package:macro_time/features/meal_log/presentation/meal_serving_footer.dart';
 import 'package:macro_time/features/meal_log/services/meal_entry_id.dart';
 import 'package:macro_time/features/meal_log/services/nutrition_calculator.dart';
 import 'package:macro_time/features/profile/data/food_data_central.dart';
@@ -455,7 +456,13 @@ class _MealEntryFormState extends State<MealEntryForm> {
                         ),
                       ),
                     ),
-                    _footer(context, serving),
+                    MealServingFooter(
+                      field: _field(2,
+                          helper: serving.isEmpty ? null : 'Each: $serving'),
+                      onSave: _saving ? null : _save,
+                      saveLabel: _saving ? 'Saving…' : 'Save meal',
+                      error: _error,
+                    ),
                   ],
                 ),
               ),
@@ -566,7 +573,6 @@ class _MealEntryFormState extends State<MealEntryForm> {
                             nutrition: _nutritionPerServing,
                             serving: _servingLabel,
                             servingsDescription: _servingMeasureNote,
-                            showMissingAsZero: true,
                             proteinGoal: widget.goals?.protein,
                           ),
                         ),
@@ -625,54 +631,6 @@ class _MealEntryFormState extends State<MealEntryForm> {
           ],
         ),
       );
-
-  Widget _footer(BuildContext context, String serving) {
-    final theme = Theme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border:
-            Border(top: BorderSide(color: theme.colorScheme.outlineVariant)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_error case final error?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Semantics(
-                  liveRegion: true,
-                  child: Text(error,
-                      style: TextStyle(color: theme.colorScheme.error)),
-                ),
-              ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: _field(2,
-                      helper: serving.isEmpty ? null : 'Each: $serving'),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: FilledButton(
-                    style:
-                        FilledButton.styleFrom(minimumSize: const Size(0, 54)),
-                    onPressed: _saving ? null : _save,
-                    child: Text(_saving ? 'Saving…' : 'Save meal',
-                        textAlign: TextAlign.center),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   Widget _panel(
           {required Widget child,

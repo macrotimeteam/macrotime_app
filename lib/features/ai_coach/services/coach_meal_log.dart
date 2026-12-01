@@ -11,6 +11,7 @@ import 'package:macro_time/features/meal_log/repositories/default_meal_log_repos
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:macro_time/features/profile/models/daily_tracking.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 import 'package:macro_time/features/profile/models/kitchen_equipment_preferences.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
@@ -73,12 +74,21 @@ class CoachMealLog implements ReviewedMealPlanDestination {
         if (shift == null ||
             (!scheduleDates.contains(date) &&
                 !scheduleDates.contains(shift.endDate))) continue;
-        workShifts.add({
-          ...shift.toCoachJson(),
-          if (schedule.mealTiming.isNotEmpty)
-            'mealTiming': schedule.mealTimingJson(),
-          if (schedule.kind == ScheduleKind.school) 'kind': 'school',
-        });
+        workShifts.add(
+          schedule.kind == ScheduleKind.school
+              ? {
+                  'kind': 'school',
+                  'date': calendarDate(shift.date),
+                  'start': mealClock(shift.start),
+                  'end': mealClock(shift.end),
+                  'mealAccess': WorkMealAccess.none.name,
+                }
+              : {
+                  ...shift.toCoachJson(),
+                  if (schedule.mealTiming.isNotEmpty)
+                    'mealTiming': schedule.mealTimingJson(),
+                },
+        );
       }
     }
     return (
@@ -90,6 +100,12 @@ class CoachMealLog implements ReviewedMealPlanDestination {
           'fallbackGoals': NutritionGoals.starter.toMap(),
         if (foodProfile != null)
           'localFoodPreferences': {
+            if (foodProfile.dietaryPreferencesEstablished ||
+                foodProfile.dietaryPreferences.isNotEmpty)
+              'dietaryPreferences': foodProfile.dietaryPreferences
+                  .where((diet) => diet.length <= 120)
+                  .take(30)
+                  .toList(),
             'likes': foodProfile.likes
                 .where((food) => food.length <= 120)
                 .take(100)

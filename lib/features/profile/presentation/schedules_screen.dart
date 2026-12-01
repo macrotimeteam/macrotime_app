@@ -165,11 +165,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             ),
             if (_reading) const LinearProgressIndicator(),
             const SizedBox(height: 16),
-            Text('Meal windows', style: Theme.of(context).textTheme.titleSmall),
-            for (final meal in scheduleMealWindows.keys)
-              Text(
-                  '${scheduleMealLabel(meal)} · ${_mealWindow(context, meal)}'),
-            const SizedBox(height: 16),
+            if (kind == ScheduleKind.work) ...[
+              Text('Meal windows',
+                  style: Theme.of(context).textTheme.titleSmall),
+              for (final meal in scheduleMealWindows.keys)
+                Text(
+                    '${scheduleMealLabel(meal)} · ${_mealWindow(context, meal)}'),
+              const SizedBox(height: 16),
+            ],
             FutureBuilder<List<ScheduleBlock>>(
               future: _items,
               builder: (context, snapshot) {
@@ -201,7 +204,8 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                             if (entry.repeat != ScheduleRepeat.once)
                               _daysLabel(entry.weekdays),
                             _scheduleDates(context, entry),
-                            ..._mealLabels(context, entry, entries),
+                            if (kind == ScheduleKind.work)
+                              ..._mealLabels(context, entry),
                           ].join('\n')),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: _reading ? null : () => _edit(entry),
@@ -226,7 +230,6 @@ String _daysLabel(Set<int> weekdays) {
 Iterable<String> _mealLabels(
   BuildContext context,
   ScheduleBlock block,
-  Iterable<ScheduleBlock> entries,
 ) sync* {
   if (block.mealTiming.isEmpty) {
     if (block.hours.mealAccess == WorkMealAccess.breakOnly) {
@@ -235,13 +238,8 @@ Iterable<String> _mealLabels(
       yield 'Meals before or after ${block.kind.place}';
     }
   }
-  for (final meal in scheduleMealWindows.keys) {
-    final saved = block.mealTiming[meal];
-    final choice = saved ?? block.adjacentClassMealTiming(meal, entries);
-    if (choice != null) {
-      final contextLabel = saved == null ? ' (back-to-back classes)' : '';
-      yield '${scheduleMealLabel(meal)} · ${choice.label(meal)}$contextLabel';
-    }
+  for (final entry in block.mealTiming.entries) {
+    yield '${scheduleMealLabel(entry.key)} · ${entry.value.label(entry.key)}';
   }
 }
 
@@ -293,7 +291,9 @@ Future<DateTime?> _scheduleDatePicker(BuildContext context, DateTime initial) {
 
 List<MealCategory> _affectedMeals(List<ScheduleBlock> blocks) => [
       for (final meal in scheduleMealWindows.keys)
-        if (blocks.any((block) => block.overlapsMeal(meal))) meal,
+        if (blocks.any((block) =>
+            block.kind == ScheduleKind.work && block.overlapsMeal(meal)))
+          meal,
     ];
 
 Future<Map<MealCategory, ScheduleMealTiming>?> _chooseMeals(
@@ -358,7 +358,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   late int? _start = widget.existing?.hours.start ?? widget.photo?.start;
   late int? _end = widget.existing?.hours.end ?? widget.photo?.end;
   late Map<MealCategory, ScheduleMealTiming> _timing =
-      widget.existing?.mealTiming ?? {};
+      widget.kind == ScheduleKind.school
+          ? {}
+          : widget.existing?.mealTiming ?? {};
   bool _saving = false;
   String? _error;
 
@@ -401,10 +403,15 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
           date: _startDate,
           start: _start!,
           end: _end!,
-          mealAccess:
-              widget.existing?.hours.mealAccess ?? WorkMealAccess.anytime,
-          breakStart: widget.existing?.hours.breakStart,
-          breakEnd: widget.existing?.hours.breakEnd,
+          mealAccess: widget.kind == ScheduleKind.school
+              ? WorkMealAccess.none
+              : widget.existing?.hours.mealAccess ?? WorkMealAccess.anytime,
+          breakStart: widget.kind == ScheduleKind.work
+              ? widget.existing?.hours.breakStart
+              : null,
+          breakEnd: widget.kind == ScheduleKind.work
+              ? widget.existing?.hours.breakEnd
+              : null,
         ),
         repeat: _repeat,
         endDate: _repeat == ScheduleRepeat.weekly ? _endDate : null,
@@ -601,9 +608,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                   _saving || _start == null || _end == null ? null : _continue,
               child: Text(reviewing
                   ? 'Done'
-                  : _start != null &&
-                          _end != null &&
-                          _affectedMeals([_entry()]).isEmpty
+                  : kind == ScheduleKind.school ||
+                          (_start != null &&
+                              _end != null &&
+                              _affectedMeals([_entry()]).isEmpty)
                       ? 'Save ${kind.entry}'
                       : 'Continue'),
             ),
@@ -804,7 +812,9 @@ class _ScheduleImportDatesState extends State<_ScheduleImportDates> {
               date: row.date ?? _start,
               start: row.start,
               end: row.end,
-              mealAccess: WorkMealAccess.anytime,
+              mealAccess: widget.kind == ScheduleKind.school
+                  ? WorkMealAccess.none
+                  : WorkMealAccess.anytime,
             ),
             repeat:
                 row.date == null ? ScheduleRepeat.weekly : ScheduleRepeat.once,

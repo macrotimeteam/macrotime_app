@@ -15,7 +15,7 @@ const macros = ['calories', 'protein', 'carbs', 'fat'];
 const normalized = (s) => s.toLowerCase().trim().replace(/\s+/g, ' ');
 const readable = (s, max = 1000) => typeof s === 'string' && s.trim() && s.length <= max &&
   !['null', 'undefined', '[object Object]'].includes(s.trim()) && !/```|\*\*|^\s*[\[{]|^\s*#{1,6}\s/.test(s);
-function restrictions(profile) {
+function restrictions(profile, { allowCustomDiets = false } = {}) {
   if (!profile || profile.allergiesEstablished !== true || profile.dietaryPreferencesEstablished !== true) throw Error('Complete your Food Profile first.');
   for (const key of ['allergies', 'dietaryPreferences', 'likes', 'dislikes']) {
     if (!Array.isArray(profile[key]) || profile[key].length > 30 || profile[key].some(s => typeof s !== 'string' || !s.trim() || s.length > 120)) throw Error('Review your Food Profile before planning.');
@@ -32,7 +32,10 @@ function restrictions(profile) {
   }
   for (const raw of profile.dietaryPreferences) {
     const diet = normalized(raw).replace(/^(gluten|dairy) free$/, '$1-free');
-    if (!diets.includes(diet)) throw Error('This dietary preference needs manual planning for now: ' + raw);
+    if (!diets.includes(diet)) {
+      if (allowCustomDiets) continue;
+      throw Error('This dietary preference needs manual planning for now: ' + raw);
+    }
     if (diet === 'gluten-free') { [...groups.gluten, ...groups.wheat].forEach(a => avoid.add(a)); continue; }
     if (diet === 'dairy-free') { groups.dairy.forEach(a => avoid.add(a)); continue; }
     meat.forEach(a => avoid.add(a));

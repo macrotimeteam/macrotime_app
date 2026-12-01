@@ -323,6 +323,24 @@ for (const context of [
   await assert.rejects(api.handler(input("chicken please")), e => e.code === "failed-precondition");
   assert.deepEqual(api.commits, []);
 });
+test("Coach applies dietary restrictions selected in the local Profile", async () => {
+  const chicken = { ...food };
+  const salmon = { ...food, fdcId: 456, name: "Salmon, cooked" };
+  const recipe = (name, fdcId) => ({ ...newMeal([{ fdcId, grams: 100 }]), name,
+    instructions: [`Cook the ${name.toLowerCase()}.`] });
+  const api = backend([call("search_foods", { queries: ["chicken", "salmon"] }),
+    call("replace_plan", { fullDay: false, meals: [recipe("Chicken", chicken.fdcId)] }),
+    call("replace_plan", { fullDay: false, meals: [recipe("Salmon", salmon.fdcId)] }), finish()],
+    { databaseFood: [chicken, salmon] });
+  const request = input("Plan a pescatarian lunch.");
+  request.data.localFoodPreferences = { likes: [], dislikes: [], dietaryPreferences: ["Pescatarian", "Dairy-free"] };
+  const result = await api.handler(request);
+  assert.equal(result.plan.meals[0].name, "Salmon");
+  const context = JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext;
+  assert.deepEqual(context.profileFoodPreferences.dietaryPreferences, ["Pescatarian", "Dairy-free"]);
+  assert.match(JSON.stringify(api.modelCalls[3].contents), /Action was not applied/);
+});
+
 test("full-day generation corrects actual portions before returning", async () => {
   const recipeFor = (slot, grams) => ({ name: "Balanced meal", serving: `${grams} g`, slot, date: "2026-11-10", time: "12:00",
     ingredients: [{ fdcId: 123, grams }], instructions: ["Serve."] });
@@ -427,6 +445,26 @@ test("Coach keeps meals outside a no-meal shift and rejects malformed break time
 
   request.data.workShifts = [{ ...shift, mealAccess: "breakOnly", breakStart: "16:00", breakEnd: "17:30" }];
   await assert.rejects(api.handler(request), { code: "invalid-argument" });
+});
+
+test("Coach moves generated meals out of classes and their passing time", async () => {
+  const day = "2026-11-10";
+  const shifts = [
+    { date: day, kind: "school", start: "08:30", end: "09:45", mealAccess: "anytime",
+      mealTiming: { breakfast: "during" } },
+    { date: day, kind: "school", start: "10:00", end: "11:15", mealAccess: "anytime" },
+  ];
+  const snack = time => ({ ...newMeal([{ fdcId: 123, grams: 100 }]), slot: "snack", time });
+  const api = backend([call("search_foods", { queries: ["chicken"] }),
+    call("replace_plan", { fullDay: false, meals: [snack("09:50")] }),
+    call("replace_plan", { fullDay: false, meals: [snack("11:15")] }), finish()]);
+  const request = input("Plan a snack around my classes");
+  Object.assign(request.data, { current: null, planningMode: "free", workShifts: shifts });
+  const result = await api.handler(request);
+  assert.equal(result.plan.meals[0].time, "11:15");
+  assert.deepEqual(JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext.workShifts,
+    [{ date: day, kind: "school", start: "08:30", end: "11:15", mealAccess: "none" }]);
+  assert.match(JSON.stringify(api.modelCalls[3].contents), /Choose a time when the user can eat/);
 });
 
 test("strict cooking tools catch an oven instruction disguised as an air-fryer recipe", async () => {

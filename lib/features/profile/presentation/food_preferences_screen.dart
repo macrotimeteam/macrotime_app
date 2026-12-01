@@ -7,7 +7,7 @@ import 'package:macro_time/features/profile/models/user_food_profile.dart';
 
 enum _Preference {
   allergies('Allergies', Icons.health_and_safety_outlined),
-  diets('Dietary preferences', Icons.spa_outlined),
+  diets('Dietary restrictions', Icons.spa_outlined),
   likes('Foods I like', Icons.favorite_border),
   dislikes('Foods I dislike', Icons.hide_source_outlined);
 
@@ -176,7 +176,6 @@ class _PreferenceEditorState extends State<_PreferenceEditor> {
     'Dairy-free',
     'Halal',
     'Kosher',
-    'High protein',
   ];
 
   @override
@@ -219,15 +218,44 @@ class _PreferenceEditorState extends State<_PreferenceEditor> {
     }
   }
 
+  List<Widget> _dietChoices() {
+    final choices = {
+      for (final diet in _diets) diet.toLowerCase(): diet,
+      for (final diet in _selected) diet.toLowerCase(): diet,
+    };
+    return [
+      CheckboxListTile(
+        title: const Text('No dietary restrictions'),
+        value: _established && _selected.isEmpty,
+        onChanged: (checked) => setState(() {
+          _selected.clear();
+          _established = checked ?? false;
+        }),
+      ),
+      const Divider(),
+      for (final choice in choices.entries)
+        CheckboxListTile(
+          title: Text(choice.value),
+          value: _selected.any((diet) => diet.toLowerCase() == choice.key),
+          onChanged: (checked) => setState(() {
+            if (checked == true) {
+              _selected.add(choice.value);
+              _established = true;
+            } else {
+              _selected.removeWhere((diet) => diet.toLowerCase() == choice.key);
+            }
+          }),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.type == _Preference.diets) return _editor(_dietChoices());
     final q = _query.trim().toLowerCase();
     final selected = _selected.map((value) => value.toLowerCase()).toSet();
-    final suggestions = switch (widget.type) {
-      _Preference.allergies => _allergens,
-      _Preference.diets => _diets,
-      _ => const <String>[],
-    };
+    final suggestions =
+        widget.type == _Preference.allergies ? _allergens : const <String>[];
     final catalog = _catalog;
     final foods = catalog == null
         ? const <String>[]
@@ -247,75 +275,75 @@ class _PreferenceEditorState extends State<_PreferenceEditor> {
             name.length <= 120 && !selected.contains(name.toLowerCase()))
         .take(12);
     final canAdd = q.isNotEmpty && !selected.contains(q);
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.type.label)),
-      body: SafeArea(
-        child: ListView(
-          controller: _scroll,
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-          children: [
-            if (_selected.isNotEmpty) ...[
-              Wrap(spacing: 8, runSpacing: 4, children: [
-                for (final value in _selected)
-                  InputChip(
-                    label: Text(value, overflow: TextOverflow.ellipsis),
-                    deleteButtonTooltipMessage: 'Remove $value',
-                    onDeleted: () => setState(() => _selected.remove(value)),
-                  ),
-              ]),
-              const SizedBox(height: 12),
-            ] else if (widget.type.tracksNone)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(widget.type == _Preference.allergies
-                    ? 'No known food allergies'
-                    : 'No dietary restrictions'),
-                value: _established,
-                onChanged: (value) => setState(() => _established = value),
-              ),
-            TextField(
-              controller: _search,
-              maxLength: 120,
-              onChanged: (value) => setState(() => _query = value),
-              onSubmitted: (value) {
-                final exact = matches.where(
-                    (item) => item.toLowerCase() == value.trim().toLowerCase());
-                _add(exact.firstOrNull ?? value);
-              },
-              decoration: const InputDecoration(
-                labelText: 'Search or enter a name',
-                prefixIcon: Icon(Icons.search),
-                counterText: '',
-                border: OutlineInputBorder(),
-              ),
+    return _editor([
+      if (_selected.isNotEmpty) ...[
+        Wrap(spacing: 8, runSpacing: 4, children: [
+          for (final value in _selected)
+            InputChip(
+              label: Text(value, overflow: TextOverflow.ellipsis),
+              deleteButtonTooltipMessage: 'Remove $value',
+              onDeleted: () => setState(() => _selected.remove(value)),
             ),
-            const SizedBox(height: 8),
-            for (final name in matches)
-              ListTile(
-                title: Text(name),
-                trailing: const Icon(Icons.add),
-                onTap: () => _add(name),
-              ),
-            if (canAdd && !matches.any((value) => value.toLowerCase() == q))
-              ListTile(
-                title: Text('Add “${_query.trim()}”'),
-                trailing: const Icon(Icons.add),
-                onTap: () => _add(_query),
-              ),
-          ],
+        ]),
+        const SizedBox(height: 12),
+      ] else if (widget.type.tracksNone)
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('No known food allergies'),
+          value: _established,
+          onChanged: (value) => setState(() => _established = value),
+        ),
+      TextField(
+        controller: _search,
+        maxLength: 120,
+        onChanged: (value) => setState(() => _query = value),
+        onSubmitted: (value) {
+          final exact = matches.where(
+              (item) => item.toLowerCase() == value.trim().toLowerCase());
+          _add(exact.firstOrNull ?? value);
+        },
+        decoration: const InputDecoration(
+          labelText: 'Search or enter a name',
+          prefixIcon: Icon(Icons.search),
+          counterText: '',
+          border: OutlineInputBorder(),
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-          child: FilledButton(
-            onPressed: () => Navigator.of(context)
-                .pop((items: _selected, established: _established)),
-            child: const Text('Done'),
+      const SizedBox(height: 8),
+      for (final name in matches)
+        ListTile(
+          title: Text(name),
+          trailing: const Icon(Icons.add),
+          onTap: () => _add(name),
+        ),
+      if (canAdd && !matches.any((value) => value.toLowerCase() == q))
+        ListTile(
+          title: Text('Add “${_query.trim()}”'),
+          trailing: const Icon(Icons.add),
+          onTap: () => _add(_query),
+        ),
+    ]);
+  }
+
+  Widget _editor(List<Widget> children) => Scaffold(
+        appBar: AppBar(title: Text(widget.type.label)),
+        body: SafeArea(
+          child: ListView(
+            controller: _scroll,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            children: children,
           ),
         ),
-      ),
-    );
-  }
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            child: FilledButton(
+              onPressed: () => Navigator.of(context)
+                  .pop((items: _selected, established: _established)),
+              child: const Text('Done'),
+            ),
+          ),
+        ),
+      );
 }
