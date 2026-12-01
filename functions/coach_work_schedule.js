@@ -3,7 +3,7 @@
 const { date } = require("./coach");
 const dayMinutes = 1440;
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
-const fields = new Set(["date", "start", "end", "mealAccess", "breakStart", "breakEnd"]);
+const fields = new Set(["date", "start", "end", "mealAccess", "breakStart", "breakEnd", "kind"]);
 
 function minutes(time) {
   if (typeof time !== "string" || !clockPattern.test(time)) throw Error("work schedule time");
@@ -20,6 +20,7 @@ function parseWorkSchedule(raw) {
   return raw.map(shift => {
     if (!shift || typeof shift !== "object" || Array.isArray(shift) ||
         Object.keys(shift).some(key => !fields.has(key)) || !date(shift.date) ||
+        (Object.hasOwn(shift, "kind") && !["work", "school"].includes(shift.kind)) ||
         !["anytime", "breakOnly", "none"].includes(shift.mealAccess)) throw Error("work shift");
     const day = dayStart(shift.date);
     const start = day + minutes(shift.start);

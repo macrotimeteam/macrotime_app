@@ -30,6 +30,7 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
     "./coach_stream": require("./coach_stream"),
     "./food_profile_setup": require("./food_profile_setup"),
     "./grocery_planner_callable": require("./grocery_planner_callable"),
+    "./schedule_photo": require("./schedule_photo"),
     "./meal_plan_preview": require("./meal_plan_preview"),
     "./meal_plan_adjust": require("./meal_plan_adjust"),
     "./coach_plan_jobs": require("./coach_plan_jobs"),

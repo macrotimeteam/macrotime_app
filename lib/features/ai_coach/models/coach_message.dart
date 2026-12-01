@@ -18,4 +18,9 @@ class CoachMessage {
   final CoachRole role;
   final String text;
   final CoachMessageState state;
+
+  bool showsLoggedMealInPlan(MealPreview meal) =>
+      plan?.meals.any(
+          (item) => item.loggedEntryId != null && item.sharesMealTime(meal)) ??
+      false;
 }

@@ -38,7 +38,7 @@ const intentTool = {
       properties: {
         restaurant: { type: "STRING" },
         items: { type: "ARRAY", items: { type: "OBJECT", properties: {
-          name: { type: "STRING", description: "Exact menu item, including the specified size or customization" },
+          name: { type: "STRING", description: "One dish, side, or drink per entry with its exact size and customization. Split combo components the user names into separate items with their own servings." },
           servings: { type: "NUMBER" },
         }, required: ["name", "servings"] } },
         date: { type: "STRING", description: "YYYY-MM-DD using the original meal request" },

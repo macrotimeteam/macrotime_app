@@ -22,6 +22,11 @@ const onlineBurger = {
   source: { name: "in-n-out.com", url: "https://www.in-n-out.com/menu/nutrition-info" },
   nutrition: { calories: 610, protein: 34, carbs: 42, fat: 34, sodium: 1670 },
 };
+const onlineFries = {
+  id: "online-fries", name: "In-N-Out Animal Style Fries", serving: "1 order",
+  source: { name: "nutrition.example.com", url: "https://nutrition.example.com/fries", estimated: true },
+  nutrition: { calories: 750, protein: 15, carbs: 65, fat: 45 },
+};
 const orderIntent = (restaurant, items, slot, ...actions) => call("interpret_request", {
   mode: "action", actions: [{ kind: "log" }, ...actions],
   restaurantOrder: { restaurant, items: items.map(name => ({ name, servings: 1 })), date: day, slot },
@@ -66,6 +71,27 @@ test("actual Double-Double replaces the saved lunch and active draft card", asyn
   assert.equal(api.modelCalls.length, 1);
 });
 
+test("dinner shows each restaurant item before the next slot with independent Meal Log entries", async () => {
+  const dinner = { ...recipe, id: "draft-dinner", slot: "dinner", time: "18:30" };
+  const snack = { ...recipe, id: "draft-snack", slot: "snack", time: "21:00", name: "Yogurt" };
+  const api = harness([orderIntent("In-N-Out", ["Double-Double", "Animal Style Fries"], "dinner")],
+    item => item === "Double-Double" ? onlineBurger : onlineFries);
+  const result = await api.run({ message: "I had an In-N-Out Double-Double and Animal Style fries for dinner.",
+    current: { versionId: "old", plan: { schemaVersion: 1, meals: [dinner, snack] } },
+    localMeals: [row("saved-dinner", { slot: "dinner", time: "18:30", planned: true })] });
+  assert.deepEqual(api.restaurantCalls.map(call => call[1]), ["Double-Double", "Animal Style Fries"]);
+  const [burger, fries, after] = result.plan.meals;
+  assert.deepEqual([burger.name, fries.name, after.id], [onlineBurger.name, onlineFries.name, snack.id]);
+  assert.equal(burger.id, dinner.id);
+  assert.notEqual(fries.id, burger.id);
+  assert.equal(fries.source.estimated, true);
+  assert.deepEqual(result.plan.meals.slice(0, 2).map(meal => meal.nutrition.calories), [610, 750]);
+  assert.deepEqual(result.localChanges.upserts.map(meal => [meal.id, meal.slot, meal.time, meal.nutrition.calories]),
+    [[burger.loggedEntryId, "dinner", "18:30", 610], [fries.loggedEntryId, "dinner", "18:30", 750]]);
+  assert.notEqual(fries.loggedEntryId, burger.loggedEntryId);
+  assert.deepEqual(result.loggedMeals, []);
+});
+
 test("new planning uses the logged budget and corrects a duplicate slot", async () => {
   const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
     ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
@@ -94,22 +120,24 @@ test("a multi-action turn edits, moves and deletes by saved identity", async () 
     [["edit", "breakfast", day, "08:30", 2], ["move", "lunch", "2026-12-01", "14:15", 1]]);
 });
 
-test("replanning after a restaurant lunch keeps that card and uses its exact budget impact", async () => {
+test("replanning after a restaurant lunch keeps both cards and uses its exact budget impact", async () => {
   const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
     ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
-  const api = harness([orderIntent("In-N-Out", ["Double-Double"], "lunch", { kind: "generation" }),
+  const api = harness([orderIntent("In-N-Out", ["Double-Double", "Animal Style Fries"], "lunch", { kind: "generation" }),
     call("search_foods", { queries: ["Chicken"] }),
-    call("replace_plan", { fullDay: true, meals: [dinner] }), finish]);
-  const output = await api.run({ message: "A Double-Double",
+    call("replace_plan", { fullDay: true, meals: [dinner] }), finish],
+    item => item === "Double-Double" ? onlineBurger : onlineFries);
+  const output = await api.run({ message: "A Double-Double with Animal Style Fries",
     history: [
       { role: "user", text: "I already ate in n out for lunch. Can you replan the rest to hit my goals?" },
       { role: "assistant", text: "What did you order at In-N-Out? Include any sides or drinks you had." },
     ],
     offerPlanningChoice: true, current: { versionId: "old", plan: { schemaVersion: 1, meals: [recipe] } } });
-  assert.deepEqual(output.plan.meals.map(m => [m.slot, m.nutrition.calories]), [["lunch", 610], ["dinner", 400]]);
+  assert.deepEqual(output.plan.meals.map(m => [m.slot, m.nutrition.calories]), [["lunch", 610], ["lunch", 750], ["dinner", 400]]);
   assert.equal(output.plan.meals[0].loggedEntryId, output.localChanges.upserts[0].id);
+  assert.equal(output.plan.meals[1].loggedEntryId, output.localChanges.upserts[1].id);
   const reply = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;
-  assert.equal(reply.remainingGoalsByDate[day].remaining.calories, 1590);
+  assert.equal(reply.remainingGoalsByDate[day].remaining.calories, 840);
 });
 
 test("an unverified restaurant version asks for its nutrition without changing a plan", async () => {

@@ -1,3 +1,5 @@
+import 'package:flutter/cupertino.dart'
+    show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:flutter/material.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
@@ -6,10 +8,11 @@ import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart
 import 'package:macro_time/features/profile/models/nutrition_goal_assessment.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
 import 'package:macro_time/features/profile/presentation/goal_setup_chat.dart';
+import 'package:macro_time/features/profile/presentation/goal_number_picker.dart';
 import 'package:macro_time/features/profile/presentation/nutrition_goals_card.dart';
 
 enum _Question {
-  age('Age', 'How old are you?',
+  birthDate('Date of birth', 'When were you born?',
       'This estimator is for adults 19 and older, outside pregnancy and breastfeeding.'),
   equation('Calculation', 'Which calculation should I use?',
       'The energy equations were developed using female and male reference groups. Choose the one you want us to use.'),
@@ -46,8 +49,6 @@ class GoalSetupScreen extends StatefulWidget {
 }
 
 class _GoalSetupScreenState extends State<GoalSetupScreen> {
-  final _answer = TextEditingController();
-  final _inches = TextEditingController();
   final _scroll = ScrollController();
   late final CoachClient _coach = widget.coach ?? FirebaseCoachClient();
   final _values = <_Question, Object>{};
@@ -59,7 +60,6 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
       _editingReview = false,
       _saving = false;
   bool _helpOpen = false;
-  ({String primary, String inches, double original})? _formattedMeasurement;
 
   List<_Question> get _questions => [
         for (final question in _Question.values)
@@ -77,7 +77,7 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     if (widget.initial case final prior?) {
       _metric = prior.metric;
       _values.addAll({
-        _Question.age: prior.age,
+        if (prior.birthDate case final day?) _Question.birthDate: day,
         _Question.equation: prior.equation,
         _Question.height: prior.heightCm,
         _Question.weight: prior.weightKg,
@@ -87,13 +87,10 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
         _Question.activity: prior.activity,
       });
     }
-    _fill();
   }
 
   @override
   void dispose() {
-    _answer.dispose();
-    _inches.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -110,64 +107,110 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
     return (inches ~/ 12, inches % 12);
   }
 
-  void _fill([Object? value]) {
-    final current = value ?? _values[_question];
-    _answer.clear();
-    _inches.clear();
-    _formattedMeasurement = null;
-    switch ((_question, current)) {
-      case (_Question.age, final int years):
-        _answer.text = '$years';
-      case (_Question.height, final double height):
-        if (_metric) {
-          _answer.text = _number(height);
-        } else {
-          final (feet, inches) = _feetAndInches(height);
-          _answer.text = '$feet';
-          _inches.text = '$inches';
-        }
-      case (_Question.weight || _Question.target, final double weight):
-        _answer.text = _number(_metric
-            ? weight
-            : weight / NutritionGoalAssessment.kilogramsPerPound);
-      default:
-        break;
-    }
-    if (current is double) {
-      _formattedMeasurement = (
-        primary: _answer.text,
-        inches: _inches.text,
-        original: current,
-      );
+  Future<void> _pickNumber(_Question question) async {
+    final current = _values[question];
+    final (unit, partUnit, parts, factor, minimum, maximum, fallback) =
+        switch (question) {
+      _Question.workouts => ('Days per week', null, 1, 1.0, 0, 7, 3),
+      _Question.height when !_metric => (
+          'Feet',
+          'Inches',
+          12,
+          NutritionGoalAssessment.centimetersPerInch,
+          100,
+          250,
+          170
+        ),
+      _Question.height => ('cm', 'Tenths', 10, 0.1, 100, 250, 170),
+      _ => (
+          _metric ? 'kg' : 'lb',
+          'Tenths',
+          10,
+          _metric ? 0.1 : NutritionGoalAssessment.kilogramsPerPound / 10,
+          30,
+          350,
+          _values[_Question.weight] as num? ?? 75
+        ),
+    };
+    final first = (minimum / factor - 1e-9).ceil();
+    final last = (maximum / factor + 1e-9).floor();
+    final initial =
+        (((current as num?) ?? fallback) / factor).round().clamp(first, last);
+    final selected = await showGoalNumberPicker(
+      context,
+      title: question.title,
+      unit: unit,
+      partUnit: partUnit,
+      partsPerUnit: parts,
+      minimum: first,
+      maximum: last,
+      initial: initial,
+    );
+    if (!mounted || selected == null) return;
+    if (question == _Question.workouts) {
+      _select(selected);
+    } else if (current == null || selected != initial) {
+      _select(
+          (selected * factor).clamp(minimum.toDouble(), maximum.toDouble()));
     }
   }
 
-  double? _measurement() {
-    final shown = _formattedMeasurement;
-    if (shown != null &&
-        shown.primary == _answer.text &&
-        shown.inches == _inches.text) return shown.original;
-    final value = double.tryParse(_answer.text.trim().replaceAll(',', '.'));
-    if (value == null || !value.isFinite) return null;
-    if (_question == _Question.height) {
-      if (_metric) return value;
-      final inches =
-          _inches.text.isEmpty ? 0 : int.tryParse(_inches.text.trim());
-      if (value != value.roundToDouble() ||
-          inches == null ||
-          inches < 0 ||
-          inches > 11) return null;
-      return (value * 12 + inches) * NutritionGoalAssessment.centimetersPerInch;
-    }
-    return _metric ? value : value * NutritionGoalAssessment.kilogramsPerPound;
+  Future<void> _pickBirthDate() async {
+    FocusScope.of(context).unfocus();
+    final today = DateTime.now();
+    final earliest = DateTime(today.year - 121, today.month, today.day + 1);
+    final adultYear = today.year - 19;
+    final latest = DateTime(adultYear, today.month,
+        today.day.clamp(1, DateUtils.getDaysInMonth(adultYear, today.month)));
+    final defaultYear = today.year - (widget.initial?.age ?? 30);
+    final defaultDay = DateTime(defaultYear, today.month,
+        today.day.clamp(1, DateUtils.getDaysInMonth(defaultYear, today.month)));
+    var day = _values[_Question.birthDate] as DateTime? ?? defaultDay;
+    if (day.isBefore(earliest)) day = earliest;
+    if (day.isAfter(latest)) day = latest;
+    final choice = await showModalBottomSheet<DateTime>(
+      context: context,
+      backgroundColor: AppColors.ivory,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Date of birth',
+                  style: Theme.of(context).textTheme.titleLarge),
+              SizedBox(
+                height: 150,
+                child: CupertinoDatePicker(
+                  mode: CupertinoDatePickerMode.date,
+                  initialDateTime: day,
+                  minimumDate: earliest,
+                  maximumDate: latest,
+                  minimumYear: earliest.year,
+                  maximumYear: latest.year,
+                  onDateTimeChanged: (picked) => day = picked,
+                ),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, day),
+                child: const Text('Done'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted && choice != null) _select(choice);
   }
 
   void _setMetric(bool metric) {
     if (_metric == metric) return;
-    final value = _measurement();
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _metric = metric;
-      _fill(value);
       _error = null;
     });
   }
@@ -188,33 +231,30 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
       _review = review;
       _error = null;
       _helpOpen = false;
-      if (!review) _fill();
     });
   }
 
   void _next() {
     final question = _question;
-    final value = switch (question) {
-      _Question.age => int.tryParse(_answer.text.trim()),
-      _Question.height ||
-      _Question.weight ||
-      _Question.target =>
-        _measurement(),
-      _ => _values[question],
-    };
+    FocusManager.instance.primaryFocus?.unfocus();
+    final value = _values[question];
     final error = switch ((question, value)) {
-      (_Question.age, final int age) when age >= 19 && age <= 120 => null,
-      (_Question.age, _) => 'Enter an age from 19 to 120.',
+      (_Question.birthDate, final DateTime birthday) => switch (
+            NutritionGoalAssessment.ageOn(birthday, DateTime.now())) {
+          >= 19 && <= 120 => null,
+          _ => 'Choose a date of birth for an age from 19 to 120.',
+        },
+      (_Question.birthDate, _) => 'Choose your date of birth.',
       (_Question.height, final double height)
           when height >= 100 && height <= 250 =>
         null,
       (_Question.height, _) =>
-        'Enter a height between 100 and 250 cm (about 3 ft 3 in to 8 ft 2 in).',
+        'Choose a height between 100 and 250 cm (about 3 ft 4 in to 8 ft 2 in).',
       (_Question.weight || _Question.target, final double weight)
           when weight >= 30 && weight <= 350 =>
         null,
       (_Question.weight || _Question.target, _) =>
-        'Enter a weight from 30 to 350 kg (about 66 to 772 lb).',
+        'Choose a weight from 30 to 350 kg (about 66 to 772 lb).',
       (_, null) => 'Choose an answer to continue.',
       _ => null,
     };
@@ -233,7 +273,9 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   }
 
   NutritionGoalAssessment get _assessment => NutritionGoalAssessment(
-        age: _values[_Question.age] as int,
+        age: NutritionGoalAssessment.ageOn(
+            _values[_Question.birthDate] as DateTime, DateTime.now()),
+        birthDate: _values[_Question.birthDate] as DateTime,
         equation: _values[_Question.equation] as EnergyEquation,
         heightCm: _values[_Question.height] as double,
         weightKg: _values[_Question.weight] as double,
@@ -262,7 +304,8 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   }
 
   String _label(_Question q) => switch (q) {
-        _Question.age => '${_values[q]} years',
+        _Question.birthDate => MaterialLocalizations.of(context)
+            .formatFullDate(_values[q] as DateTime),
         _Question.equation => _values[q] == EnergyEquation.female
             ? 'Female equation'
             : 'Male equation',
@@ -418,7 +461,8 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
           child: FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            style:
+                FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
             onPressed: _saving || (_review && estimate == null)
                 ? null
                 : _review
@@ -436,7 +480,7 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
   }
 
   Widget _input(_Question question) => switch (question) {
-        _Question.age => _numberField(_answer, 'Age in years', decimal: false),
+        _Question.birthDate || _Question.workouts => _numberButton(question),
         _Question.height || _Question.weight || _Question.target => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -449,22 +493,7 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
                 onSelectionChanged: (value) => _setMetric(value.single),
               ),
               const SizedBox(height: 12),
-              if (question == _Question.height && !_metric)
-                Row(children: [
-                  Expanded(
-                      child: _numberField(_answer, 'Feet', decimal: false)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                      child: _numberField(_inches, 'Inches', decimal: false)),
-                ])
-              else
-                _numberField(
-                    _answer,
-                    question == _Question.height
-                        ? 'Height in cm'
-                        : _metric
-                            ? 'Weight in kg'
-                            : 'Weight in lb'),
+              _numberButton(question),
             ],
           ),
         _Question.equation => _choices([
@@ -474,32 +503,29 @@ class _GoalSetupScreenState extends State<GoalSetupScreen> {
         _Question.goal => _choices([
             for (final goal in WeightGoal.values) (goal, goal.label, null),
           ]),
-        _Question.workouts => Wrap(spacing: 8, runSpacing: 4, children: [
-            for (var days = 0; days <= 7; days++)
-              ChoiceChip(
-                label: Text('$days'),
-                selected: _values[question] == days,
-                onSelected: (_) => _select(days),
-              ),
-          ]),
         _Question.activity => _choices([
             for (final activity in DailyActivity.values)
               (activity, activity.label, activity.description),
           ]),
       };
 
-  Widget _numberField(TextEditingController controller, String label,
-          {bool decimal = true}) =>
-      TextField(
-        controller: controller,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => FocusScope.of(context).unfocus(),
-        keyboardType: TextInputType.numberWithOptions(decimal: decimal),
-        decoration: InputDecoration(
-          labelText: label,
-          filled: true,
-          fillColor: Colors.white,
-          border: const OutlineInputBorder(),
+  Widget _numberButton(_Question question) => OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.white,
+          minimumSize: const Size.fromHeight(52),
+        ),
+        onPressed: question == _Question.birthDate
+            ? _pickBirthDate
+            : () => _pickNumber(question),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(_values.containsKey(question)
+                  ? _label(question)
+                  : 'Select ${question.title.toLowerCase()}'),
+            ),
+            const Icon(Icons.unfold_more),
+          ],
         ),
       );
 

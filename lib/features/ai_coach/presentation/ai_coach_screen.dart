@@ -444,6 +444,9 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                   key: _planKeys.putIfAbsent(
                                       message.plan!.id, () => GlobalKey()),
                                   plan: message.plan!,
+                                  additionalLoggedMeals: message.loggedMeals
+                                      .where(message.showsLoggedMealInPlan)
+                                      .toList(),
                                   summary: _coach.turnService != null
                                       ? message.text
                                       : null,
@@ -542,15 +545,16 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                           const Text('Response incomplete'),
                                       ])))),
                       for (final meal in message.loggedMeals)
-                        MealPreviewCard(
-                            meal: meal,
-                            onTap: () {
-                              FocusScope.of(context).unfocus();
-                              Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          MealDetailsScreen(meal: meal)));
-                            }),
+                        if (!message.showsLoggedMealInPlan(meal))
+                          MealPreviewCard(
+                              meal: meal,
+                              onTap: () {
+                                FocusScope.of(context).unfocus();
+                                Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            MealDetailsScreen(meal: meal)));
+                              }),
                     ],
                     if (_coach.error != null)
                       Semantics(

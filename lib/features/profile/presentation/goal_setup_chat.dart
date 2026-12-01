@@ -190,6 +190,8 @@ class _GoalSetupChatState extends State<GoalSetupChat> {
                   controller: _input,
                   textInputAction: TextInputAction.send,
                   onSubmitted: (_) => _send(),
+                  onTapOutside: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
                   maxLength: 450,
                   decoration: const InputDecoration(
                     labelText: 'Ask about this question',

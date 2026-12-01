@@ -13,11 +13,13 @@ class MealPlanReview extends StatefulWidget {
       required this.plan,
       this.showActions = false,
       this.onSave,
+      this.additionalLoggedMeals = const [],
       this.summary,
       this.onMealSelected});
   final String? summary;
   final ValueChanged<String>? onMealSelected;
   final MealPlanPreview plan;
+  final List<MealPreview> additionalLoggedMeals;
   final bool showActions;
   final VoidCallback? onSave;
   @override
@@ -31,7 +33,10 @@ class _MealPlanReviewState extends State<MealPlanReview>
   late final AnimationController _reveal = AnimationController(vsync: this);
   bool _started = false;
   bool _reduceMotion = false;
-  int get _duration => (widget.plan.meals.length - 1) * 400 + 280;
+  int get _duration =>
+      (widget.plan.meals.length + widget.additionalLoggedMeals.length - 1) *
+          400 +
+      280;
   @override
   bool get wantKeepAlive => true;
 
@@ -95,7 +100,9 @@ class _MealPlanReviewState extends State<MealPlanReview>
                   child: MealPreviewCard(
                       meal: meal,
                       onTap: () {
-                        widget.onMealSelected?.call(meal.id);
+                        if (widget.plan.meals.contains(meal)) {
+                          widget.onMealSelected?.call(meal.id);
+                        }
                         FocusScope.of(context).unfocus();
                         Navigator.of(context).push(MaterialPageRoute<void>(
                             builder: (_) => MealDetailsScreen(meal: meal)));
@@ -119,9 +126,25 @@ class _MealPlanReviewState extends State<MealPlanReview>
           : b == null
               ? -1
               : a.compareTo(b));
+    final additionalByAnchor = <String, List<MealPreview>>{};
+    for (final item in widget.additionalLoggedMeals) {
+      final anchor = plan.meals
+          .where(
+              (meal) => meal.loggedEntryId != null && meal.sharesMealTime(item))
+          .lastOrNull;
+      if (anchor != null &&
+          !plan.meals.any((meal) => meal.loggedEntryId == item.loggedEntryId)) {
+        additionalByAnchor.putIfAbsent(anchor.id, () => []).add(item);
+      }
+    }
     final orderedMeals = [
-      for (final date in dates) ...plan.meals.where((meal) => meal.date == date)
+      for (final date in dates)
+        for (final meal in plan.meals.where((meal) => meal.date == date)) ...[
+          meal,
+          ...?additionalByAnchor[meal.id]
+        ],
     ];
+    final totals = MealPlanPreview.totalsFor(orderedMeals);
     return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
         child: Column(
@@ -150,7 +173,7 @@ class _MealPlanReviewState extends State<MealPlanReview>
             const SizedBox(height: 4),
             Text(dates.length > 1 ? 'Planned total' : 'Planned',
                 style: AppFonts.body.copyWith(fontSize: 12)),
-            Text(macros(plan.totals),
+            Text(macros(totals),
                 key: const ValueKey('plan-total-macros'),
                 style: AppFonts.body.copyWith(
                     fontSize: 13.5,
@@ -167,7 +190,8 @@ class _MealPlanReviewState extends State<MealPlanReview>
                               : MaterialLocalizations.of(context)
                                   .formatFullDate(date),
                           style: AppFonts.body))),
-              for (final meal in plan.meals.where((meal) => meal.date == date))
+              for (final meal
+                  in orderedMeals.where((meal) => meal.date == date))
                 _card(meal, orderedMeals.indexOf(meal)),
             ],
             if (widget.showActions)

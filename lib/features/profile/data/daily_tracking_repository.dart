@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/profile/models/daily_tracking.dart';
+import 'package:macro_time/features/profile/models/schedule_block.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DailyTrackingRepository {
@@ -22,11 +24,32 @@ class DailyTrackingRepository {
   Future<void> saveWeight(DateTime day, double kilograms) =>
       _update(_weightsKey, (weights) => weights[calendarDate(day)] = kilograms);
 
-  Future<List<WorkShift>> loadShifts() async {
+  Future<List<ScheduleBlock>> loadSchedules() async {
     final shifts = await _read(_shiftsKey);
-    final keys = shifts.keys.toList()..sort();
-    return [for (final key in keys) WorkShift.fromJson(shifts[key])];
+    return [
+      for (final entry in shifts.entries)
+        ScheduleBlock.fromJson(entry.key, entry.value),
+    ]..sort((a, b) => a.hours.key.compareTo(b.hours.key));
   }
+
+  static String newScheduleId() =>
+      'schedule-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 30)}';
+
+  Future<void> saveSchedules(Iterable<ScheduleBlock> blocks) =>
+      _update(_shiftsKey, (shifts) {
+        for (final block in blocks) {
+          final saved = block.toJson();
+          if (shifts.entries.any((entry) =>
+              entry.key != block.id &&
+              jsonEncode(entry.value) == jsonEncode(saved))) {
+            continue;
+          }
+          shifts[block.id] = saved;
+        }
+      });
+
+  Future<void> deleteSchedule(String id) =>
+      _update(_shiftsKey, (shifts) => shifts.remove(id));
 
   Future<void> saveShift(WorkShift shift, {String? previousKey}) =>
       _update(_shiftsKey, (shifts) {
@@ -36,9 +59,6 @@ class DailyTrackingRepository {
         shifts.remove(previousKey);
         shifts[shift.key] = shift.toJson();
       });
-
-  Future<void> deleteShift(String key) =>
-      _update(_shiftsKey, (shifts) => shifts.remove(key));
 
   Future<Map<String, dynamic>> _read(String key) async {
     final prefs = await SharedPreferences.getInstance();

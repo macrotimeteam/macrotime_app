@@ -5,6 +5,7 @@ const { isKitchenOnlyRequest, isCompleteDayRequest, evaluatePlanAgainstGoals,
 
 // Version 1: amounts/nutrition are for the single described serving.
 // No Firestore reads, inventory resolution, or writes belong in this preview.
+const mealPlanLimit = 12;
 const macros = ["calories", "protein", "carbs", "fat"];
 const optional = ["saturatedFat", "transFat", "cholesterol", "sodium", "fiber",
   "totalSugars", "addedSugars", "vitaminD", "calcium", "iron", "potassium"];
@@ -36,7 +37,7 @@ function validatePlan(raw) {
   if (Buffer.byteLength(JSON.stringify(raw), "utf8") > 128000) throw Error("size");
   const root = object(raw);
   if (root.schemaVersion !== 1) throw Error("version");
-  return { schemaVersion: 1, meals: list(root.meals, 12).map((rawMeal) => {
+  return { schemaVersion: 1, meals: list(root.meals, mealPlanLimit).map((rawMeal) => {
     const meal = object(rawMeal);
     const slot = text(meal.slot, 20);
     if (!["breakfast", "lunch", "dinner", "snack"].includes(slot)) throw Error("slot");
@@ -175,4 +176,4 @@ function createMealPlanPreview({ requireAuth, enforceRateLimit, callGemini, pars
       { reason: "macro-targets-not-met" });
   };
 }
-module.exports = { validatePlan, validateGoals, createMealPlanPreview };
+module.exports = { validatePlan, validateGoals, createMealPlanPreview, mealPlanLimit };

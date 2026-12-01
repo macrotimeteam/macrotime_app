@@ -28,6 +28,7 @@ const { createFoodDatabase } = require("./coach_food_database");
 const { readGeminiStream } = require("./coach_stream");
 const foodProfileSetup = require("./food_profile_setup");
 const groceryPlanner = require("./grocery_planner_callable");
+const { readSchedulePhoto } = require("./schedule_photo");
 
 initializeApp();
 
@@ -55,6 +56,8 @@ const HOURLY_LIMITS = {
   ai: 60,
   mealPhoto: 20,
   guestMealPhoto: 30,
+  schedulePhoto: 20,
+  guestSchedulePhoto: 30,
   search: 400,
 };
 
@@ -178,6 +181,11 @@ exports.analyzeMealLogPhoto = onCall(
     }
     return { confidence: "high", name, portion, calories, protein, carbs, fat };
   }
+);
+
+exports.analyzeSchedulePhoto = onCall(
+  { ...callOptions, enforceAppCheck: true },
+  readSchedulePhoto({ requireImage, enforceRateLimit, callGemini, parseJsonObject, HttpsError })
 );
 
 exports.scanNutritionLabel = onCall(callOptions, async (request) => {

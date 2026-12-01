@@ -14,6 +14,7 @@ import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 import 'package:macro_time/features/profile/models/user_food_profile.dart';
 import 'package:macro_time/features/profile/models/kitchen_equipment_preferences.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
+import 'package:macro_time/features/profile/models/schedule_block.dart';
 
 class CoachMealLog implements ReviewedMealPlanDestination {
   CoachMealLog({Future<MealLogRepository> Function()? open})
@@ -55,14 +56,29 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     }
     final equipment = await LocalProfileRepository()
         .getKitchenEquipment(LocalProfileRepository.localUserId);
-    final shifts = await DailyTrackingRepository.instance.loadShifts();
-    final dateKeys = dates.map(calendarDate).toSet();
-    final workShifts = [
-      for (final shift in shifts)
-        if (dateKeys.contains(calendarDate(shift.date)) ||
-            dateKeys.contains(calendarDate(shift.endDate)))
-          shift.toCoachJson(),
-    ];
+    final schedules = await DailyTrackingRepository.instance.loadSchedules();
+    final scheduleDates = {
+      ...dates,
+      for (var offset = 8; offset <= 28; offset++) scheduleDay(day, offset),
+    };
+    final candidateDays = {
+      ...scheduleDates,
+      for (final date in scheduleDates) scheduleDay(date, -1),
+    }.toList()
+      ..sort();
+    final workShifts = <Map<String, Object>>[];
+    for (final date in candidateDays) {
+      for (final schedule in schedules) {
+        final shift = schedule.occurrenceOn(date);
+        if (shift == null ||
+            (!scheduleDates.contains(date) &&
+                !scheduleDates.contains(shift.endDate))) continue;
+        workShifts.add({
+          ...shift.toCoachJson(),
+          if (schedule.kind == ScheduleKind.school) 'kind': 'school',
+        });
+      }
+    }
     return (
       entries: {for (final entry in entries) entry.id: entry},
       context: {

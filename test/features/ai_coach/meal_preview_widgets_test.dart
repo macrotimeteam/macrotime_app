@@ -1,3 +1,6 @@
+import 'package:macro_time/features/ai_coach/data/coach_chat_repository.dart';
+import 'package:macro_time/features/ai_coach/models/coach_message.dart';
+import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
@@ -98,6 +101,86 @@ void main() {
     expect(find.byType(TextFormField), findsNothing);
     expect(find.text('Instructions'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'a saved build 63 chat shows both dinner cards above Save Meal Plan',
+      (tester) async {
+    Map<String, Object?> restaurantItem(String id, String name, int calories) =>
+        {
+          'id': id,
+          'loggedEntryId': 'logged-$id',
+          'name': name,
+          'slot': 'dinner',
+          'date': '2026-11-30',
+          'time': '18:30',
+          'serving': '1 serving',
+          'nutrition': {
+            'calories': calories,
+            'protein': 15,
+            'carbs': 40,
+            'fat': 34
+          },
+          'ingredients': [],
+          'instructions': [],
+          'source': {
+            'name': 'In-N-Out',
+            'url': 'https://www.in-n-out.com/menu'
+          },
+        };
+    final plan = MealPlanPreview.fromToolResult({
+      'schemaVersion': 1,
+      'meals': [
+        restaurantItem('burger', 'Double-Double', 610),
+        {
+          ...previewFixture().meals.first.toJson(),
+          'id': 'snack',
+          'name': 'Greek Yogurt Bowl',
+          'slot': 'snack',
+          'date': '2026-11-30',
+          'time': '21:00',
+        },
+      ],
+    },
+        id: 'old-plan',
+        goals: MealPlanningGoals.temporaryDefaults,
+        temporaryGoals: true);
+    final fries = MealPreview.fromJson(
+        restaurantItem('fries', 'Animal Style Fries', 750),
+        id: 'fries');
+    final storage = MemoryMealLogStorage();
+    final chats = CoachChatRepository(open: () async => storage);
+    await chats.save((
+      activeId: 'old-chat',
+      handledJobId: null,
+      chats: [
+        CoachChat(id: 'old-chat', updatedAt: DateTime.now(), messages: [
+          const CoachMessage(
+              id: 1, role: CoachRole.user, text: 'I had a burger and fries'),
+          CoachMessage(
+              id: 2,
+              role: CoachRole.assistant,
+              text: 'Logged your dinner.',
+              plan: plan,
+              loggedMeals: [fries]),
+        ]),
+      ]
+    ));
+    final controller = CoachController(FakeClient(), chatRepository: chats);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(host(AiCoachScreen(controller: controller)));
+    await tester.pumpAndSettle();
+
+    final review = find.byType(MealPlanReview);
+    final cards = tester.widgetList<MealPreviewCard>(
+        find.descendant(of: review, matching: find.byType(MealPreviewCard)));
+    expect(cards.map((card) => card.meal.name),
+        ['Double-Double', 'Animal Style Fries', 'Greek Yogurt Bowl']);
+    expect(cards.take(2).map((card) => card.meal.nutrition['calories']),
+        [610, 750]);
+    expect(find.text('Animal Style Fries'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('Animal Style Fries')).dy,
+        lessThan(tester.getTopLeft(find.text('Save Meal Plan')).dy));
   });
 
   test('saving a reviewed plan is idempotent and keeps actual meals', () async {

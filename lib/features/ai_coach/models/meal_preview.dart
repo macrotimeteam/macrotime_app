@@ -108,6 +108,10 @@ class MealPreview {
   late final MealNutrition nutrition;
   late final ({String name, Uri url, bool estimated})? source;
   late final String? loggedEntryId;
+
+  bool sharesMealTime(MealPreview other) =>
+      date == other.date && slot == other.slot && time == other.time;
+
   Map<String, Object?> toJson() => {
         'name': name,
         if (source case final origin?)
@@ -190,7 +194,10 @@ class MealPlanPreview {
   final bool temporaryGoals;
 
   /// Always derived from validated meals. Provider-supplied totals are ignored.
-  Map<String, double> get totals => Map.unmodifiable({
+  Map<String, double> get totals => totalsFor(meals);
+
+  static Map<String, double> totalsFor(Iterable<MealPreview> meals) =>
+      Map.unmodifiable({
         for (final key in MealNutrition.macros)
           key: meals.fold<double>(
               0, (sum, meal) => sum + meal.nutrition.values[key]!),

@@ -1,5 +1,8 @@
+import 'package:flutter/cupertino.dart'
+    show CupertinoDatePicker, CupertinoPicker;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
@@ -8,9 +11,13 @@ import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storag
 import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
 import 'package:macro_time/features/profile/data/food_data_central.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:macro_time/features/profile/data/schedule_photo_service.dart';
 import 'package:macro_time/features/profile/models/daily_tracking.dart';
 import 'package:macro_time/features/profile/models/nutrition_goals.dart';
+import 'package:macro_time/features/profile/models/nutrition_goal_assessment.dart';
+import 'package:macro_time/features/profile/models/schedule_block.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
+import 'package:macro_time/features/profile/presentation/schedules_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/load_app_fonts.dart';
@@ -24,6 +31,36 @@ Future<void> tap(WidgetTester tester, Finder finder) async {
 Future<void> enter(WidgetTester tester, String label, String value) async {
   await tester.enterText(find.widgetWithText(TextField, label), value);
   await tester.pumpAndSettle();
+}
+
+Future<void> chooseNumber(WidgetTester tester, String label, int wholeIndex,
+    {int? partIndex}) async {
+  await tap(tester, find.text(label));
+  expect(tester.testTextInput.isVisible, isFalse);
+  final wheels = find.byType(CupertinoPicker);
+  final whole = tester.widget<CupertinoPicker>(wheels.first);
+  whole.scrollController!.jumpToItem(wholeIndex);
+  await tester.pumpAndSettle();
+  if (partIndex != null) {
+    final part = tester.widget<CupertinoPicker>(wheels.last);
+    part.scrollController!.jumpToItem(partIndex);
+    await tester.pumpAndSettle();
+  }
+  await tap(tester, find.text('Done'));
+}
+
+Future<DateTime> chooseBirthDate(WidgetTester tester) async {
+  await tap(tester, find.text('Select date of birth'));
+  expect(tester.testTextInput.isVisible, isFalse);
+  final now = DateTime.now();
+  final year = now.year - 35;
+  final birthday = DateTime(year, now.month,
+      now.day.clamp(1, DateUtils.getDaysInMonth(year, now.month)));
+  tester
+      .widget<CupertinoDatePicker>(find.byType(CupertinoDatePicker))
+      .onDateTimeChanged(birthday);
+  await tap(tester, find.text('Done'));
+  return birthday;
 }
 
 void main() {
@@ -72,19 +109,25 @@ void main() {
     final next = find.text('Continue');
     await tap(tester, find.text('Change goals'));
     await tap(tester, next);
-    expect(find.text('Enter an age from 19 to 120.'), findsOneWidget);
-    await enter(tester, 'Age in years', '35');
+    expect(find.text('Choose your date of birth.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tap(tester, find.text('Ask AI Coach'));
+    await enter(tester, 'Ask about this question', 'How is age used?');
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tap(tester, next);
+    expect(tester.testTextInput.isVisible, isFalse);
+    final birthDate = await chooseBirthDate(tester);
     await tap(tester, next);
     await tap(tester, find.text('Female equation'));
     await tap(tester, next);
     await tap(tester, find.text('Metric'));
-    await enter(tester, 'Height in cm', '170');
+    await chooseNumber(tester, 'Select height', 70);
     await tap(tester, next);
-    await enter(tester, 'Weight in kg', '75');
+    await chooseNumber(tester, 'Select current weight', 45);
     await tap(tester, next);
     await tap(tester, find.text('Maintain weight'));
     await tap(tester, next);
-    await tap(tester, find.text('3'));
+    await chooseNumber(tester, 'Select workouts', 3);
     await tap(tester, next);
     await tap(tester, find.text('Lightly active'));
     await tap(tester, next);
@@ -97,6 +140,8 @@ void main() {
     await tap(tester, find.text('Save goals'));
     expect(find.text('2,360'), findsOneWidget);
     final answers = await repository.getGoalAssessment(user);
+    expect(answers?.birthDate, birthDate);
+    expect(answers?.age, 35);
     expect(answers?.weightKg, 75);
     expect(answers?.workoutsPerWeek, 3);
     final goals = (await repository.getNutritionGoals(user))!;
@@ -112,12 +157,12 @@ void main() {
     expect(snapshot.context['localGoals'], goals.toMap());
 
     await tap(tester, find.text('Change goals'));
+    final localizations =
+        MaterialLocalizations.of(tester.element(find.byType(Scaffold).last));
     expect(
-        tester
-            .widget<TextField>(find.widgetWithText(TextField, 'Age in years'))
-            .controller
-            ?.text,
-        '35');
+        find.widgetWithText(
+            OutlinedButton, localizations.formatFullDate(birthDate)),
+        findsOneWidget);
 
     await tester.pumpWidget(MaterialApp(
       key: UniqueKey(),
@@ -129,6 +174,29 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('0/2360'), findsOneWidget);
+  });
+
+  testWidgets('US units and target weight use wheels with no keyboard',
+      (tester) async {
+    await open(tester);
+    final next = find.text('Continue');
+    await tap(tester, find.text('Change goals'));
+    await chooseBirthDate(tester);
+    await tap(tester, next);
+    await tap(tester, find.text('Female equation'));
+    await tap(tester, next);
+    await chooseNumber(tester, 'Select height', 2, partIndex: 8);
+    expect(find.widgetWithText(OutlinedButton, '5 ft 8 in'), findsOneWidget);
+    await tap(tester, next);
+    await chooseNumber(tester, 'Select current weight', 99, partIndex: 5);
+    expect(find.widgetWithText(OutlinedButton, '165.5 lb'), findsOneWidget);
+    await tap(tester, next);
+    await tap(tester, find.text('Lose weight'));
+    await tap(tester, next);
+    await chooseNumber(tester, 'Select target weight', 89, partIndex: 5);
+    expect(find.widgetWithText(OutlinedButton, '155.5 lb'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
   });
 
   testWidgets('food preferences can add and remove searchable chips',
@@ -179,6 +247,7 @@ void main() {
   testWidgets('a shift asks whether the user can eat and reaches Coach',
       (tester) async {
     await open(tester);
+    await tap(tester, find.text('Schedules'));
     await tap(tester, find.text('Work Schedule'));
     await tap(tester, find.text('Add shift'));
     await tap(tester, find.text('Start time'));
@@ -210,6 +279,111 @@ void main() {
     expect(shifts.first, overnight.toCoachJson());
     expect(shifts.last, containsPair('mealAccess', 'none'));
     expect(context.context.containsKey('weight'), isFalse);
+  });
+
+  test('birth date calculates completed years before and on the birthday', () {
+    final birthday = DateTime(2000, 12, 1);
+    expect(NutritionGoalAssessment.ageOn(birthday, DateTime(2026, 11, 30)), 25);
+    expect(NutritionGoalAssessment.ageOn(birthday, DateTime(2026, 12, 1)), 26);
+  });
+
+  test('recurrence includes selected weekdays within its local date range', () {
+    ScheduleBlock block(ScheduleRepeat repeat, {DateTime? end}) =>
+        ScheduleBlock(
+          id: 'schedule',
+          kind: ScheduleKind.work,
+          hours: WorkShift(
+              date: DateTime(2026, 11, 30),
+              start: 9 * 60,
+              end: 17 * 60,
+              mealAccess: WorkMealAccess.none),
+          repeat: repeat,
+          weekdays: const {DateTime.monday, DateTime.friday},
+          endDate: end,
+        );
+    final week = block(ScheduleRepeat.thisWeek);
+    expect(week.occurrenceOn(DateTime(2026, 12, 4)), isNotNull);
+    expect(week.occurrenceOn(DateTime(2026, 12, 7)), isNull);
+    final fortnight = block(ScheduleRepeat.twoWeeks);
+    expect(fortnight.occurrenceOn(DateTime(2026, 12, 11)), isNotNull);
+    expect(fortnight.occurrenceOn(DateTime(2026, 12, 12)), isNull);
+    expect(fortnight.occurrenceOn(DateTime(2026, 12, 14)), isNull);
+    final term = block(ScheduleRepeat.weekly, end: DateTime(2027, 1, 8));
+    expect(term.occurrenceOn(DateTime(2027, 1, 8)), isNotNull);
+    expect(term.occurrenceOn(DateTime(2027, 1, 11)), isNull);
+  });
+
+  testWidgets('weekday work shifts persist as one repeating entry',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: const ScheduleScreen(kind: ScheduleKind.work),
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Add shift'));
+    await tap(tester, find.text('One day'));
+    await tap(tester, find.text('For two weeks').last);
+    await tap(tester, find.text('Select Monday–Friday'));
+    await tap(tester, find.text('Start time'));
+    await tap(tester, find.text('OK'));
+    await tap(tester, find.text('End time'));
+    await tap(tester, find.text('OK'));
+    await tap(tester, find.text('Continue'));
+    await tap(tester, find.text('No'));
+    await tap(tester, find.text('Save shift'));
+    final saved =
+        (await DailyTrackingRepository.instance.loadSchedules()).single;
+    expect(saved.repeat, ScheduleRepeat.twoWeeks);
+    expect(saved.weekdays, {1, 2, 3, 4, 5});
+    expect(saved.hours.mealAccess, WorkMealAccess.none);
+  });
+
+  testWidgets(
+      'school photo requires review and gives Coach recurring class hours',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: const ScheduleScreen(
+          kind: ScheduleKind.school, photos: _SchedulePhotoFake()),
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Import photo'));
+    await tap(tester, find.text('Choose photo'));
+    expect(find.text('Review schedule'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'Save schedule'))
+            .onPressed,
+        isNull);
+    expect(await DailyTrackingRepository.instance.loadSchedules(), isEmpty);
+    await tap(tester, find.text('Chemistry'));
+    expect(find.textContaining('End date · Jan 8, 2027'), findsOneWidget);
+    await tap(tester, find.text('Continue'));
+    expect(find.text('Can you eat during this class?'), findsOneWidget);
+    await tap(tester, find.text('No'));
+    await tap(tester, find.text('Confirm class'));
+    expect(await DailyTrackingRepository.instance.loadSchedules(), isEmpty);
+    await tap(tester, find.text('Save schedule'));
+    final block =
+        (await DailyTrackingRepository.instance.loadSchedules()).single;
+    expect(block.kind, ScheduleKind.school);
+    expect(block.label, 'Chemistry');
+    expect(block.endDate, DateTime(2027, 1, 8));
+    final log = MealLogRepository(MemoryMealLogStorage());
+    final coach = await CoachMealLog(open: () async => log).readContext({
+      'currentDate': '2026-11-30',
+      'message': 'Plan meals through 2027-01-11',
+    });
+    final rows = (coach.context['workShifts'] as List).cast<Map>();
+    expect(rows.first, {
+      'date': '2026-11-30',
+      'start': '09:00',
+      'end': '11:00',
+      'mealAccess': 'none',
+      'kind': 'school',
+    });
+    expect(rows.any((row) => row['date'] == '2027-01-11'), isFalse);
   });
 
   testWidgets('food likes show matching USDA names while typing',
@@ -264,6 +438,41 @@ void main() {
     expect(find.text('Profile'), findsOneWidget);
     await tap(tester, find.text('Change goals'));
     expect(find.text('Set nutrition goals'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Select date of birth'),
+      120,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tap(tester, find.text('Select date of birth'));
+    expect(find.byType(CupertinoDatePicker), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _SchedulePhotoFake extends SchedulePhotoService {
+  const _SchedulePhotoFake();
+
+  @override
+  Future<SchedulePhotoResult?> import(
+      ScheduleKind kind, ImageSource source) async {
+    expect(kind, ScheduleKind.school);
+    expect(source, ImageSource.gallery);
+    return SchedulePhotoResult(
+      startDate: DateTime(2026, 11, 30),
+      endDate: DateTime(2027, 1, 8),
+      entries: const [
+        SchedulePhotoEntry(
+          start: 9 * 60,
+          end: 11 * 60,
+          weekdays: {1, 3},
+          label: 'Chemistry',
+        )
+      ],
+    );
+  }
 }

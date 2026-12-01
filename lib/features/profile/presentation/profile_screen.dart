@@ -9,7 +9,7 @@ import 'package:macro_time/features/profile/presentation/kitchen_equipment_scree
 import 'package:macro_time/features/profile/presentation/goal_setup_screen.dart';
 import 'package:macro_time/features/profile/presentation/nutrition_goals_card.dart';
 import 'package:macro_time/features/profile/presentation/weight_log_screen.dart';
-import 'package:macro_time/features/profile/presentation/work_schedule_screen.dart';
+import 'package:macro_time/features/profile/presentation/schedules_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -139,14 +139,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                       const Divider(height: 1),
                       ListTile(
-                        leading: const Icon(Icons.work_outline,
+                        leading: const Icon(Icons.calendar_month_outlined,
                             color: AppColors.pine),
-                        title: const Text('Work Schedule'),
-                        subtitle: const Text('Set work hours and meal breaks'),
+                        title: const Text('Schedules'),
+                        subtitle: const Text('Work, school, and meal breaks'),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
-                                builder: (_) => const WorkScheduleScreen())),
+                                builder: (_) => const SchedulesScreen())),
                       ),
                       const Divider(height: 1),
                       ListTile(

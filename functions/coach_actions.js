@@ -2,7 +2,7 @@
 
 const { contents, date } = require("./coach");
 const { validateCurrentPlan } = require("./meal_plan_adjust");
-const { validatePlan, validateGoals } = require("./meal_plan_preview");
+const { validatePlan, validateGoals, mealPlanLimit } = require("./meal_plan_preview");
 const { restrictions } = require("./grocery_planner");
 const { evaluatePlanAgainstGoals, isCompleteDayRequest } = require("./meal_plan_quality");
 const { createLocalMeals } = require("./coach_local_meals");
@@ -62,12 +62,12 @@ Persist lasting likes, dislikes and cooking equipment using update_preferences. 
 Treat a request for a new draft as generation, distinct from editing current meals.
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
-If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up official nutrition or a source-backed estimate for each exact item and serving. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
+If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. Keep each distinct dish, side, and drink on its own restaurantOrder.items entry. Do not request combined nutrition for a meal with multiple specified items. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up official nutrition or a source-backed estimate for each exact item and serving. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
 For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for both logged and already scheduled food, aiming as close as practical without negative allowances or extreme portions. For new meals reuse suitable search results and batch ingredient queries.
-Use workShifts to schedule new meals and when asked to adjust a draft's timing. All times are local. An end
+Use workShifts (work shifts and school classes) to schedule new meals and to adjust a draft's timing. All times are local. An end
 earlier than the start is on the next day, including break times after midnight. For mealAccess=none,
 schedule outside the shift. For breakOnly, meals within the shift must start within the saved break.
-For anytime, a portable meal during work is fine. An explicitly requested time takes precedence for
+For anytime, a portable meal during that block is fine. An explicitly requested time takes precedence for
 a timing edit. Leave logged meal times intact unless asked to edit that entry. If the time remaining
 cannot accommodate every remaining meal, propose what fits and acknowledge the scheduling constraint.
 When kitchenEquipment.onlyAvailable is true, use only kitchenEquipment.tools in newly planned or revised cooking
@@ -407,7 +407,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     function workConflict(mealDate, time) {
       const shift = conflictingShift(workSchedule, mealDate, time);
       return shift && {
-        error: "Choose a time when the user can eat. Schedule outside their shift or within the saved meal break if available.",
+        error: "Choose a time when the user can eat. Schedule outside their shift or class, or within the saved meal break if available.",
         mealDate, time, shift,
       };
     }
@@ -475,21 +475,30 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         assertScope(interpretation, name);
         const menuItem = restaurantFoods.get(args.restaurantId);
         if (!menuItem || !Number.isFinite(args.servings) || args.servings <= 0 || args.servings > 20) throw Error("search for the actual food first");
-        const target = plan?.meals.find(m => !m.loggedEntryId && (m.date ?? data.currentDate) === args.date && m.slot === args.slot);
-        const earlierItem = loggedMeals.find(m => m.date === args.date && m.slot === args.slot);
+        const sameSlot = meal => (meal.date ?? data.currentDate) === args.date && meal.slot === args.slot;
+        const target = plan?.meals.find(meal => !meal.loggedEntryId && sameSlot(meal));
+        const recordedMeals = new Set(local.list().filter(meal => !meal.planned && sameSlot(meal)).map(meal => meal.id));
+        const anchor = plan?.meals.findLast(meal => sameSlot(meal) && recordedMeals.has(meal.loggedEntryId) &&
+          (args.time == null || args.time === meal.time));
+        const earlierItem = loggedMeals.findLast(sameSlot);
         const row = local.log(`${data.requestId}-log-${nextLocalLog++}`, {
-          ...args, time: args.time ?? target?.time ?? earlierItem?.time ?? null,
+          ...args, time: args.time ?? target?.time ?? earlierItem?.time ?? anchor?.time ?? null,
           name: menuItem.name, serving: menuItem.serving, nutrition: menuItem.nutrition,
         }, true);
         const amounts = Object.fromEntries(Object.entries(menuItem.nutrition).map(([k, v]) => [k, v * args.servings]));
         const card = logPreview(row, menuItem.source, amounts);
         if (args.servings !== 1) card.serving = `${args.servings} × ${card.serving}`;
-        if (target) {
-          plan = { ...plan, meals: plan.meals.map(m => m.id === target.id ? { ...card, id: target.id } : m) };
-          focus = [target.id]; changed = true;
+        const attach = anchor && card.time === anchor.time && plan.meals.length < mealPlanLimit;
+        const changedPlan = Boolean(target || attach);
+        if (changedPlan) {
+          const meals = [...plan.meals];
+          if (target) meals[meals.indexOf(target)] = { ...card, id: target.id };
+          else meals.splice(meals.indexOf(anchor) + 1, 0, card);
+          plan = { ...plan, meals };
+          focus = [target?.id ?? card.id]; changed = true;
         }
         loggedMeals.push(card);
-        receipt(name, { logEntryId: row.id, changedPlan: Boolean(target) });
+        receipt(name, { logEntryId: row.id, changedPlan });
         return { staged: true, loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), currentPlan: plan };
       }
       if (name === "log_manual_meal") {
@@ -671,8 +680,16 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         if (new Set(meals.map(m => `${m.date}|${m.slot}`)).size !== meals.length) throw Error("duplicate meal slot");
         fullDay = interpretation.actions.some(a => a.kind === "generation" && a.completeDay) &&
           !interpretation.actions.some(a => a.kind === "nutrition");
-        const cards = (plan?.meals ?? []).filter(m => consumed.some(row =>
-          row.id === m.loggedEntryId && row.date === m.date && row.slot === m.slot && row.time === m.time) && meals.some(n => n.date === m.date));
+        const cards = [];
+        const displayed = new Set();
+        for (const card of [...(plan?.meals ?? []), ...loggedMeals]) {
+          if (meals.length + cards.length >= mealPlanLimit) break;
+          if (!card.loggedEntryId || displayed.has(card.loggedEntryId) || !meals.some(meal => meal.date === card.date) ||
+              !consumed.some(row => row.id === card.loggedEntryId && row.date === card.date &&
+                row.slot === card.slot && row.time === card.time)) continue;
+          cards.push(card);
+          displayed.add(card.loggedEntryId);
+        }
         const combined = [...meals, ...cards];
         if (cards.length) {
           const slotTimes = { breakfast: "08:00", lunch: "12:00", snack: "15:00", dinner: "18:00" };

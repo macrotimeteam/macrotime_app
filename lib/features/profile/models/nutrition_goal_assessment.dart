@@ -37,6 +37,7 @@ class NutritionGoalAssessment {
     required this.workoutsPerWeek,
     required this.activity,
     required this.metric,
+    this.birthDate,
   });
 
   final int age, workoutsPerWeek;
@@ -45,6 +46,7 @@ class NutritionGoalAssessment {
   final WeightGoal goal;
   final DailyActivity activity;
   final bool metric;
+  final DateTime? birthDate;
 
   static const kilogramsPerPound = 0.45359237;
   static const centimetersPerInch = 2.54;
@@ -52,6 +54,7 @@ class NutritionGoalAssessment {
   factory NutritionGoalAssessment.fromMap(Map<String, dynamic> data) =>
       NutritionGoalAssessment(
         age: data['age'] as int,
+        birthDate: DateTime.tryParse(data['birthDate'] as String? ?? ''),
         equation: EnergyEquation.values.byName(data['equation'] as String),
         heightCm: (data['heightCm'] as num).toDouble(),
         weightKg: (data['weightKg'] as num).toDouble(),
@@ -64,6 +67,8 @@ class NutritionGoalAssessment {
 
   Map<String, Object> toMap() => {
         'age': age,
+        if (birthDate case final day?)
+          'birthDate': day.toIso8601String().split('T').first,
         'equation': equation.name,
         'heightCm': heightCm,
         'weightKg': weightKg,
@@ -73,6 +78,12 @@ class NutritionGoalAssessment {
         'activity': activity.name,
         'metric': metric,
       };
+
+  static int ageOn(DateTime birthDate, DateTime day) {
+    final hadBirthday = day.month > birthDate.month ||
+        (day.month == birthDate.month && day.day >= birthDate.day);
+    return day.year - birthDate.year - (hadBirthday ? 0 : 1);
+  }
 
   String? get validationError {
     if (age < 19 ||
