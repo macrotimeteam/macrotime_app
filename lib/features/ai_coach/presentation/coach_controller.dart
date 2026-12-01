@@ -67,23 +67,25 @@ class CoachController extends ChangeNotifier {
   bool get planAccepted => backgroundPlanning && _planAccepted;
   bool get planNotificationsEnabled => planAccepted && _notificationsEnabled;
 
-  Future<bool> enablePlanNotifications() =>
+  Future<CoachPlanNotification> enablePlanNotifications() =>
       _registerPlanNotification(requestPermission: true);
 
-  Future<bool> _registerPlanNotification(
+  Future<CoachPlanNotification> _registerPlanNotification(
       {required bool requestPermission}) async {
     final id = _backgroundId;
-    if (id == null || !planAccepted) return false;
+    if (id == null || !planAccepted) return CoachPlanNotification.unavailable;
     try {
-      final enabled = await backgroundPlans!
+      final status = await backgroundPlans!
           .registerNotification(id, requestPermission: requestPermission);
-      if (enabled && !_disposed && id == _backgroundId) {
+      if (status == CoachPlanNotification.enabled &&
+          !_disposed &&
+          id == _backgroundId) {
         _notificationsEnabled = true;
         notifyListeners();
       }
-      return enabled;
+      return status;
     } catch (_) {
-      return false;
+      return CoachPlanNotification.unavailable;
     }
   }
 

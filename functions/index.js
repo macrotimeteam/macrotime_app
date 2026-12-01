@@ -23,6 +23,7 @@ const { createMealPlanAdjust } = require("./meal_plan_adjust");
 const { createCoachActions } = require("./coach_actions");
 const { createCoachPlanJobs } = require("./coach_plan_jobs");
 const { createActionStore } = require("./coach_action_store");
+const { createRestaurantLookup } = require("./coach_restaurant_food");
 const { createFoodDatabase } = require("./coach_food_database");
 const { readGeminiStream } = require("./coach_stream");
 const foodProfileSetup = require("./food_profile_setup");
@@ -243,6 +244,7 @@ exports.coachMealPlanAdjust = onCall(callOptions, createMealPlanAdjust({
 // workflow. Older preview/adjust/chat callables retain their existing contracts.
 const coachActionDependencies = {
   requireAuth, enforceRateLimit, callGemini, HttpsError,
+  restaurantLookup: createRestaurantLookup({ callGemini }),
   foodDatabase: createFoodDatabase({ key: () => usdaApiKey.value(), fetchImpl: fetch }),
   store: createActionStore(getFirestore),
 };
@@ -473,12 +475,13 @@ async function enforceRateLimit(uid, bucket, countToAdd = 1) {
 }
 
 async function callGemini({ parts, contents, systemInstruction, jsonResponse, functionDeclarations,
-  onStreamEvent, signal, timeoutMs = GEMINI_TIMEOUT_MS, providerTimeoutMs = GEMINI_TIMEOUT_MS }) {
+  onStreamEvent, signal, googleSearch = false, timeoutMs = GEMINI_TIMEOUT_MS, providerTimeoutMs = GEMINI_TIMEOUT_MS }) {
   const body = {
     contents: contents ?? [{ role: "user", parts }],
     ...(systemInstruction
       ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
       : {}),
+    ...(googleSearch ? { tools: [{ google_search: {} }] } : {}),
     ...(functionDeclarations ? { tools: [{ functionDeclarations }],
       toolConfig: { functionCallingConfig: { mode: "ANY" } } } : {}),
     ...(jsonResponse || onStreamEvent ? { generationConfig: {
@@ -549,7 +552,7 @@ async function callGemini({ parts, contents, systemInstruction, jsonResponse, fu
         "The AI Coach returned an unreadable response. Please try again.",
         { reason: "unreadable-response" });
     }
-    return text;
+    return googleSearch ? { text, grounding: decoded.candidates[0].groundingMetadata } : text;
   } catch (error) {
     if (error instanceof HttpsError) throw error;
     if (signal?.aborted) throw new HttpsError("cancelled", "The Coach request was cancelled.");

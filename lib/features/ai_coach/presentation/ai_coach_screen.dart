@@ -188,14 +188,17 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
 
   Future<void> _notifyWhenReady() async {
     setState(() => _askingNotifications = true);
-    final enabled = await _coach.enablePlanNotifications();
+    final status = await _coach.enablePlanNotifications();
     if (!mounted) return;
     setState(() => _askingNotifications = false);
-    if (!enabled && _coach.backgroundPlanning) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              'Notifications are unavailable. You can come back to AI Coach for your plan.')));
+    if (!_coach.backgroundPlanning || status == CoachPlanNotification.enabled) {
+      return;
     }
+    final message = status == CoachPlanNotification.permissionDenied
+        ? 'Allow MacroTime notifications in your device settings, then tap Notify me again.'
+        : 'MacroTime couldn’t register for notifications right now. Try again, or return to AI Coach for your plan.';
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Widget _backgroundPlanStatus() => Semantics(

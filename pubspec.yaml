@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 1.0.1+23
 
 environment:
-  sdk: ^3.5.4
+  sdk: ^3.6.0
 
 dependencies:
   flutter:
@@ -12,21 +12,21 @@ dependencies:
   # Shared foundation for the upcoming feature work. Keep the reference
   # constraints and locked versions; unused today does not mean obsolete.
   cupertino_icons: ^1.0.8
-  firebase_core: 3.13.0
-  firebase_auth: 5.5.3
-  firebase_messaging: 15.2.5
+  firebase_core: 4.15.0
+  firebase_auth: 6.7.0
+  firebase_messaging: 16.7.0
   google_sign_in: 6.2.1
   sign_in_with_apple: 6.1.4
   google_sign_in_ios: 5.7.6
   flutter_svg: ^2.1.0
-  cloud_firestore: 5.6.7
+  cloud_firestore: 6.10.0
   http: 1.2.2
   health: 13.0.1
   image_picker: ^1.1.2
   camera: 0.11.0+2
   mobile_scanner: ^6.0.11
-  cloud_functions: ^5.5.0
-  firebase_app_check: ^0.3.2+5
+  cloud_functions: 6.5.0
+  firebase_app_check: 0.4.8
   shared_preferences: ^2.5.6
   path_provider: ^2.1.6
 

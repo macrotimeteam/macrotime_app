@@ -57,27 +57,6 @@ function createFoodDatabase({ key, fetchImpl = fetch }) {
       const data = await read("foods/search", { query, pageSize: "8", dataType: "Foundation,SR Legacy", requireAllWords: "true" }, timeoutMs);
       return (Array.isArray(data.foods) ? data.foods : []).map(raw => foodRecord(raw)).filter(Boolean).slice(0, 5);
     },
-    async searchRestaurant(brand, item, timeoutMs) {
-      const tokens = value => String(value ?? "").toLowerCase().match(/[a-z0-9]+/g) ?? [];
-      const brandTokens = tokens(brand), itemTokens = tokens(item);
-      if (!brandTokens.length || !itemTokens.length) return [];
-      const data = await read("foods/search", { query: `${brand} ${item}`, pageSize: "16", dataType: "Branded", requireAllWords: "true" }, timeoutMs);
-      return (Array.isArray(data.foods) ? data.foods : []).flatMap(raw => {
-        const entry = foodRecord(raw, ["Branded"]);
-        if (!entry) return [];
-        const brandName = raw.brandName || raw.brandOwner;
-        const knownBrand = new Set(tokens(`${raw.brandOwner ?? ""} ${raw.brandName ?? ""}`));
-        const title = new Set(tokens(raw.description));
-        const grams = raw.servingSize;
-        if (typeof brandName !== "string" || !brandTokens.every(word => knownBrand.has(word)) ||
-            !itemTokens.every(word => title.has(word)) || !Number.isFinite(grams) || grams <= 0 || grams > 1500 ||
-            String(raw.servingSizeUnit).toLowerCase() !== "g") return [];
-        return [{ id: `fdc-restaurant-${entry.fdcId}`, name: `${brandName} ${entry.name}`.slice(0, 160),
-          serving: `1 published serving (${grams} g)`,
-          source: { name: "USDA FoodData Central", url: `https://fdc.nal.usda.gov/food-details/${entry.fdcId}/nutrients` },
-          nutrition: Object.fromEntries(Object.entries(entry.per100g).map(([k, value]) => [k, value * grams / 100])) }];
-      }).slice(0, 5);
-    },
     async get(id, timeoutMs) {
       const record = foodRecord(await read(`food/${id}`, {}, timeoutMs));
       return record?.fdcId === id ? record : null;

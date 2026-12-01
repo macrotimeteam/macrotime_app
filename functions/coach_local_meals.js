@@ -35,10 +35,10 @@ function createLocalMeals(raw) {
     },
     log(id, meal, replacePlanned = false) {
       const planned = replacePlanned ? [...working.values()].filter(row => row.planned && row.date === meal.date && row.slot === meal.slot) : [];
-      if (planned.length > 1) throw Error("multiple saved meals match this slot");
-      const entryId = planned[0]?.id ?? id;
+      const prior = planned.length === 1 ? planned[0] : null;
+      const entryId = prior?.id ?? id;
       working.set(entryId, parseMeal({ ...meal, id: entryId, planned: false,
-        time: meal.time ?? planned[0]?.time ?? null }));
+        time: meal.time ?? prior?.time ?? null }));
       return working.get(entryId);
     },
     changes: () => ({

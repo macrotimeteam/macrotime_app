@@ -11,6 +11,8 @@ import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_failures.dart';
 
+enum CoachPlanNotification { enabled, permissionDenied, unavailable }
+
 enum CoachPlanPhase { queued, running, ready, kitchenEmpty, failed }
 
 class CoachPlanJob {
@@ -59,7 +61,7 @@ abstract interface class BackgroundCoachPlans {
   Stream<CoachPlanJob?> watch();
   Future<void> start(Map<String, Object?> request);
   Future<void> retire(String requestId);
-  Future<bool> registerNotification(String requestId,
+  Future<CoachPlanNotification> registerNotification(String requestId,
       {required bool requestPermission});
 }
 
@@ -149,9 +151,9 @@ class FirebaseBackgroundCoachPlans implements BackgroundCoachPlans {
   }
 
   @override
-  Future<bool> registerNotification(String requestId,
+  Future<CoachPlanNotification> registerNotification(String requestId,
       {required bool requestPermission}) async {
-    if (!supportsNotifications) return false;
+    if (!supportsNotifications) return CoachPlanNotification.unavailable;
     final messaging = FirebaseMessaging.instance;
     var settings = await messaging.getNotificationSettings();
     bool allowed() =>
@@ -161,20 +163,22 @@ class FirebaseBackgroundCoachPlans implements BackgroundCoachPlans {
     if (requestPermission && !allowed()) {
       settings = await messaging.requestPermission();
     }
-    if (!allowed()) return false;
+    if (!allowed()) return CoachPlanNotification.permissionDenied;
 
     // Apple may take a moment to register the device after a permission grant.
     if (defaultTargetPlatform == TargetPlatform.iOS) {
       for (var attempt = 0; await messaging.getAPNSToken() == null; attempt++) {
-        if (attempt == 9) return false;
+        if (attempt == 24) return CoachPlanNotification.unavailable;
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
     }
     final token = await messaging.getToken();
-    if (token == null) return false;
+    if (token == null) return CoachPlanNotification.unavailable;
     final registration = await _functions
         .httpsCallable('registerCoachPlanNotification')
         .call({'requestId': requestId, 'token': token});
-    return (registration.data as Map)['registered'] == true;
+    return (registration.data as Map)['registered'] == true
+        ? CoachPlanNotification.enabled
+        : CoachPlanNotification.unavailable;
   }
 }

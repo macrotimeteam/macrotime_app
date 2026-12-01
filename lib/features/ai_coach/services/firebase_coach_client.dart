@@ -69,10 +69,10 @@ class FirebaseCoachClient implements CoachClient {
         'selectedDate': date
       })) {
         if (finished) break;
-        if (response is Chunk<Object?>) {
+        if (response is Chunk<Object?, Object?>) {
           final event = parseCoachChunk(response.partialData);
           if (event != null) yield event;
-        } else if (response is Result<Object?>) {
+        } else if (response is Result<Object?, Object?>) {
           yield CoachEvent(
               CoachEventKind.answer, parseCoachAnswer(response.result.data));
           finished = true;

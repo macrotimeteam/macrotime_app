@@ -3,9 +3,14 @@
 // Gemini handles semantic requests. Clear requests for a new draft can show
 // the mode choice immediately; the typed contract still verifies execution.
 const kinds = ["schedule", "nutrition", "recipe", "generation", "undo", "discard", "log", "recalculate", "edit_log", "move_log", "delete_log"];
+const mealReport = /\b(?:i|we)(?: ve)? (?:(?:just|actually|already|only) )*(?:ate|eaten|had|ordered|got|grabbed)\b/;
+function isMealReport(message) {
+  return mealReport.test(message.toLowerCase().replace(/[^a-z0-9]+/g, " "));
+}
+
 function isClearNewPlanRequest(message, hasCurrentPlan) {
   const text = message.toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
-  if (/\b(?:i|we) (?:just |actually )?(?:ate|had|ordered)\b/.test(text)) return false;
+  if (isMealReport(message)) return false;
   if (/\b(?:do not|don t|dont|never|stop)\s+(?:plan|make|create|generate)\b/.test(text) ||
       /^(?:what|how|why|is|are|does|should|would)\b/.test(text)) return false;
   if (/\b(?:plan|make|create|build|give|suggest|generate)\b/.test(text) &&
@@ -16,7 +21,7 @@ function isClearNewPlanRequest(message, hasCurrentPlan) {
 }
 const intentTool = {
   name: "interpret_request",
-  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
+  description: "Interpret the user's whole message using the current plan, goals and history. A request for a NEW draft is generation; a change to the active draft is not. Nutrition and cooking questions are conversation, including questions about a current meal, unless the user asks to edit it. Select current meal IDs automatically. Missing meal/ingredient choices are NOT missing information for a nutrition adjustment. Infer ordinary lunch/dinner AM/PM from context. For a reported restaurant meal with no dish or order, choose clarification with missing_menu_item before any logging or replanning. The restaurant name alone is not a dish. If the last Coach question asked what the user ordered, interpret their reply with the original restaurant, meal slot, date, and any requested plan adjustment. Distinguish genuine conversation and essential clarification from supported actions. Record each requested action, not reasoning.",
   parameters: { type: "OBJECT", properties: {
     mode: { type: "STRING", enum: ["action", "conversation", "clarification"] },
     actions: { type: "ARRAY", items: { type: "OBJECT", properties: {
@@ -27,12 +32,22 @@ const intentTool = {
       time: { type: "STRING", description: "Exact requested meal time, when known, in HH:mm." },
       completeDay: { type: "BOOLEAN", description: "For freely generated complete-day plans only." },
     }, required: ["kind"] } },
-    clarificationReason: { type: "STRING", enum: ["unclear_change", "conflicting_time", "missing_portion", "conflicting_date", "medical_safety", "unavailable_capability"] },
+    clarificationReason: { type: "STRING", enum: ["unclear_change", "conflicting_time", "missing_portion", "missing_menu_item", "conflicting_date", "medical_safety", "unavailable_capability"] },
+    restaurantOrder: { type: "OBJECT", description: "For a restaurant meal the user says they ate, Include this field for every reported restaurant meal once the items, date and slot are known, including a reply to Coach's clarification. Leave out items when asking which dish they had.",
+      properties: {
+        restaurant: { type: "STRING" },
+        items: { type: "ARRAY", items: { type: "OBJECT", properties: {
+          name: { type: "STRING", description: "Exact menu item, including the specified size or customization" },
+          servings: { type: "NUMBER" },
+        }, required: ["name", "servings"] } },
+        date: { type: "STRING", description: "YYYY-MM-DD using the original meal request" },
+        slot: { type: "STRING", enum: ["breakfast", "lunch", "dinner", "snack"] },
+      }, required: ["restaurant"] },
   }, required: ["mode", "actions"] },
 };
 function validateIntent(raw, current, localMeals = []) {
   if (!raw || !["action", "conversation", "clarification"].includes(raw.mode) ||
-      Object.keys(raw).some(k => !["mode", "actions", "clarificationReason"].includes(k)) ||
+      Object.keys(raw).some(k => !["mode", "actions", "clarificationReason", "restaurantOrder"].includes(k)) ||
       !Array.isArray(raw.actions) || raw.actions.length > 12 ||
       (raw.mode === "action") !== (raw.actions.length > 0) ||
       (raw.mode === "clarification" && !intentTool.parameters.properties.clarificationReason.enum.includes(raw.clarificationReason))) throw Error("semantic request");
@@ -45,9 +60,26 @@ function validateIntent(raw, current, localMeals = []) {
     if (action.kind === "nutrition" && (!["calories", "protein", "carbs", "fat"].includes(action.nutrient) ||
         !["decrease", "increase"].includes(action.direction))) throw Error("nutrition objective");
     if (action.time != null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(action.time)) throw Error("semantic clock");
-    if (action.kind === "generation" && typeof action.completeDay !== "boolean") throw Error("generation scope");
+    if (action.kind === "generation" && action.completeDay != null &&
+        typeof action.completeDay !== "boolean") throw Error("generation scope");
   }
-  return structuredClone(raw);
+  const order = raw.restaurantOrder;
+  if (order != null) {
+    if (typeof order !== "object" || Array.isArray(order) ||
+        Object.keys(order).some(key => !["restaurant", "items", "date", "slot"].includes(key)) ||
+        typeof order.restaurant !== "string" || !order.restaurant.trim() || order.restaurant.length > 100) throw Error("restaurant order");
+    if (raw.mode === "action" && (!raw.actions.some(action => action.kind === "log") ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(order.date) ||
+        !["breakfast", "lunch", "dinner", "snack"].includes(order.slot) ||
+        !Array.isArray(order.items) || !order.items.length || order.items.length > 8 ||
+        order.items.some(item => !item || typeof item.name !== "string" || !item.name.trim() || item.name.length > 120 ||
+          !Number.isFinite(item.servings) || item.servings <= 0 || item.servings > 20))) throw Error("restaurant items or meal slot");
+  }
+  const intent = structuredClone(raw);
+  for (const action of intent.actions) {
+    if (action.kind === "generation") action.completeDay ??= false;
+  }
+  return intent;
 }
 const toolKinds = {
   set_meal_times: ["schedule"], edit_meals: ["recipe", "nutrition"],
@@ -93,4 +125,4 @@ function verifyGoals(intent, before, after, receipts, grounded) {
   }
   return issues;
 }
-module.exports = { intentTool, isClearNewPlanRequest, validateIntent, assertScope, verifyGoals };
+module.exports = { intentTool, isClearNewPlanRequest, isMealReport, validateIntent, assertScope, verifyGoals };

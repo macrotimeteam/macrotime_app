@@ -36,6 +36,7 @@ function backend(response, { timeout = false, limited = false, toolStore } = {})
     "./coach_actions": require("./coach_actions"),
     "./coach_action_store": { ...require("./coach_action_store"),
       createActionStore: toolStore ? () => toolStore : require("./coach_action_store").createActionStore },
+    "./coach_restaurant_food": require("./coach_restaurant_food"),
     "./coach_food_database": require("./coach_food_database"),
   };
   const sandbox = {

@@ -27,10 +27,12 @@ class TestBackgroundPlans implements BackgroundCoachPlans {
   Future<void> retire(String requestId) async {}
 
   @override
-  Future<bool> registerNotification(String requestId,
+  Future<CoachPlanNotification> registerNotification(String requestId,
       {required bool requestPermission}) async {
     if (requestPermission) notifications.add(requestId);
-    return requestPermission;
+    return requestPermission
+        ? CoachPlanNotification.enabled
+        : CoachPlanNotification.permissionDenied;
   }
 
   CoachPlanJob job(Map<String, Object?> request, CoachPlanPhase phase,
@@ -76,7 +78,8 @@ void main() {
     await tester.pump(const Duration(minutes: 3));
     expect(coach.busy, isTrue);
     expect(coach.error, isNull);
-    expect(await coach.enablePlanNotifications(), isTrue);
+    expect(
+        await coach.enablePlanNotifications(), CoachPlanNotification.enabled);
     expect(plans.notifications, [request['requestId']]);
     plans.jobs.add(plans.job(request, CoachPlanPhase.ready,
         result: response(request, plan: toolPlan())));

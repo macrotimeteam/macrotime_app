@@ -108,6 +108,35 @@ void main() {
             .having((failure) => failure.message, 'safe',
                 isNot(contains('private')))));
   });
+  test('a restaurant meal report routes to Coach instead of a planning choice',
+      () async {
+    final h = ToolHarness();
+    addTearDown(h.coach.dispose);
+    const report = 'I actually already ate in n out for lunch can you adjust '
+        'my meal plan around that?';
+    expect(h.coach.send(report), isTrue);
+    await tick();
+    expect(h.coach.planningChoice, isNull);
+    expect(h.payloads.single['message'], report);
+
+    const question =
+        'What did you order at In-N-Out? Include any sides or drinks you had.';
+    h.pending.single.complete(
+        response(h.payloads.single, kind: 'clarification', message: question));
+    await tick();
+    expect(h.coach.messages.last.text, question);
+    expect(h.coach.send('A Double-Double'), isTrue);
+    await tick();
+    expect(h.payloads.last['message'], 'A Double-Double');
+    expect(h.payloads.last['history'], [
+      {'role': 'user', 'text': report},
+      {'role': 'assistant', 'text': question},
+    ]);
+    h.pending.last.complete(
+        response(h.payloads.last, kind: 'conversation', message: 'Thanks.'));
+    await tick();
+  });
+
   testWidgets('first message plan my meals today shows buttons before backend',
       (tester) async {
     final h = ToolHarness();

@@ -264,8 +264,8 @@ void main() {
               data.keys,
               unorderedEquals(
                   ['message', 'history', 'currentDate', 'selectedDate']));
-          return Stream.value(
-              Chunk<Object?>({'type': 'text_delta', 'text': 'Partial'}));
+          return Stream.value(Chunk<Object?, Object?>(
+              {'type': 'text_delta', 'text': 'Partial'}));
         });
     await expectLater(truncated.reply('Hi', [], const CoachContext()),
         emitsInOrder([isA<CoachEvent>(), emitsError(isA<CoachFailure>())]));
@@ -296,12 +296,12 @@ void main() {
     final client = FirebaseCoachClient(
         prepare: () async {},
         transport: (_) => Stream.fromIterable([
-              Chunk<Object?>({'type': 'status', 'text': 'Thinking…'}),
-              Chunk<Object?>({'type': 'text_delta', 'text': 'A bowl'}),
-              Chunk<Object?>({'type': 'complete'}),
-              Result<Object?>(
+              Chunk<Object?, Object?>({'type': 'status', 'text': 'Thinking…'}),
+              Chunk<Object?, Object?>({'type': 'text_delta', 'text': 'A bowl'}),
+              Chunk<Object?, Object?>({'type': 'complete'}),
+              Result<Object?, Object?>(
                   FakeResult({'message': 'A bowl of lentil soup.'})),
-              Result<Object?>(FakeResult({'message': 'duplicate'})),
+              Result<Object?, Object?>(FakeResult({'message': 'duplicate'})),
             ]));
     final events =
         await client.reply('Lunch?', [], const CoachContext()).toList();

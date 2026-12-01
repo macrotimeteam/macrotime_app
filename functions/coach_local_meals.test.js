@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { HttpsError } = require("firebase-functions/v2/https");
 const { createCoachActions } = require("./coach_actions");
-const { findRestaurantFoods } = require("./coach_restaurant_food");
+const { createRestaurantLookup } = require("./coach_restaurant_food");
 
 const day = "2026-11-30";
 const nutrition = { calories: 400, protein: 30, carbs: 40, fat: 12 };
@@ -17,12 +17,26 @@ const call = (name, args) => ({ parts: [{ functionCall: { name, args } }] });
 const interpret = (...actions) => call("interpret_request", { mode: "action", actions });
 const finish = call("finish", { kind: "complete", message: "Updated your meals." });
 
-function harness(steps) {
-  const modelCalls = [], commits = [];
+const onlineBurger = {
+  id: "online-menu-item", name: "In-N-Out Double-Double", serving: "1 burger",
+  source: { name: "in-n-out.com", url: "https://www.in-n-out.com/menu/nutrition-info" },
+  nutrition: { calories: 610, protein: 34, carbs: 42, fat: 34, sodium: 1670 },
+};
+const orderIntent = (restaurant, items, slot, ...actions) => call("interpret_request", {
+  mode: "action", actions: [{ kind: "log" }, ...actions],
+  restaurantOrder: { restaurant, items: items.map(name => ({ name, servings: 1 })), date: day, slot },
+});
+
+function harness(steps, webResult = onlineBurger) {
+  const modelCalls = [], commits = [], restaurantCalls = [];
   const handler = createCoachActions({ HttpsError, requireAuth: () => "owner", enforceRateLimit: async () => {},
     callGemini: async args => {
       modelCalls.push(structuredClone(args));
       return steps.shift() ?? finish;
+    },
+    restaurantLookup: async (restaurant, item) => {
+      restaurantCalls.push([restaurant, item]);
+      return webResult;
     },
     foodDatabase: { search: async () => [{ fdcId: 1, name: "Chicken", per100g: nutrition }] },
     store: { cached: async () => null, context: async () => ({ goals, inventory: [], profile: null }),
@@ -30,13 +44,11 @@ function harness(steps) {
   });
   const run = overrides => handler({ data: { schemaVersion: 1, requestId: "coach-test", currentDate: day,
     fallbackGoals: goals, message: "Plan my meals today", localMeals: [], ...overrides } });
-  return { run, modelCalls, commits };
+  return { run, modelCalls, commits, restaurantCalls };
 }
 
 test("actual Double-Double replaces the saved lunch and active draft card", async () => {
-  const api = harness([interpret({ kind: "log" }),
-    call("search_restaurant_foods", { query: "In n out double double burger" }),
-    call("log_restaurant_food", { restaurantId: "in-n-out-double-double", servings: 1, date: day, slot: "lunch" }), finish]);
+  const api = harness([orderIntent("In-N-Out", ["Double-Double"], "lunch")]);
   const output = await api.run({ message: "I actually ate a Double-Double from In-N-Out for lunch",
     current: { versionId: "old", plan: { schemaVersion: 1, meals: [recipe] } },
     localMeals: [row("saved-lunch", { ...recipe, id: "saved-lunch", planned: true })] });
@@ -50,7 +62,8 @@ test("actual Double-Double replaces the saved lunch and active draft card", asyn
   assert.equal(output.plan.meals[0].loggedEntryId, actual.id);
   assert.equal(output.plan.meals[0].nutrition.sodium, 1670);
   assert.equal(output.loggedMeals.length, 0);
-  assert.deepEqual(findRestaurantFoods("In-N-Out Double-Double animal style"), []);
+  assert.deepEqual(api.restaurantCalls, [["In-N-Out", "Double-Double"]]);
+  assert.equal(api.modelCalls.length, 1);
 });
 
 test("new planning uses the logged budget and corrects a duplicate slot", async () => {
@@ -84,24 +97,67 @@ test("a multi-action turn edits, moves and deletes by saved identity", async () 
 test("replanning after a restaurant lunch keeps that card and uses its exact budget impact", async () => {
   const dinner = { slot: "dinner", date: day, time: "19:00", name: "Chicken bowl", serving: "1 bowl",
     ingredients: [{ fdcId: 1, grams: 100 }], instructions: ["Cook the chicken."] };
-  const api = harness([interpret({ kind: "log" }, { kind: "generation", completeDay: true }),
-    call("log_restaurant_food", { restaurantId: "in-n-out-double-double", servings: 1, date: day, slot: "lunch" }),
+  const api = harness([orderIntent("In-N-Out", ["Double-Double"], "lunch", { kind: "generation" }),
     call("search_foods", { queries: ["Chicken"] }),
     call("replace_plan", { fullDay: true, meals: [dinner] }), finish]);
-  const output = await api.run({ message: "I had a Double-Double at In-N-Out for lunch. Can you replan the rest to hit my goals?",
+  const output = await api.run({ message: "A Double-Double",
+    history: [
+      { role: "user", text: "I already ate in n out for lunch. Can you replan the rest to hit my goals?" },
+      { role: "assistant", text: "What did you order at In-N-Out? Include any sides or drinks you had." },
+    ],
     offerPlanningChoice: true, current: { versionId: "old", plan: { schemaVersion: 1, meals: [recipe] } } });
   assert.deepEqual(output.plan.meals.map(m => [m.slot, m.nutrition.calories]), [["lunch", 610], ["dinner", 400]]);
   assert.equal(output.plan.meals[0].loggedEntryId, output.localChanges.upserts[0].id);
-  const reply = api.modelCalls[2].contents.at(-1).parts[0].functionResponse.response;
+  const reply = api.modelCalls[1].contents.at(-1).parts[0].functionResponse.response;
   assert.equal(reply.remainingGoalsByDate[day].remaining.calories, 1590);
 });
 
 test("an unverified restaurant version asks for its nutrition without changing a plan", async () => {
-  const api = harness([interpret({ kind: "log" }),
-    call("search_restaurant_foods", { query: "In-N-Out Double-Double Animal Style" }),
-    call("finish", { kind: "clarification", message: "Can you share its nutrition label?" })]);
+  const api = harness([orderIntent("In-N-Out", ["Double-Double Animal Style"], "lunch")], null);
   const result = await api.run({ message: "I ate an In-N-Out Double-Double Animal Style" });
   assert.equal(result.kind, "clarification");
   assert.equal(result.localChanges, undefined);
   assert.equal(api.commits.length, 0);
+});
+
+test("a restaurant without an order asks for the items before any lookup or replanning", async () => {
+  const api = harness([call("interpret_request", { mode: "clarification", actions: [],
+    clarificationReason: "missing_menu_item", restaurantOrder: { restaurant: "In-N-Out" } })]);
+  const result = await api.run({ message: "I actually already ate in n out for lunch can you adjust my meal plan around that?",
+    offerPlanningChoice: true, current: { versionId: "old", plan: { schemaVersion: 1, meals: [recipe] } } });
+  assert.equal(result.kind, "clarification");
+  assert.match(result.message, /What did you order at In-N-Out/);
+  assert.equal(result.planChanged, false);
+  assert.deepEqual(api.restaurantCalls, []);
+});
+
+test("the exact breakfast report logs grounded nutrition in the breakfast slot", async () => {
+  const api = harness([orderIntent("In-N-Out", ["Double-Double"], "breakfast")]);
+  const result = await api.run({ message: "i ate a double double at in n out this morning for breakfast",
+    offerPlanningChoice: true, localMeals: [row("planned-eggs", { planned: true }), row("planned-oats", { planned: true })] });
+  assert.equal(result.localChanges.upserts.length, 1);
+  assert.equal(result.localChanges.upserts[0].slot, "breakfast");
+  assert.equal(result.localChanges.upserts[0].nutrition.calories, 610);
+  assert.deepEqual(result.localChanges.deletes, []);
+  assert.equal(result.loggedMeals[0].source.url, onlineBurger.source.url);
+  assert.deepEqual(api.restaurantCalls, [["In-N-Out", "Double-Double"]]);
+});
+
+test("Gemini web lookup accepts a source-grounded item from a restaurant outside the app", async () => {
+  const name = "Sesame Rice Bowl";
+  const json = JSON.stringify({ name, serving: "1 bowl", sourceHost: "example.com", nutrition });
+  const reference = "https://www.example.com/menu/nutrition";
+  const lookup = createRestaurantLookup({ callGemini: async options => {
+    assert.equal(options.googleSearch, true);
+    assert.match(options.parts[0].text, /Harbor Cafe.*Sesame Rice Bowl/);
+    return { text: json, grounding: {
+      groundingChunks: [{ web: { uri: reference } }],
+      groundingSupports: [{ groundingChunkIndices: [0] }],
+    } };
+  } });
+  const result = await lookup("Harbor Cafe", name, 20000);
+  assert.deepEqual(result.source, { name: "www.example.com", url: reference });
+  assert.deepEqual(result.nutrition, nutrition);
+  const ungrounded = createRestaurantLookup({ callGemini: async () => ({ text: json }) });
+  assert.equal(await ungrounded("Harbor Cafe", name, 20000), null);
 });

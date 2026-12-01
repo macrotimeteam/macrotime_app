@@ -141,7 +141,7 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
     let result, phase, failure;
     try {
       result = await generate({ auth: { uid }, data: state.request });
-      phase = result.kind === "kitchenEmpty" ? "kitchenEmpty" : "ready";
+      phase = ["kitchenEmpty", "clarification"].includes(result.kind) ? result.kind : "ready";
       if (phase === "ready" && (result.kind !== "complete" || !result.plan || result.localChanges != null)) {
         throw Error("Invalid background plan result");
       }
@@ -169,7 +169,9 @@ function createCoachPlanJobs({ getFirestore, requireAuth, HttpsError, generate, 
       // as they are no longer needed. The read-only view stores the result.
       transaction.set(job, { requestId, fingerprint: current.fingerprint, phase,
         ...(phase === "ready" && current.token ? { token: current.token } : {}) });
-      transaction.update(view, { phase, result, failure: failure ?? null });
+      // Existing apps already accept a clarification as a completed Coach result.
+      transaction.update(view, { phase: phase === "clarification" ? "ready" : phase,
+        result, failure: failure ?? null });
       transaction.delete(event);
     });
     await notify(uid, requestId);
