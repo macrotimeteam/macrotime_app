@@ -3,7 +3,9 @@ import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 class BarcodeScannerScreen extends StatelessWidget {
-  const BarcodeScannerScreen({super.key});
+  const BarcodeScannerScreen({super.key, this.useCamera = true});
+
+  final bool useCamera;
 
   @override
   Widget build(BuildContext context) {
@@ -11,7 +13,10 @@ class BarcodeScannerScreen extends StatelessWidget {
       backgroundColor: AppColors.ivory,
       appBar: AppBar(title: const Text('Scan barcode')),
       body: SafeArea(
-        child: BarcodeCamera(onBarcode: (code) => Navigator.pop(context, code)),
+        child: BarcodeCamera(
+          useCamera: useCamera,
+          onBarcode: (code) => Navigator.pop(context, code),
+        ),
       ),
     );
   }

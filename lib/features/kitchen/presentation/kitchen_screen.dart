@@ -7,11 +7,13 @@ import 'package:macro_time/core/widgets/swipe_to_dismiss_keyboard.dart';
 import 'package:macro_time/features/grocery/models/grocery_item.dart';
 import 'package:macro_time/features/grocery/presentation/grocery_mode_view.dart';
 import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
+import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_snapshot.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_widgets.dart';
 import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 import 'package:macro_time/features/kitchen/services/kitchen_food_search.dart';
+import 'package:macro_time/features/profile/data/food_repository.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 
 enum KitchenMode { inventory, grocery }
@@ -21,12 +23,16 @@ class KitchenScreen extends StatefulWidget {
     super.key,
     this.repository,
     this.groceryRepository,
+    this.planGroceries,
+    this.savedFoods,
     this.foodSearch,
   });
   final KitchenRepository? repository;
 
   /// Only read when Grocery Mode or "Add to grocery list" is used.
   final GroceryRepository? groceryRepository;
+  final PlanGrocerySync? planGroceries;
+  final FoodRepository? savedFoods;
 
   /// Food Database search used to link an item to a FoodRecord. Defaults to
   /// [searchFoodDatabase]; only called when the user opens the link picker.
@@ -234,7 +240,12 @@ class _KitchenScreenState extends State<KitchenScreen> {
           padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
           children: [
             ..._header(),
-            GroceryModeView(grocery: _grocery, kitchen: _repository),
+            GroceryModeView(
+              grocery: _grocery,
+              kitchen: _repository,
+              planGroceries: widget.planGroceries,
+              savedFoods: widget.savedFoods,
+            ),
           ],
         ),
       );

@@ -3,6 +3,7 @@ import 'package:macro_time/core/firebase/account_store.dart';
 import 'package:macro_time/features/ai_coach/data/coach_chat_repository.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
+import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
 import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
@@ -35,6 +36,11 @@ class AccountData {
   late final meals = MealLogRepository(_open('meals'));
   late final kitchen = KitchenRepository(_open('kitchen'));
   late final grocery = GroceryRepository(_open('grocery'));
+  late final planGroceries = PlanGrocerySync(
+    openMeals: () async => meals,
+    kitchen: kitchen,
+    grocery: grocery,
+  );
   late final chats =
       CoachChatRepository(open: () async => _open('coach_chats'));
   late final foods =
@@ -43,5 +49,6 @@ class AccountData {
       open: () async => meals,
       profile: profile,
       tracking: tracking,
+      planGroceries: planGroceries,
       userId: uid);
 }

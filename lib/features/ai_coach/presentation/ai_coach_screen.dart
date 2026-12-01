@@ -17,6 +17,7 @@ import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
 import 'package:macro_time/features/ai_coach/services/coach_turn_service.dart';
 import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
+import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 
 enum _ChatMenu { newChat, history, reset }
 
@@ -129,8 +130,19 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
             .toList()
           ..sort();
         widget.onPlanSaved?.call(dates.isEmpty ? DateTime.now() : dates.first);
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Meal plan saved to Meal Log.')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(destination is CoachMealLog &&
+                  destination.updatesGroceryWhenSaving
+              ? 'Meal plan saved. Grocery list updated.'
+              : 'Meal plan saved to Meal Log.'),
+        ));
+      }
+    } on PlanGrocerySyncFailure {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'Meal plan saved. Tap Save Meal Plan again to retry Grocery.'),
+        ));
       }
     } catch (_) {
       if (mounted) {

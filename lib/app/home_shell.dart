@@ -5,11 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:macro_time/app/account_data.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
 import 'package:macro_time/features/ai_coach/services/background_coach_plans.dart';
+import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
+import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
+import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 import 'package:macro_time/features/kitchen/services/kitchen_food_search.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
+import 'package:macro_time/features/meal_log/repositories/default_meal_log_repository.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 
@@ -24,6 +29,13 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  late final _localPlanGroceries = PlanGrocerySync(
+    openMeals: createDefaultMealLogRepository,
+    kitchen: KitchenRepository.shared,
+    grocery: GroceryRepository.shared,
+  );
+  late final _localCoachMeals =
+      CoachMealLog(planGroceries: _localPlanGroceries);
   int _selectedIndex = 0;
   ({DateTime date, int revision})? _savedPlanLocation;
   StreamSubscription<RemoteMessage>? _notificationTaps;
@@ -76,7 +88,7 @@ class _HomeShellState extends State<HomeShell> {
             onOpenKitchen: () => setState(() => _selectedIndex = 3),
           ),
           AiCoachScreen(
-            mealLog: account?.coachMeals,
+            mealLog: account?.coachMeals ?? _localCoachMeals,
             chatRepository: account?.chats,
             active: _selectedIndex == 1,
             onOpenCoach: _openCoach,
@@ -98,6 +110,8 @@ class _HomeShellState extends State<HomeShell> {
           KitchenScreen(
               repository: account?.kitchen,
               groceryRepository: account?.grocery,
+              planGroceries: account?.planGroceries ?? _localPlanGroceries,
+              savedFoods: account?.foods,
               foodSearch: (query) =>
                   searchFoodDatabase(query, savedFoods: account?.foods)),
           ProfileScreen(

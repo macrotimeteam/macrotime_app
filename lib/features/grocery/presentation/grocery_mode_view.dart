@@ -1,16 +1,25 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/grocery/models/grocery_item.dart';
 import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
+import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/grocery/services/purchase_transfer_service.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
+import 'package:macro_time/features/kitchen/models/kitchen_match.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_snapshot.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_widgets.dart';
 import 'package:macro_time/features/kitchen/repositories/kitchen_repository.dart';
 import 'package:macro_time/features/kitchen/services/kitchen_matcher.dart';
+import 'package:macro_time/features/profile/data/food_repository.dart';
+import 'package:macro_time/features/profile/data/local_food_repository.dart';
+import 'package:macro_time/features/profile/data/open_food_facts_converter.dart';
+import 'package:macro_time/features/profile/data/open_food_facts_service.dart';
+import 'package:macro_time/features/profile/models/food_record.dart';
+import 'package:macro_time/features/profile/presentation/barcode_scanner_screen.dart';
 
 /// Fast, check-off-driven Grocery Mode. Tap a row to put it in the cart with
 /// the planned amount; long-press (or use its menu) to record the actual
@@ -20,10 +29,16 @@ class GroceryModeView extends StatefulWidget {
     super.key,
     required this.grocery,
     required this.kitchen,
+    this.planGroceries,
+    this.savedFoods,
+    this.findBarcode,
   });
 
   final GroceryRepository grocery;
   final KitchenRepository kitchen;
+  final PlanGrocerySync? planGroceries;
+  final FoodRepository? savedFoods;
+  final Future<FoodRecord?> Function(String barcode)? findBarcode;
 
   @override
   State<GroceryModeView> createState() => _GroceryModeViewState();
@@ -33,10 +48,11 @@ class _GroceryModeViewState extends State<GroceryModeView> {
   late final StreamSubscription<GroceryListSnapshot> _subscription;
   late final StreamSubscription<KitchenSnapshot> _kitchenSubscription;
   GroceryListSnapshot? _snapshot;
-  List<KitchenItem> _lowStock = const [];
+  List<KitchenItem> _inventory = const [];
   bool _loading = true;
   bool _failed = false;
   bool _transferring = false;
+  bool _scanning = false;
 
   @override
   void initState() {
@@ -48,14 +64,10 @@ class _GroceryModeViewState extends State<GroceryModeView> {
       if (snapshot.isComplete && !wasComplete) HapticFeedback.heavyImpact();
     });
     _kitchenSubscription = widget.kitchen.snapshots.listen((kitchen) {
-      if (mounted) setState(() => _lowStock = _low(kitchen));
+      if (mounted) setState(() => _inventory = kitchen.items);
     });
     _load();
   }
-
-  static List<KitchenItem> _low(KitchenSnapshot kitchen) =>
-      kitchen.items.where((item) => item.isLowStock).toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   Future<void> _load() async {
     setState(() {
@@ -72,7 +84,7 @@ class _GroceryModeViewState extends State<GroceryModeView> {
     }
     try {
       final kitchen = await widget.kitchen.readSnapshot();
-      if (mounted) setState(() => _lowStock = _low(kitchen));
+      if (mounted) setState(() => _inventory = kitchen.items);
     } catch (_) {
       // Suggestions are optional; the list works without them.
     }
@@ -85,7 +97,7 @@ class _GroceryModeViewState extends State<GroceryModeView> {
     super.dispose();
   }
 
-  void _showError(String message) {
+  void _showMessage(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
@@ -103,8 +115,12 @@ class _GroceryModeViewState extends State<GroceryModeView> {
       } else {
         await widget.grocery.markPurchased(item.id, item.quantity, item.unit);
       }
+      final plan = widget.planGroceries;
+      if (item.source == GrocerySource.deficit && plan != null) {
+        await _refreshPlanGroceries(plan);
+      }
     } catch (_) {
-      _showError('Could not update ${item.name}. Try again.');
+      _showMessage('Could not update ${item.name}. Try again.');
     }
   }
 
@@ -124,9 +140,155 @@ class _GroceryModeViewState extends State<GroceryModeView> {
     HapticFeedback.lightImpact();
     try {
       await widget.grocery.markPurchased(item.id, result.$1, result.$2);
+      final plan = widget.planGroceries;
+      if (item.source == GrocerySource.deficit && plan != null) {
+        await _refreshPlanGroceries(plan);
+      }
     } catch (_) {
-      _showError('Could not update ${item.name}. Try again.');
+      _showMessage('Could not update ${item.name}. Try again.');
     }
+  }
+
+  Future<FoodRecord?> _lookupBarcode(String code) async {
+    if (widget.findBarcode case final find?) return find(code);
+    try {
+      final saved = await (widget.savedFoods ?? LocalFoodRepository())
+          .getFoodByBarcode(code);
+      if (saved != null) return saved;
+    } catch (_) {
+      // The barcode catalog can still identify it when saved foods are offline.
+    }
+    final raw = await OpenFoodFactsService().getProduct(code);
+    return raw == null ? null : OpenFoodFactsConverter().convertProduct(raw);
+  }
+
+  Future<void> _scan() async {
+    if (_scanning || _transferring) return;
+    setState(() => _scanning = true);
+    try {
+      final barcode = await Navigator.of(context).push<String>(
+        MaterialPageRoute(
+            builder: (_) => BarcodeScannerScreen(
+                  useCamera: kIsWeb ||
+                      const {
+                        TargetPlatform.iOS,
+                        TargetPlatform.android,
+                        TargetPlatform.macOS
+                      }.contains(defaultTargetPlatform),
+                )),
+      );
+      if (!mounted || barcode == null) return;
+      FoodRecord? food;
+      try {
+        food =
+            await _lookupBarcode(barcode).timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // The list remains selectable when the product is unknown or offline.
+      }
+      final snapshot = await widget.grocery.readSnapshot();
+      if (!mounted) return;
+      final items = snapshot.items.where((item) => !item.isPurchased).toList();
+      if (items.isEmpty) {
+        _showMessage('Your list has no items left to check off.');
+        return;
+      }
+      final match = _suggestItem(items, barcode, food);
+      final result = await showDialog<_ScannedQuantity>(
+        context: context,
+        builder: (_) => _ScanConfirmation(
+          items: items,
+          match: match,
+          product: food,
+          inventory: _inventory,
+        ),
+      );
+      if (!mounted || result == null) return;
+      final row = result.item;
+      final planGroceries = widget.planGroceries;
+      if (result.area case final area?) {
+        final onHand = await widget.kitchen.recordOnHand(KitchenItem(
+          id: newLocalId(),
+          name: row.name,
+          quantity: result.quantity,
+          unit: result.unit,
+          area: area,
+          foodRecordId: row.foodRecordId,
+          brand: row.brand,
+        ));
+        if (row.source != GrocerySource.deficit || planGroceries == null) {
+          await widget.grocery
+              .coverWithKitchenStock(row.id, onHand, result.unit);
+        }
+      } else {
+        await widget.grocery
+            .markPurchased(row.id, result.quantity, result.unit);
+      }
+      HapticFeedback.lightImpact();
+      if (planGroceries != null &&
+          !await _refreshPlanGroceries(planGroceries)) {
+        return;
+      }
+      _showMessage(result.area == null
+          ? '${row.name} checked off.'
+          : 'Kitchen amount saved. Grocery list updated.');
+    } catch (_) {
+      _showMessage('Could not finish updating your list. Scan again to retry.');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<bool> _refreshPlanGroceries(PlanGrocerySync plan) async {
+    try {
+      await plan.sync();
+      return true;
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text(
+              'Item updated. The meal plan’s Grocery list needs a refresh.'),
+          action: SnackBarAction(
+              label: 'Retry',
+              onPressed: () async {
+                if (await _refreshPlanGroceries(plan)) {
+                  _showMessage('Grocery list updated.');
+                }
+              }),
+        ));
+      }
+      return false;
+    }
+  }
+
+  static GroceryItem? _suggestItem(
+      List<GroceryItem> items, String barcode, FoodRecord? product) {
+    final code = barcode.padLeft(14, '0');
+    final exact = items.where((item) {
+      final id = item.foodRecordId;
+      return id != null &&
+          (id == product?.id ||
+              (id.startsWith('off_') &&
+                  id.substring(4).padLeft(14, '0') == code));
+    }).toList();
+    if (exact.length == 1) return exact.single;
+    if (product == null || exact.isNotEmpty) return null;
+    final scanned = KitchenItem(
+      id: product.id,
+      name: product.name,
+      quantity: 1,
+      unit: KitchenUnit.count,
+      area: StorageArea.other,
+      brand: product.brand,
+      preparationState: product.preparationState,
+    );
+    final matches = items
+        .where((item) => const KitchenMatcher()
+            .confidenceFor(
+                IngredientRequirement(name: item.name, brand: item.brand),
+                scanned)
+            .isResolved)
+        .toList();
+    return matches.length == 1 ? matches.single : null;
   }
 
   Future<void> _edit([GroceryItem? item]) => showDialog<void>(
@@ -158,7 +320,7 @@ class _GroceryModeViewState extends State<GroceryModeView> {
     try {
       await widget.grocery.remove(item.id);
     } catch (_) {
-      _showError('Could not remove ${item.name}. Try again.');
+      _showMessage('Could not remove ${item.name}. Try again.');
     }
   }
 
@@ -178,7 +340,7 @@ class _GroceryModeViewState extends State<GroceryModeView> {
         ));
       }
     } catch (_) {
-      _showError(
+      _showMessage(
           'Could not finish putting items away. Nothing was added twice; try again.');
     } finally {
       if (mounted) setState(() => _transferring = false);
@@ -205,11 +367,13 @@ class _GroceryModeViewState extends State<GroceryModeView> {
       for (final item in snapshot.items)
         if (!item.isPurchased) KitchenMatcher.identityKey(item.name),
     };
-    final suggestions = _lowStock
-        .where(
-            (item) => !listed.contains(KitchenMatcher.identityKey(item.name)))
-        .take(5)
-        .toList();
+    final lowStock = _inventory
+        .where((item) =>
+            item.isLowStock &&
+            !listed.contains(KitchenMatcher.identityKey(item.name)))
+        .toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    final suggestions = lowStock.take(5).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -229,25 +393,34 @@ class _GroceryModeViewState extends State<GroceryModeView> {
               ),
             ),
           ),
-          if (snapshot.purchasedCount > 0) ...[
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _transferring ? null : _putAway,
-                icon: const Icon(Icons.kitchen),
-                label: Text(_transferring
-                    ? 'Putting away…'
-                    : 'Put away ${snapshot.purchasedCount}'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.pine,
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16)),
-                ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed:
+                  _scanning || _transferring || snapshot.remainingCount == 0
+                      ? null
+                      : _scan,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: Text(_scanning ? 'Checking…' : 'Scan barcode'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                side: BorderSide(color: AppColors.pine.withValues(alpha: .25)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
               ),
             ),
-          ],
+          ),
         ]),
+        if (snapshot.purchasedCount > 0) ...[
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: _transferring || _scanning ? null : _putAway,
+            icon: const Icon(Icons.kitchen),
+            label: Text(_transferring
+                ? 'Putting away…'
+                : 'Put away ${snapshot.purchasedCount}'),
+          ),
+        ],
         const SizedBox(height: 18),
         if (snapshot.isEmpty)
           const KitchenStateCard(
@@ -671,7 +844,15 @@ class _GroceryItemEditorState extends State<GroceryItemEditor> {
             name: _name.text,
             quantity: quantity,
             unit: _unit,
-            category: _category));
+            category: _category,
+            source: item.source == GrocerySource.deficit
+                ? GrocerySource.manual
+                : item.source,
+            note: item.source == GrocerySource.deficit ? '' : null,
+            kitchenCredit:
+                !_unit.canConvertTo(item.unit) || item.name != _name.text.trim()
+                    ? 0
+                    : item.unit.convert(item.kitchenCredit, _unit)));
       }
       HapticFeedback.selectionClick();
       if (mounted) Navigator.pop(context);
@@ -746,6 +927,175 @@ class _GroceryItemEditorState extends State<GroceryItemEditor> {
           ],
         ),
       );
+}
+
+typedef _ScannedQuantity = ({
+  GroceryItem item,
+  double quantity,
+  KitchenUnit unit,
+  StorageArea? area,
+});
+
+class _ScanConfirmation extends StatefulWidget {
+  const _ScanConfirmation({
+    required this.items,
+    required this.match,
+    required this.product,
+    required this.inventory,
+  });
+
+  final List<GroceryItem> items;
+  final GroceryItem? match;
+  final FoodRecord? product;
+  final List<KitchenItem> inventory;
+
+  @override
+  State<_ScanConfirmation> createState() => _ScanConfirmationState();
+}
+
+class _ScanConfirmationState extends State<_ScanConfirmation> {
+  final _form = GlobalKey<FormState>();
+  final _quantity = TextEditingController();
+  late GroceryItem? _item = widget.match;
+  late KitchenUnit _unit = widget.match?.unit ?? KitchenUnit.count;
+  late StorageArea _area = _storageFor(widget.match);
+  bool _atHome = false;
+
+  StorageArea _storageFor(GroceryItem? item) {
+    if (item == null) return StorageArea.other;
+    final match = const KitchenMatcher().match(
+      IngredientRequirement(
+        name: item.name,
+        foodRecordId: item.foodRecordId,
+        brand: item.brand,
+      ),
+      widget.inventory,
+    );
+    return match.matchedItems
+            .where((stock) => stock.unit.canConvertTo(item.unit))
+            .firstOrNull
+            ?.area ??
+        match.matchedItems.firstOrNull?.area ??
+        item.category.suggestedArea;
+  }
+
+  @override
+  void dispose() {
+    _quantity.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.product;
+    final item = _item;
+    return AlertDialog(
+      title: const Text('Check off a grocery item'),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _form,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(product == null
+                  ? 'Barcode not identified. Choose the item from your list.'
+                  : [product.brand, product.name]
+                      .whereType<String>()
+                      .join(' · ')),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<GroceryItem>(
+                initialValue: item,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Grocery item'),
+                items: [
+                  for (final row in widget.items)
+                    DropdownMenuItem(
+                      value: row,
+                      child: Text('${row.name} · ${row.quantityLabel}',
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (changed) {
+                  if (changed == null) return;
+                  setState(() {
+                    _item = changed;
+                    _unit = changed.unit;
+                    _area = _storageFor(changed);
+                    _quantity.clear();
+                  });
+                },
+              ),
+              if (item != null) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('In cart'),
+                      selected: !_atHome,
+                      onSelected: (_) => setState(() => _atHome = false),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Already have it'),
+                      selected: _atHome,
+                      onSelected: (_) => setState(() => _atHome = true),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(_atHome
+                    ? 'Enter the total you have in this storage location.'
+                    : 'Enter the amount you’re buying.'),
+                const SizedBox(height: 12),
+                _QuantityAndUnit(
+                  key: ValueKey(item.id),
+                  controller: _quantity,
+                  unit: _unit,
+                  units:
+                      KitchenUnit.values.where(item.unit.canConvertTo).toList(),
+                  onUnitChanged: (unit) => setState(() => _unit = unit),
+                ),
+                if (_atHome) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<StorageArea>(
+                    key: ValueKey((item.id, 'storage')),
+                    initialValue: _area,
+                    decoration: const InputDecoration(labelText: 'Storage'),
+                    items: [
+                      for (final area in StorageArea.values)
+                        DropdownMenuItem(value: area, child: Text(area.label)),
+                    ],
+                    onChanged: (area) => setState(() => _area = area!),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: item == null
+              ? null
+              : () {
+                  if (!_form.currentState!.validate()) return;
+                  Navigator.pop<_ScannedQuantity>(context, (
+                    item: item,
+                    quantity: double.parse(_quantity.text.trim()),
+                    unit: _unit,
+                    area: _atHome ? _area : null,
+                  ));
+                },
+          child: Text(_atHome ? 'Save to Kitchen' : 'Check off'),
+        ),
+      ],
+    );
+  }
 }
 
 /// Asks for an amount and unit; returns `(quantity, unit)` or null.
@@ -843,6 +1193,7 @@ class _QuantityDialogState extends State<QuantityDialog> {
 
 class _QuantityAndUnit extends StatelessWidget {
   const _QuantityAndUnit({
+    super.key,
     required this.controller,
     required this.unit,
     required this.onUnitChanged,

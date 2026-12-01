@@ -37,6 +37,21 @@ class MealLogRepository {
             (await _load()).where((entry) => dates.contains(entry.date)));
       });
 
+  Future<List<MealEntry>> loadUpcomingPlannedMeals(DateTime from) =>
+      _serialize(() async {
+        final day = DateTime(from.year, from.month, from.day);
+        return (await _load())
+            .where((entry) =>
+                entry.planned &&
+                entry.details != null &&
+                !entry.date.isBefore(day))
+            .toList()
+          ..sort((a, b) {
+            final date = a.date.compareTo(b.date);
+            return date == 0 ? a.id.compareTo(b.id) : date;
+          });
+      });
+
   Future<Map<String, MealEntry>> loadByIds(Set<String> ids) =>
       _serialize(() async => {
             for (final entry in await _load())

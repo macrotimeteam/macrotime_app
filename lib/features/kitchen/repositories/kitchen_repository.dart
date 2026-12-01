@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:macro_time/features/kitchen/models/kitchen_item.dart';
+import 'package:macro_time/features/kitchen/models/kitchen_match.dart';
 import 'package:macro_time/features/kitchen/models/kitchen_snapshot.dart';
 import 'package:macro_time/features/kitchen/services/kitchen_matcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -120,7 +121,8 @@ class KitchenRepository implements KitchenSnapshotProvider {
     if (pending != null) {
       await pending;
     }
-    return KitchenSnapshot((await _read()).items);
+    final document = await _read();
+    return KitchenSnapshot(document.items, receipts: document.receipts);
   }
 
   /// Serializes read-modify-write operations so fast taps cannot lose updates.
@@ -137,7 +139,7 @@ class KitchenRepository implements KitchenSnapshotProvider {
         'items': document.items.map((item) => item.toJson()).toList(),
         if (receipts.isNotEmpty) 'receipts': receipts,
       }));
-      _changes.add(KitchenSnapshot(document.items));
+      _changes.add(KitchenSnapshot(document.items, receipts: receipts));
       return result;
     });
     _queue =
@@ -173,6 +175,45 @@ class KitchenRepository implements KitchenSnapshotProvider {
             document.items.indexWhere((existing) => existing.id == item.id);
         if (index < 0) throw StateError('This item no longer exists.');
         document.items[index] = item;
+      });
+
+  /// Records a measured total in one storage area. Repeating the same scan
+  /// updates the existing stock entry instead of adding another package.
+  Future<double> recordOnHand(KitchenItem measured) => _mutate((document) {
+        const matcher = KitchenMatcher();
+        final requirement = IngredientRequirement(
+          name: measured.name,
+          amount: measured.quantity,
+          unit: measured.unit,
+          foodRecordId: measured.foodRecordId,
+          brand: measured.brand,
+        );
+        var index =
+            document.items.indexWhere((item) => _sameStock(item, measured));
+        if (index < 0) {
+          index = document.items.indexWhere((item) =>
+              item.area == measured.area &&
+              matcher.confidenceFor(requirement, item).isResolved);
+        }
+        if (index < 0) {
+          document.items.add(measured);
+        } else {
+          final previous = document.items[index];
+          document.items[index] = KitchenItem(
+            id: previous.id,
+            name: previous.name,
+            quantity: measured.quantity,
+            unit: measured.unit,
+            area: previous.area,
+            foodRecordId: previous.foodRecordId ?? measured.foodRecordId,
+            brand: previous.brand ?? measured.brand,
+            foodType: previous.foodType ?? measured.foodType,
+            preparationState:
+                previous.preparationState ?? measured.preparationState,
+          );
+        }
+        return matcher.match(requirement, document.items).availableAmount ??
+            measured.quantity;
       });
 
   Future<void> remove(String id) => _mutate(

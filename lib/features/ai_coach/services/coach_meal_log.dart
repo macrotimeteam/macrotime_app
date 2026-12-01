@@ -4,6 +4,7 @@ import 'package:macro_time/features/ai_coach/models/meal_planning_goals.dart';
 import 'package:macro_time/features/ai_coach/models/meal_preview.dart';
 import 'package:macro_time/features/ai_coach/models/plan_validation.dart';
 import 'package:macro_time/features/ai_coach/services/meal_plan_service.dart';
+import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
@@ -22,15 +23,19 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     Future<MealLogRepository> Function()? open,
     LocalProfileRepository? profile,
     DailyTrackingRepository? tracking,
+    PlanGrocerySync? planGroceries,
     String userId = LocalProfileRepository.localUserId,
   })  : _open = open ?? createDefaultMealLogRepository,
         _profile = profile ?? LocalProfileRepository(),
         _tracking = tracking ?? DailyTrackingRepository.instance,
+        _planGroceries = planGroceries,
         _userId = userId;
 
   final Future<MealLogRepository> Function() _open;
   final LocalProfileRepository _profile;
   final DailyTrackingRepository _tracking;
+  final PlanGrocerySync? _planGroceries;
+  bool get updatesGroceryWhenSaving => _planGroceries != null;
   final String _userId;
 
   Future<({Map<String, Object?> context, Map<String, MealEntry> entries})>
@@ -319,5 +324,10 @@ class CoachMealLog implements ReviewedMealPlanDestination {
                 !allowed.any((meal) => meal.id == row.id))
               row.id
         ]);
+    try {
+      await _planGroceries?.sync(today: now);
+    } catch (_) {
+      throw const PlanGrocerySyncFailure();
+    }
   }
 }

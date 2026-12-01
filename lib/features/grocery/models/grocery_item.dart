@@ -35,6 +35,7 @@ class GroceryItem {
     this.source = GrocerySource.manual,
     this.purchasedQuantity,
     this.purchasedUnit,
+    this.kitchenCredit = 0,
     this.foodRecordId,
     String? brand,
     this.note,
@@ -44,6 +45,7 @@ class GroceryItem {
       throw ArgumentError('A grocery item needs an ID and name.');
     }
     _checkQuantity(quantity, unit);
+    if (kitchenCredit != 0) _checkQuantity(kitchenCredit, unit);
     if ((purchasedQuantity == null) != (purchasedUnit == null)) {
       throw ArgumentError('Purchased amount and unit go together.');
     }
@@ -69,6 +71,9 @@ class GroceryItem {
   final GrocerySource source;
   final double? purchasedQuantity;
   final KitchenUnit? purchasedUnit;
+
+  /// Amount already counted toward this row by an on-hand scan, in [unit].
+  final double kitchenCredit;
   final String? foodRecordId;
 
   /// Brand of a specific packaged product, when one was chosen.
@@ -92,7 +97,9 @@ class GroceryItem {
     double? quantity,
     KitchenUnit? unit,
     GroceryCategory? category,
+    GrocerySource? source,
     String? note,
+    double? kitchenCredit,
   }) =>
       GroceryItem(
         id: id,
@@ -100,9 +107,10 @@ class GroceryItem {
         quantity: quantity ?? this.quantity,
         unit: unit ?? this.unit,
         category: category ?? this.category,
-        source: source,
+        source: source ?? this.source,
         purchasedQuantity: purchasedQuantity,
         purchasedUnit: purchasedUnit,
+        kitchenCredit: kitchenCredit ?? this.kitchenCredit,
         foodRecordId: foodRecordId,
         brand: brand,
         note: note ?? this.note,
@@ -117,6 +125,7 @@ class GroceryItem {
         source: source,
         purchasedQuantity: quantity,
         purchasedUnit: unit,
+        kitchenCredit: kitchenCredit,
         foodRecordId: foodRecordId,
         brand: brand,
         note: note,
@@ -129,6 +138,7 @@ class GroceryItem {
         unit: unit,
         category: category,
         source: source,
+        kitchenCredit: kitchenCredit,
         foodRecordId: foodRecordId,
         brand: brand,
         note: note,
@@ -159,6 +169,7 @@ class GroceryItem {
         'source': source.name,
         'purchasedQuantity': purchasedQuantity,
         'purchasedUnit': purchasedUnit?.name,
+        if (kitchenCredit > 0) 'kitchenCredit': kitchenCredit,
         'foodRecordId': foodRecordId,
         if (brand != null) 'brand': brand,
         'note': note,
@@ -176,6 +187,7 @@ class GroceryItem {
             ? null
             : KitchenUnit.values.byName(json['purchasedUnit'] as String),
         foodRecordId: json['foodRecordId'] as String?,
+        kitchenCredit: (json['kitchenCredit'] as num?)?.toDouble() ?? 0,
         brand: json['brand'] as String?,
         note: json['note'] as String?,
       );
