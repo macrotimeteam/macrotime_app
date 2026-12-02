@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:macro_time/core/firebase/account_store.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
@@ -23,6 +24,13 @@ import 'package:macro_time/features/profile/presentation/schedules_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/load_app_fonts.dart';
+
+class _FoodProfileStore extends Fake implements AccountStore {
+  String? saved;
+
+  @override
+  Future<String?> read() async => saved;
+}
 
 Future<void> tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
@@ -225,6 +233,28 @@ void main() {
         .getFoodProfile(LocalProfileRepository.localUserId);
     expect(saved?.allergies, ['Sesame']);
     expect(saved?.allergiesEstablished, true);
+  });
+
+  testWidgets('Profile shows a dislike already saved by Coach', (tester) async {
+    final foodStore = _FoodProfileStore();
+    final goalsStore = _FoodProfileStore();
+    final profile = LocalProfileRepository(
+      openAccountStore: (key) =>
+          key == 'macrotime_profile_signed-in' ? foodStore : goalsStore,
+      syncCoachFoodPreferences: () async {
+        foodStore.saved = '{"likes":[],"dislikes":["salmon"]}';
+      },
+    );
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home:
+          Scaffold(body: ProfileScreen(profile: profile, userId: 'signed-in')),
+    ));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('Food Preferences'));
+
+    expect(find.widgetWithText(ListTile, 'Foods I dislike'), findsOneWidget);
+    expect(find.text('salmon'), findsOneWidget);
   });
 
   testWidgets('dietary restrictions are selectable and sent to Coach',

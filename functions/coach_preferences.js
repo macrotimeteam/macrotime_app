@@ -3,7 +3,7 @@
 const operations = ["like", "dislike", "forget_food", "add_equipment", "remove_equipment", "set_equipment"];
 const key = value => value.trim().replace(/\s+/g, " ").toLowerCase();
 
-function applyPreferenceChanges(previous, changes) {
+function applyPreferenceChanges(previous, changes, { maxFoods = 100 } = {}) {
   let { likes = [], dislikes = [], equipment = null } = previous ?? {};
   likes = [...likes];
   dislikes = [...dislikes];
@@ -23,7 +23,7 @@ function applyPreferenceChanges(previous, changes) {
       if (operation === "set_equipment") equipment = [...items];
     }
   }
-  if ([likes, dislikes, equipment ?? []].some(list => list.length > 100)) throw Error("preference limit");
+  if (likes.length > maxFoods || dislikes.length > maxFoods || (equipment?.length ?? 0) > 100) throw Error("preference limit");
   return { likes, dislikes, equipment };
 }
 

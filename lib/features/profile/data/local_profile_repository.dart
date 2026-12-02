@@ -10,9 +10,13 @@ import '../models/nutrition_goal_assessment.dart';
 import 'profile_repository.dart';
 
 class LocalProfileRepository implements ProfileRepository {
-  LocalProfileRepository({this.openAccountStore});
+  LocalProfileRepository({
+    this.openAccountStore,
+    this.syncCoachFoodPreferences,
+  });
 
   final AccountStore Function(String key)? openAccountStore;
+  final Future<void> Function()? syncCoachFoodPreferences;
   static const localUserId = 'demo_user';
 
   String profileKey(String userId) {
@@ -42,9 +46,10 @@ class LocalProfileRepository implements ProfileRepository {
   }
 
   @override
-  Future<UserFoodProfile?> getFoodProfile(String userId) async {
-    final saved = await _read(profileKey(userId));
+  Future<UserFoodProfile?> getFoodProfile(String userId) async =>
+      _decodeFoodProfile(await _read(profileKey(userId)));
 
+  UserFoodProfile? _decodeFoodProfile(String? saved) {
     if (saved == null || saved.isEmpty) {
       return null;
     }
@@ -53,6 +58,27 @@ class LocalProfileRepository implements ProfileRepository {
         Map<String, dynamic>.from(jsonDecode(saved));
 
     return UserFoodProfile.fromMap(data);
+  }
+
+  Future<
+      ({
+        UserFoodProfile? profile,
+        Future<void> Function(UserFoodProfile) save,
+      })> openFoodProfileEditor(String userId) async {
+    final store = openAccountStore?.call(profileKey(userId));
+    if (store == null) {
+      return (
+        profile: await getFoodProfile(userId),
+        save: (profile) => saveFoodProfile(userId, profile),
+      );
+    }
+    await syncCoachFoodPreferences?.call();
+    return (
+      profile: _decodeFoodProfile(await store.read()),
+      // Keep the loaded revision so an open editor cannot overwrite a Coach
+      // update made after it loaded.
+      save: (profile) => store.writeMap(profile.toMap()),
+    );
   }
 
   @override

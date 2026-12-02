@@ -3,6 +3,7 @@
 const { createHash } = require("node:crypto");
 const { validateGoals } = require("./meal_plan_preview");
 const { applyPreferenceChanges } = require("./coach_preferences");
+const { readFoodProfile, writeFoodProfile, foodPreferences, mergeFoodPreferences } = require("./coach_food_profile");
 const { nutritionContext } = require("./coach");
 const { readKitchenInventory } = require("./kitchen_inventory");
 function canonical(value) {
@@ -14,13 +15,23 @@ const digest = value => createHash("sha256").update(JSON.stringify(canonical(val
 const strings = value => Array.isArray(value) ? value.filter(s => typeof s === "string" && s.trim()).slice(0, 30).map(s => s.slice(0, 120)) : [];
 
 // All paths are derived here from requireAuth's uid. No tool or caller can
-// supply an owner, database path, or profile mutation. Coach preferences use a
-// private server document. Existing Meal Log shape:
+// supply an owner, database path, or profile mutation. Existing Meal Log shape:
 // users/{uid}/meal_logs/{date}.entries.{breakfast|lunch|dinner|snack} = foods[].
 function createActionStore(getFirestore) {
   const owner = uid => getFirestore().collection("users").doc(uid);
   const preferences = uid => getFirestore().collection("ai_usage").doc(uid).collection("coach_preferences").doc("latest");
   const receipt = (uid, id) => getFirestore().collection("ai_usage").doc(uid).collection("coach_turns").doc(id);
+  const accountProfile = uid => owner(uid).collection("app_data").doc(`macrotime_profile_${uid}`);
+  const legacyProfile = uid => owner(uid).collection("profile").doc("food_preferences");
+
+  async function stageFoodProfile(transaction, uid, remembered, changes) {
+    const ref = accountProfile(uid);
+    const { data, chunks } = await readFoodProfile(ref, transaction);
+    const base = data ?? (await transaction.get(legacyProfile(uid))).data() ?? {};
+    const updated = mergeFoodPreferences(base, remembered, changes);
+    return () => writeFoodProfile(transaction, ref, { ...base, ...updated }, chunks);
+  }
+
   return {
     async cached(uid, id, fingerprint) {
       const data = (await receipt(uid, id).get()).data();
@@ -31,11 +42,12 @@ function createActionStore(getFirestore) {
     async context(uid, date, { useKitchen = false } = {}) {
       const user = owner(uid);
       const dates = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${date}T12:00:00Z`) - i * 86400000).toISOString().slice(0, 10));
-      const [profileDoc, goalsDoc, kitchen, coachPreferences, ...logs] = await Promise.all([
-        user.collection("profile").doc("food_preferences").get(),
+      const [profileDoc, goalsDoc, kitchen, coachPreferences, account, ...logs] = await Promise.all([
+        legacyProfile(uid).get(),
         user.collection("profile").doc("nutrition_goals").get(),
         readKitchenInventory(user, { preferAccount: useKitchen }),
         preferences(uid).get(),
+        readFoodProfile(accountProfile(uid)),
         ...dates.map(day => user.collection("meal_logs").doc(day).get()),
       ]);
       const raw = profileDoc.data();
@@ -63,7 +75,21 @@ function createActionStore(getFirestore) {
         id, name, quantity: quantity.slice(0, 100), weightGrams,
       }));
       return { profile, goals, nutrition, mealHistory, coachPreferences: coachPreferences.data() ?? null,
+        accountFoodPreferences: account.data == null ? null : Object.fromEntries(
+          Object.entries(foodPreferences(account.data)).map(([type, values]) =>
+            [type, values.filter(value => value.length <= 120).slice(0, 100)])),
         inventory, capabilities: { draftPlans: true, foodLogging: true, savedPlans: false } };
+    },
+    async migrateFoodPreferences(uid) {
+      const ref = preferences(uid);
+      await getFirestore().runTransaction(async transaction => {
+        const previous = (await transaction.get(ref)).data();
+        const { likes, dislikes } = foodPreferences(previous);
+        if (!likes.length && !dislikes.length) return;
+        const save = await stageFoodProfile(transaction, uid, previous, []);
+        save();
+        transaction.set(ref, { likes: [], dislikes: [] }, { merge: true });
+      });
     },
     async commit(uid, id, fingerprint, logs, result, preferenceChanges = []) {
       if (!logs.length && !preferenceChanges.length) return result; // Draft/chat turns do not persist private data.
@@ -77,6 +103,11 @@ function createActionStore(getFirestore) {
         const dates = [...new Set(logs.map(log => log.date))];
         const preferenceRef = preferenceChanges.length ? preferences(uid) : null;
         const previousPreferences = preferenceRef ? (await transaction.get(preferenceRef)).data() : null;
+        const foodChanges = preferenceChanges.filter(change => !change.operation.endsWith("_equipment"));
+        const equipmentChanges = preferenceChanges.filter(change => change.operation.endsWith("_equipment"));
+        const remembered = foodPreferences(previousPreferences);
+        const saveFoodProfile = foodChanges.length
+          ? await stageFoodProfile(transaction, uid, remembered, foodChanges) : null;
         const docs = await Promise.all(dates.map(date => transaction.get(owner(uid).collection("meal_logs").doc(date))));
         dates.forEach((date, i) => {
           const entries = { ...(docs[i].data()?.entries ?? {}) };
@@ -89,7 +120,14 @@ function createActionStore(getFirestore) {
           }
           transaction.set(owner(uid).collection("meal_logs").doc(date), { entries }, { merge: true });
         });
-        if (preferenceRef) transaction.set(preferenceRef, applyPreferenceChanges(previousPreferences, preferenceChanges));
+        if (saveFoodProfile) saveFoodProfile();
+        if (equipmentChanges.length || (saveFoodProfile && (remembered.likes.length || remembered.dislikes.length))) {
+          transaction.set(preferenceRef, {
+            ...(saveFoodProfile ? { likes: [], dislikes: [] } : {}),
+            ...(equipmentChanges.length ? { equipment: applyPreferenceChanges(
+              { equipment: previousPreferences?.equipment }, equipmentChanges).equipment } : {}),
+          }, { merge: true });
+        }
         // Server-only idempotency receipt: retries cannot duplicate logged food.
         transaction.set(ref, { fingerprint, result, createdAt: new Date() });
         return result;
