@@ -44,27 +44,30 @@ void main() {
     );
   });
 
-  testWidgets('sample states recover and shortcuts navigate', (tester) async {
+  testWidgets('preview controls are removed and meal shortcut navigates',
+      (tester) async {
     await _pumpApp(tester);
     await tester.pumpAndSettle();
-    expect(find.text('ON-DEVICE PREVIEW · SAMPLE DATA'), findsOneWidget);
-    await tester.tap(find.byTooltip('Preview states'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Unavailable data'));
-    await tester.pumpAndSettle();
-    expect(find.text('Your day is unavailable'), findsOneWidget);
-    await tester.ensureVisible(find.text('Try again'));
-    await tester.tap(find.text('Try again'));
-    await tester.pumpAndSettle();
+
+    // The dashboard wont show sample data in the live
+    expect(
+      find.text('ON-DEVICE PREVIEW · SAMPLE DATA'),
+      findsNothing,
+    );
+    expect(find.byTooltip('Preview states'), findsNothing);
+
     expect(find.text('DAILY ENERGY'), findsOneWidget);
-    await tester.ensureVisible(find.byTooltip('Preview states'));
-    await tester.tap(find.byTooltip('Preview states'));
+
+    // Find the dashboard shortcut not the bottom navigation tab as arthur and i spoke abt
+    final shortcut = find.widgetWithText(
+      ListTile,
+      'Meal Log',
+    );
+
+    await tester.ensureVisible(shortcut);
+    await tester.tap(shortcut);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Empty day'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Explore Meal Log'));
-    await tester.tap(find.text('Explore Meal Log'));
-    await tester.pumpAndSettle();
+
     expect(find.byType(MealLogScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
