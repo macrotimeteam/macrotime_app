@@ -17,6 +17,7 @@ import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/meal_log/repositories/default_meal_log_repository.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:macro_time/features/dashboard/repositories/live_dashboard_repository.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, this.account, this.accountLabel, this.signOut});
@@ -37,6 +38,23 @@ class _HomeShellState extends State<HomeShell> {
   late final _localCoachMeals =
       CoachMealLog(planGroceries: _localPlanGroceries);
   int _selectedIndex = 0;
+  AccountData? _dashboardAccount;
+  LiveDashboardRepository? _dashboardRepository;
+
+  LiveDashboardRepository _dashboardFor(AccountData account) {
+    if (!identical(_dashboardAccount, account)) {
+      _dashboardAccount = account;
+
+      _dashboardRepository = LiveDashboardRepository(
+        meals: account.meals,
+        profile: account.profile,
+        userId: account.uid,
+      );
+    }
+
+    return _dashboardRepository!;
+  }
+
   ({DateTime date, int revision})? _savedPlanLocation;
   StreamSubscription<RemoteMessage>? _notificationTaps;
 
@@ -82,11 +100,20 @@ class _HomeShellState extends State<HomeShell> {
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          DashboardScreen(
-            onOpenMealLog: () => setState(() => _selectedIndex = 2),
-            onOpenCoach: _openCoach,
-            onOpenKitchen: () => setState(() => _selectedIndex = 3),
-          ),
+          if (account == null)
+            const Center(
+              child: Text('Sign in to view your dashboard.'),
+            )
+          else
+            DashboardScreen(
+              key: ValueKey(account.uid),
+              repository: _dashboardFor(account),
+              active: _selectedIndex == 0,
+              onOpenMealLog: () => setState(() => _selectedIndex = 2),
+              onOpenCoach: _openCoach,
+              onOpenKitchen: () => setState(() => _selectedIndex = 3),
+              onOpenProfile: () => setState(() => _selectedIndex = 4),
+            ),
           AiCoachScreen(
             mealLog: account?.coachMeals ?? _localCoachMeals,
             chatRepository: account?.chats,
