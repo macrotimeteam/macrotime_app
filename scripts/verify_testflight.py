@@ -152,6 +152,41 @@ def ipa_version():
     return info["CFBundleShortVersionString"], info["CFBundleVersion"]
 
 
+def verify_preflight(client):
+    groups = client.get(f"/v1/apps/{APP_ID}/betaGroups", {
+        "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds,publicLinkEnabled",
+        "limit": "200",
+    })
+    if groups.get("links", {}).get("next"):
+        raise VerificationError("Could not verify all TestFlight groups.")
+    owner = next((group for group in groups["data"] if group["id"] == OWNER_GROUP), None)
+    if owner is None:
+        raise VerificationError("The MacroTime Owner group was not found.")
+    attributes = owner["attributes"]
+    if (attributes.get("name") != "MacroTime Owner"
+            or attributes.get("isInternalGroup") is not True
+            or attributes.get("publicLinkEnabled") is True):
+        raise VerificationError("MacroTime Owner must be an internal group without a public link.")
+    for group in groups["data"]:
+        if group["id"] == OWNER_GROUP:
+            continue
+        attributes = group["attributes"]
+        if (attributes.get("hasAccessToAllBuilds") is True
+                or (attributes.get("isInternalGroup") is True
+                    and attributes.get("hasAccessToAllBuilds") is not False)):
+            raise VerificationError("Another TestFlight group may have automatic access to the new build.")
+    testers = client.get(f"/v1/betaGroups/{OWNER_GROUP}/betaTesters", {
+        "fields[betaTesters]": "email,state",
+        "limit": "2",
+    })
+    emails = [tester["attributes"].get("email", "").strip().lower() for tester in testers["data"]]
+    if testers.get("links", {}).get("next") or emails != [OWNER_EMAIL]:
+        raise VerificationError("The owner group does not have the expected sole tester.")
+    automatic = owner["attributes"].get("hasAccessToAllBuilds") is True
+    print(f"TestFlight preflight verified. Sole owner-group tester: {OWNER_EMAIL}. "
+          f"Owner group auto-distribution: {'enabled' if automatic else 'disabled'}.", flush=True)
+
+
 def verify(client, version, number):
     response = client.get("/v1/builds", {
         "filter[app]": APP_ID,
@@ -215,10 +250,13 @@ def verify(client, version, number):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--version")
     parser.add_argument("--build")
     parser.add_argument("--wait-seconds", type=int, default=360)
     options = parser.parse_args()
+    if options.preflight and (options.version or options.build):
+        parser.error("--preflight does not take an app version or build number")
     if bool(options.version) != bool(options.build):
         parser.error("--version and --build must be supplied together")
 
@@ -238,12 +276,15 @@ def main():
         issuer = os.getenv("APP_STORE_CONNECT_PUBLISHER_ISSUER_ID", "51d65e8a-4ad2-47ad-a99b-e78cd7c78efd")
     if not key or not key_id:
         message = "Apple API credentials are not available to this step."
-        if options.build:
+        if options.build or options.preflight:
             raise VerificationError(message)
         print(f"TestFlight audience unverified: {message}", flush=True)
         return
 
     client = AppleClient(read_private_key(key), key_id, issuer)
+    if options.preflight:
+        verify_preflight(client)
+        return
     version, number = (options.version, options.build) if options.build else ipa_version()
     deadline = time.monotonic() + max(0, options.wait_seconds)
     while True:

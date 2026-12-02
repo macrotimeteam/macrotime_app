@@ -1,0 +1,41 @@
+workflows:
+  owner-ios-testflight:
+    name: Owner-only iOS TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    integrations:
+      app_store_connect: MacroTime Codemagic
+    environment:
+      flutter: stable
+      xcode: "27.0"
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.macrotime.tracker
+    scripts:
+      - name: Check TestFlight access before uploading
+        script: python3 scripts/verify_testflight.py --preflight
+      - name: Install Flutter dependencies
+        script: flutter pub get
+      - name: Apply internal-only iOS export settings
+        script: |
+          xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true}'
+      - name: Build signed MacroTime IPA
+        script: |
+          set -eu
+          latest=$(app-store-connect get-latest-testflight-build-number 6809024946)
+          case "$latest" in
+            ''|*[!0-9]*) echo 'Apple did not return a build number.'; exit 1 ;;
+          esac
+          flutter build ipa --release --build-number="$((latest + 1))" --export-options-plist="$HOME/export_options.plist"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
+      scripts:
+        - name: Verify the uploaded build’s TestFlight audience
+          script: python3 scripts/verify_testflight.py --wait-seconds 720
