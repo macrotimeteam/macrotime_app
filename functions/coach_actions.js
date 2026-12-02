@@ -10,6 +10,7 @@ const { fitDayPortions } = require("./coach_plan_fit");
 const { parseWorkSchedule, conflictingShift } = require("./coach_work_schedule");
 const { parseKitchenEquipment, checkCookingEquipment } = require("./coach_kitchen_equipment");
 const { operations: preferenceOperations, applyPreferenceChanges } = require("./coach_preferences");
+const { mergeFoodPreferences } = require("./coach_food_profile");
 const { digest } = require("./coach_action_store");
 const { intentTool, isClearNewPlanRequest, isMealReport, isProteinBudgetRequest, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
 const macros = ["calories", "protein", "carbs", "fat"];
@@ -73,7 +74,7 @@ Use the application tools dynamically. Do not require command words, a mode, or 
 An existing draft does not turn every question into an edit: answer non-actionable conversation usefully.
 Cooking questions are conversation unless the user asks to change how a meal is cooked. Use update_cooking_instructions for a method-only change. If a user explicitly asks for a different appliance, use it on that request. Don't assume they own a tool just because they asked about it.
 When writing a recipe, provide numbered steps through the card's array, one action per entry in the format "Short title | Directions". Include prep, how to season (with the recipe's actual amounts), appliance settings, heat or temperature, approximate cooking times, and doneness cues wherever they apply. Cover each major ingredient from its starting state; give cooking directions from raw or dry when nutrition is calculated from cooked weights, and say to weigh the portion after cooking. Only use reheating when the user actually has ready-cooked food or is planning leftovers. Include oil, seasonings and sauces as individual ingredient rows when used, respecting dietary constraints and equipment. Use one concise displayName per database ingredient rather than copying the USDA description.
-Persist lasting likes, dislikes and cooking equipment using update_preferences. Use it before other actions so the current request can use the updated lists. coachPreferences contains updates remembered in chat. Use profileFoodPreferences for other foods. Always honor profileFoodPreferences.dietaryPreferences as restrictions on new and changed recipes, including seasonings, sauces, stocks and toppings. A remembered Coach preference takes precedence if the same food appears in both. Prefer liked foods when they fit the request and goals, and avoid disliked foods in new or changed recipes unless the user asks to include them this time. Never treat a dislike as an allergy. If no Profile cooking tools are supplied, prefer equipment remembered in chat. If equipment is unknown, prefer ordinary methods and mention alternatives only when useful. Resolve preferences from the conversation; do not invent them.
+Persist lasting likes, dislikes and cooking equipment using update_preferences. Use it before other actions so the current request can use the updated lists. Use coachPreferences for the current food likes and dislikes from Profile and Coach, including changes returned by update_preferences. Always honor profileFoodPreferences.dietaryPreferences as restrictions on new and changed recipes, including seasonings, sauces, stocks and toppings. Prefer liked foods when they fit the request and goals, and avoid disliked foods in new or changed recipes unless the user asks to include them this time. Never treat a dislike as an allergy. If no Profile cooking tools are supplied, prefer equipment remembered in chat. If equipment is unknown, prefer ordinary methods and mention alternatives only when useful. Resolve preferences from the conversation; do not invent them.
 Treat a request for a new draft as generation, distinct from editing current meals.
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
@@ -266,10 +267,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const temporaryGoals = local ? data.localGoals == null : !context.goals;
     const profile = context.profile;
     const initialEquipment = kitchenEquipment;
-    let coachPreferences = applyPreferenceChanges(context.coachPreferences, []);
+    let coachPreferences = {
+      ...mergeFoodPreferences(context.accountFoodPreferences ?? data.localFoodPreferences ?? profile, context.coachPreferences),
+      equipment: context.coachPreferences?.equipment ?? null,
+    };
     const profileFoodPreferences = {
-      likes: data.localFoodPreferences?.likes ?? profile?.likes ?? [],
-      dislikes: data.localFoodPreferences?.dislikes ?? profile?.dislikes ?? [],
       dietaryPreferences: data.localFoodPreferences?.dietaryPreferences ?? profile?.dietaryPreferences ?? [],
     };
     const preferenceChanges = [];
@@ -593,7 +595,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
             { equipment: kitchenEquipment?.tools ?? coachPreferences.equipment }, equipmentChanges);
           kitchenEquipment = parseKitchenEquipment({ onlyAvailable: kitchenEquipment?.onlyAvailable ?? false, tools: equipment });
         }
-        coachPreferences = applyPreferenceChanges(coachPreferences, changes);
+        coachPreferences = applyPreferenceChanges(coachPreferences, changes, { maxFoods: Infinity });
         preferenceChanges.push(...changes);
         receipt(name, { changes });
         return { savedOnCompletion: true, coachPreferences, ...(kitchenEquipment ? { kitchenEquipment } : {}) };

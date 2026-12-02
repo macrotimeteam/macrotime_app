@@ -18,14 +18,29 @@ function database(initial = {}) {
     runTransaction: async callback => {
       const pending = [];
       const result = await callback({ get: async ref => { reads.push(ref.path); return snap(ref.path); },
-        set: (ref, value) => pending.push([ref.path, structuredClone(value)]) });
-      pending.forEach(([path, value]) => { values.set(path, { ...values.get(path), ...value }); writes.push(path); });
+        set: (ref, value, options) => pending.push([ref.path, structuredClone(value), options]),
+        delete: ref => pending.push([ref.path, null]) });
+      for (const [path, value, options] of pending) {
+        if (value === null) values.delete(path);
+        else values.set(path, options?.merge ? { ...values.get(path), ...value } : value);
+        writes.push(path);
+      }
       return result;
     } };
   return { db, values, reads, writes, store: createActionStore(() => db) };
 }
 const food = { fdcId: 1, name: "Chicken" }, nutrition = { calories: 165, protein: 31, carbs: 0, fat: 3.6 };
 const log = () => ({ index: 0, food, nutrition, grams: 100, date: "2026-11-10", slot: "lunch" });
+const accountProfile = "users/owner/app_data/macrotime_profile_owner";
+const profileChunk = `${accountProfile}/chunks/0`;
+
+function savedFoodProfile(api) {
+  const header = api.values.get(accountProfile);
+  const part = api.values.get(profileChunk);
+  assert.equal(header.chunks, 1);
+  assert.equal(part.revision, header.revision);
+  return JSON.parse(part.value);
+}
 test("owner context reads exactly that user's profile/goals/inventory/log, never demo or other owners", async () => {
   const api = database({
     'users/owner/profile/food_preferences': { allergies: ['peanut'], dietaryPreferences: [], likes: ['rice'], dislikes: [], allergiesEstablished: true },
@@ -111,6 +126,33 @@ test("preference updates persist across turns, replace conflicting food preferen
   ]);
   await api.store.commit("owner", "first", "digest", [], result, changes);
   const context = await api.store.context("owner", "2026-11-10");
-  assert.deepEqual(context.coachPreferences, { likes: [], dislikes: ["eggplant"], equipment: ["Air fryer", "Rice cooker"] });
+  assert.deepEqual(savedFoodProfile(api), { likes: [], dislikes: ["eggplant"] });
+  assert.deepEqual(context.accountFoodPreferences, { likes: [], dislikes: ["eggplant"] });
+  assert.deepEqual(context.coachPreferences.equipment, ["Air fryer", "Rice cooker"]);
   assert.equal((await api.store.context("other", "2026-11-10")).coachPreferences, null);
+});
+
+test("Profile imports food Coach already remembered once and preserves existing settings", async () => {
+  const coachPath = "ai_usage/owner/coach_preferences/latest";
+  const existing = { allergiesEstablished: true, allergies: ["Peanut"],
+    dietaryPreferencesEstablished: true, dietaryPreferences: ["Dairy-free"],
+    likes: ["Oats", "Salmon"], dislikes: ["Mushrooms"] };
+  const api = database({
+    [accountProfile]: { revision: "initial", chunks: 1 },
+    [profileChunk]: { revision: "initial", value: JSON.stringify(existing) },
+    [coachPath]: { likes: [], dislikes: ["salmon"], equipment: ["Rice cooker"] },
+  });
+  await api.store.migrateFoodPreferences("owner");
+  assert.deepEqual(savedFoodProfile(api), {
+    ...existing, likes: ["Oats"], dislikes: ["Mushrooms", "salmon"],
+  });
+  assert.deepEqual(api.values.get(coachPath), { likes: [], dislikes: [], equipment: ["Rice cooker"] });
+  const previousWrites = api.writes.length;
+  await api.store.migrateFoodPreferences("owner");
+  assert.equal(api.writes.length, previousWrites);
+
+  await api.store.commit("owner", "forget", "digest", [], {}, [
+    { operation: "forget_food", items: ["Salmon"] },
+  ]);
+  assert.deepEqual(savedFoodProfile(api).dislikes, ["Mushrooms"]);
 });

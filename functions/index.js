@@ -271,6 +271,11 @@ const planJobs = createCoachPlanJobs({
 });
 
 const planRequestOptions = { region: callOptions.region, enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: 30 };
+exports.syncCoachFoodPreferences = onCall(planRequestOptions, async request => {
+  const uid = requireAuth(request);
+  await coachActionDependencies.store.migrateFoodPreferences(uid);
+  return { synced: true };
+});
 exports.startCoachMealPlan = onCall(planRequestOptions, planJobs.start);
 exports.registerCoachPlanNotification = onCall(planRequestOptions, planJobs.registerNotification);
 exports.retireCoachMealPlan = onCall(planRequestOptions, planJobs.retire);

@@ -92,12 +92,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (_opening) return;
     setState(() => _opening = true);
     try {
-      final profile = await _repository.getFoodProfile(_userId);
+      final editor = await _repository.openFoodProfileEditor(_userId);
       if (!mounted) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => FoodPreferencesScreen(
-          profile: profile ?? UserFoodProfile(),
-          save: (updated) => _repository.saveFoodProfile(_userId, updated),
+          profile: editor.profile ?? UserFoodProfile(),
+          save: editor.save,
         ),
       ));
     } catch (_) {

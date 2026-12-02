@@ -44,4 +44,33 @@ test('Firestore owner isolation and server-only action receipts', {
     assert.equal(await access(receipt, caller), 403);
     assert.equal(await access(receipt, caller, true), 403);
   }
+
+  const { initializeApp, deleteApp } = require('firebase-admin/app');
+  const { getFirestore } = require('firebase-admin/firestore');
+  const { createActionStore } = require('./coach_action_store');
+  const app = initializeApp({ projectId: project });
+  const database = getFirestore(app);
+  try {
+    const memory = `ai_usage/${owner.uid}/coach_preferences/latest`;
+    const profile = `users/${owner.uid}/app_data/macrotime_profile_${owner.uid}`;
+    await database.doc(`users/${owner.uid}/profile/food_preferences`).set({
+      allergiesEstablished: true, allergies: ['peanut'],
+    });
+    await database.doc(memory).set({ likes: [], dislikes: ['salmon'], equipment: ['Rice cooker'] });
+    await createActionStore(() => database).migrateFoodPreferences(owner.uid);
+
+    const part = `${profile}/chunks/0`;
+    const response = await fetch(`http://${firestore}/v1/projects/${project}/databases/(default)/documents/${part}`, {
+      headers: { Authorization: `Bearer ${owner.token}` },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse((await response.json()).fields.value.stringValue), {
+      allergiesEstablished: true, allergies: ['peanut'], likes: [], dislikes: ['salmon'],
+    });
+    assert.equal(await access(part, other), 403);
+    assert.equal(await access(memory, owner), 403);
+  } finally {
+    await database.terminate();
+    await deleteApp(app);
+  }
 });

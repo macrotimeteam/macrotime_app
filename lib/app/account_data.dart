@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:macro_time/core/firebase/account_store.dart';
 import 'package:macro_time/features/ai_coach/data/coach_chat_repository.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
@@ -31,7 +32,32 @@ class AccountData {
 
   Future<void> completeSetup() => _setup.set({'complete': true});
 
-  late final profile = LocalProfileRepository(openAccountStore: _open);
+  Future<void>? _foodPreferenceSync;
+
+  Future<void> _syncCoachFoodPreferences() async {
+    try {
+      await (_foodPreferenceSync ??= FirebaseFunctions.instanceFor(
+              region: 'us-central1')
+          .httpsCallable('syncCoachFoodPreferences',
+              options:
+                  HttpsCallableOptions(timeout: const Duration(seconds: 30)))
+          .call<Object?>());
+    } on FirebaseFunctionsException catch (error) {
+      _foodPreferenceSync = null;
+      // A cached profile can still open while the migration service is offline.
+      if (error.code != 'unavailable' && error.code != 'deadline-exceeded') {
+        rethrow;
+      }
+    } catch (_) {
+      _foodPreferenceSync = null;
+      rethrow;
+    }
+  }
+
+  late final profile = LocalProfileRepository(
+    openAccountStore: _open,
+    syncCoachFoodPreferences: _syncCoachFoodPreferences,
+  );
   late final tracking = DailyTrackingRepository(openAccountStore: _open);
   late final meals = MealLogRepository(_open('meals'));
   late final kitchen = KitchenRepository(_open('kitchen'));
