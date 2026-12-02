@@ -13,8 +13,8 @@ class DashboardScreen extends StatefulWidget {
     this.onOpenProfile,
     this.onOpenKitchen,
     this.initialDate,
-    this.active =
-        true, //added for reloading the dashboard when the app is selected
+    this.active = true,
+    this.goalsRevision = 0,
   });
   final DashboardRepository repository;
   final VoidCallback? onOpenMealLog;
@@ -22,8 +22,8 @@ class DashboardScreen extends StatefulWidget {
   final VoidCallback? onOpenKitchen;
   final DateTime? initialDate;
   final VoidCallback? onOpenProfile;
-  final bool
-      active; //added for reloading the dashboard when the app is selected
+  final bool active;
+  final int goalsRevision;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -52,10 +52,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.didUpdateWidget(oldWidget);
     final becameActive = widget.active && !oldWidget.active;
     final repositoryChanged = widget.repository != oldWidget.repository;
-    if (becameActive || repositoryChanged) {
+    if (becameActive ||
+        repositoryChanged ||
+        (widget.active && widget.goalsRevision != oldWidget.goalsRevision)) {
       _load();
     }
-  } //didUpdateWidget notices when the parent widget changesand if the dashboard becomes active or the repository changes it reloads the data
+  }
 
   Future<void> _load() async {
     final request = ++_request;
@@ -299,10 +301,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ],
                       _heading(
                         'The bigger picture',
-                        '7 days ending ${_label(_date)}',
+                        summary.week.isEmpty
+                            ? 'No days to show'
+                            : '${_label(summary.week.first.date)} – ${_label(summary.week.last.date)}',
                       ),
                       const SizedBox(height: 12),
-                      _week(summary.week),
+                      _week(summary.week, summary.energy.goal),
                     ],
                     const SizedBox(height: 26),
                     _heading('Keep your day moving', 'Explore your workspace'),
@@ -415,12 +419,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       );
 
-  Widget _week(List<DayActivity> week) {
+  Widget _week(List<DayActivity> week, int? calorieGoal) {
     final max = week.fold<int>(
-      1,
-      (value, day) => (day.calories ?? 0) > value ? day.calories! : value,
+      calorieGoal != null && calorieGoal > 0 ? calorieGoal : 1,
+      (value, day) {
+        final total = (day.calories ?? 0) + day.plannedCalories;
+        return total > value ? total : value;
+      },
     );
     final largeText = MediaQuery.textScalerOf(context).scale(12) > 18;
+    String describe(DayActivity day) =>
+        '${_label(day.date)}, ${day.calories ?? 'unknown'} kcal logged, '
+        '${day.plannedCalories} kcal planned';
     return SummaryCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -429,46 +439,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'Daily calories',
             style: TextStyle(fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 6),
+          if (calorieGoal != null) Text('Daily target · $calorieGoal kcal'),
+          const SizedBox(height: 12),
           if (largeText)
             for (final day in week)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text('${_label(day.date)}: ${day.calories ?? '—'} kcal'),
+                child: Text(describe(day)),
               )
-          else
+          else ...[
+            SizedBox(
+              height: 86,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (calorieGoal != null && calorieGoal > 0)
+                    Align(
+                      alignment: Alignment(0, 1 - 2 * calorieGoal / max),
+                      child: Divider(height: 1, color: AppColors.sage),
+                    ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 for (final day in week)
                   Expanded(
-                    child: Semantics(
-                      label:
-                          '${_label(day.date)}, ${day.calories ?? 'unknown'} calories',
-                      child: ExcludeSemantics(
+                          child: Tooltip(
+                            message: describe(day),
+                            child: Semantics(
+                              label: describe(day),
+                              selected: DateUtils.isSameDay(day.date, _date),
                         child: Column(
+                                mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            SizedBox(
-                              height: 86,
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: Container(
+                                  if (day.plannedCalories > 0)
+                                    Container(
+                                      width: 18,
+                                      height: 85 * day.plannedCalories / max,
+                                      color: AppColors.gold,
+                                    ),
+                                  Container(
                                   width: 18,
                                   height: day.calories == null
-                                      ? 3
-                                      : 86 * day.calories! / max,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(6),
-                                    color: DateUtils.isSameDay(day.date, _date)
-                                        ? AppColors.pine
-                                        : AppColors.pine.withValues(alpha: .18),
+                                        ? 2
+                                        : 85 * day.calories! / max,
+                                    color: AppColors.pine,
+                                  ),
+                                ],
+                              ),
                                   ),
                                 ),
+                        ),
+                    ],
+                  ),
+                ],
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            Text(
-                              [
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                for (final day in week)
+                  Expanded(
+                    child: Text(
+                      const [
                                 'M',
                                 'T',
                                 'W',
@@ -477,23 +510,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 'S',
                                 'S',
                               ][day.date.weekday - 1],
-                              style: const TextStyle(
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
                                 fontSize: 11,
-                                color: AppColors.sage,
-                              ),
-                            ),
-                          ],
-                        ),
+                        color: AppColors.pine,
+                        fontWeight: DateUtils.isSameDay(day.date, _date)
+                            ? FontWeight.bold
+                            : FontWeight.normal,
                       ),
                     ),
                   ),
               ],
             ),
-          const SizedBox(height: 16),
-          const Text(
-            'Every day adds to the picture.',
-            style: TextStyle(color: AppColors.sage, fontSize: 12),
+            const SizedBox(height: 12),
+            const Wrap(
+              spacing: 16,
+              runSpacing: 6,
+              children: [
+                _WeekLegend('Logged', AppColors.pine),
+                _WeekLegend('Planned', AppColors.gold),
+              ],
           ),
+          ],
         ],
       ),
     );
@@ -526,5 +564,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           onTap: onTap,
         ),
+      );
+}
+
+class _WeekLegend extends StatelessWidget {
+  const _WeekLegend(this.label, this.color);
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.square_rounded, size: 12, color: color),
+          const SizedBox(width: 6),
+          Text(label),
+        ],
       );
 }

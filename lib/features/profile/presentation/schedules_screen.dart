@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/meal_log/models/meal_category.dart';
 import 'package:macro_time/features/profile/data/daily_tracking_repository.dart';
@@ -107,13 +108,19 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   Future<void> _importPhoto() async {
+    if (_reading || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
     final source = await _choosePhotoSource(context);
-    if (!mounted || source == null) return;
+    if (!mounted ||
+        source == null ||
+        MealPlanningActivity.isPlanning(context, listen: false)) return;
     final uploadedOn = scheduleDay(DateTime.now());
     setState(() => _reading = true);
     try {
       final result = await widget.photos.import(widget.kind, source);
-      if (!mounted || result == null) return;
+      if (!mounted ||
+          result == null ||
+          MealPlanningActivity.isPlanning(context, listen: false)) return;
       if (result.entries.isEmpty && result.endDates.isEmpty) {
         _message(
             'No clear schedule found. Try a closer photo or add it manually.');
@@ -153,6 +160,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
   @override
   Widget build(BuildContext context) {
     final kind = widget.kind;
+    final planning = MealPlanningActivity.isPlanning(context);
     return Scaffold(
       appBar: AppBar(title: Text(kind.title)),
       body: SafeArea(
@@ -165,10 +173,11 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               label: Text('Add ${kind.entry}'),
             ),
             OutlinedButton.icon(
-              onPressed: _reading ? null : _importPhoto,
+              onPressed: _reading || planning ? null : _importPhoto,
               icon: const Icon(Icons.document_scanner_outlined),
               label: Text(_reading ? 'Reading schedule…' : 'Import photos'),
             ),
+            if (planning) const Text(MealPlanningActivity.scansPaused),
             if (_reading) const LinearProgressIndicator(),
             const SizedBox(height: 16),
             if (kind == ScheduleKind.work) ...[
@@ -662,12 +671,18 @@ class _SchedulePhotoReviewState extends State<_SchedulePhotoReview> {
   bool _reading = false;
 
   Future<void> _addPhotos() async {
+    if (_reading || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
     final source = await _choosePhotoSource(context);
-    if (!mounted || source == null) return;
+    if (!mounted ||
+        source == null ||
+        MealPlanningActivity.isPlanning(context, listen: false)) return;
     setState(() => _reading = true);
     try {
       final result = await widget.photos.import(widget.kind, source);
-      if (!mounted || result == null) return;
+      if (!mounted ||
+          result == null ||
+          MealPlanningActivity.isPlanning(context, listen: false)) return;
       final combined = SchedulePhotoResult.merge([
         SchedulePhotoResult(
           entries: _entries,
@@ -743,10 +758,14 @@ class _SchedulePhotoReviewState extends State<_SchedulePhotoReview> {
                 ),
               const SizedBox(height: 12),
               OutlinedButton.icon(
-                onPressed: _reading ? null : _addPhotos,
+                onPressed: _reading || MealPlanningActivity.isPlanning(context)
+                    ? null
+                    : _addPhotos,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
                 label: Text(_reading ? 'Reading photos…' : 'Add more photos'),
               ),
+              if (MealPlanningActivity.isPlanning(context))
+                const Text(MealPlanningActivity.scansPaused),
               if (_reading) const LinearProgressIndicator(),
               if (_entries.isEmpty)
                 const Text('Add more photos to find schedule entries.'),

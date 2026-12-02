@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/profile/data/food_repository.dart';
 import 'package:macro_time/features/profile/data/open_food_facts_converter.dart';
@@ -174,12 +175,18 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
           IconButton(
             tooltip: 'Scan Barcode',
             icon: const Icon(Icons.camera_alt_outlined),
-            onPressed: searchingBarcode ? null : openBarcodeScanner,
+            onPressed:
+                searchingBarcode || MealPlanningActivity.isPlanning(context)
+                    ? null
+                    : openBarcodeScanner,
           ),
           IconButton(
             tooltip: 'Search Barcode',
             icon: const Icon(Icons.search),
-            onPressed: searchingBarcode ? null : lookupBarcode,
+            onPressed:
+                searchingBarcode || MealPlanningActivity.isPlanning(context)
+                    ? null
+                    : lookupBarcode,
           ),
         ],
       ),
@@ -187,6 +194,7 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
   }
 
   Future<void> openBarcodeScanner() async {
+    if (MealPlanningActivity.isPlanning(context, listen: false)) return;
     String? barcode = await Navigator.push<String>(
       context,
       MaterialPageRoute(
@@ -203,6 +211,7 @@ class _FoodFormScreenState extends State<FoodFormScreen> {
   }
 
   Future<void> lookupBarcode() async {
+    if (MealPlanningActivity.isPlanning(context, listen: false)) return;
     String barcode = barcodeController.text.trim();
 
     if (barcode.isEmpty || !RegExp(r'^[0-9]+$').hasMatch(barcode)) {

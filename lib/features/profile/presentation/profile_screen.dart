@@ -19,12 +19,14 @@ class ProfileScreen extends StatefulWidget {
     this.tracking,
     this.userId = LocalProfileRepository.localUserId,
     this.accountLabel,
+    this.onGoalsSaved,
     this.signOut,
   });
   final LocalProfileRepository? profile;
   final DailyTrackingRepository? tracking;
   final String userId;
   final String? accountLabel;
+  final VoidCallback? onGoalsSaved;
   final Future<void> Function()? signOut;
 
   @override
@@ -70,6 +72,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       ));
       if (saved == true && mounted) {
+        widget.onGoalsSaved?.call();
         setState(
             () => _goals = _repository.getConfirmedNutritionGoals(_userId));
         ScaffoldMessenger.of(context).showSnackBar(

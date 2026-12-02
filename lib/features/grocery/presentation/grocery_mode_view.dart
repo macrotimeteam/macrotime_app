@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:flutter/services.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/grocery/models/grocery_item.dart';
@@ -163,7 +164,9 @@ class _GroceryModeViewState extends State<GroceryModeView> {
   }
 
   Future<void> _scan() async {
-    if (_scanning || _transferring) return;
+    if (_scanning ||
+        _transferring ||
+        MealPlanningActivity.isPlanning(context, listen: false)) return;
     setState(() => _scanning = true);
     try {
       final barcode = await Navigator.of(context).push<String>(
@@ -177,7 +180,9 @@ class _GroceryModeViewState extends State<GroceryModeView> {
                       }.contains(defaultTargetPlatform),
                 )),
       );
-      if (!mounted || barcode == null) return;
+      if (!mounted ||
+          barcode == null ||
+          MealPlanningActivity.isPlanning(context, listen: false)) return;
       FoodRecord? food;
       try {
         food =
@@ -186,7 +191,8 @@ class _GroceryModeViewState extends State<GroceryModeView> {
         // The list remains selectable when the product is unknown or offline.
       }
       final snapshot = await widget.grocery.readSnapshot();
-      if (!mounted) return;
+      if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+        return;
       final items = snapshot.items.where((item) => !item.isPurchased).toList();
       if (items.isEmpty) {
         _showMessage('Your list has no items left to check off.');
@@ -202,7 +208,9 @@ class _GroceryModeViewState extends State<GroceryModeView> {
           inventory: _inventory,
         ),
       );
-      if (!mounted || result == null) return;
+      if (!mounted ||
+          result == null ||
+          MealPlanningActivity.isPlanning(context, listen: false)) return;
       final row = result.item;
       final planGroceries = widget.planGroceries;
       if (result.area case final area?) {
@@ -396,8 +404,10 @@ class _GroceryModeViewState extends State<GroceryModeView> {
           const SizedBox(width: 10),
           Expanded(
             child: OutlinedButton.icon(
-              onPressed:
-                  _scanning || _transferring || snapshot.remainingCount == 0
+                onPressed: _scanning ||
+                        _transferring ||
+                        snapshot.remainingCount == 0 ||
+                        MealPlanningActivity.isPlanning(context)
                       ? null
                       : _scan,
               icon: const Icon(Icons.qr_code_scanner_rounded),
@@ -410,7 +420,13 @@ class _GroceryModeViewState extends State<GroceryModeView> {
               ),
             ),
           ),
-        ]),
+          ],
+        ),
+        if (MealPlanningActivity.isPlanning(context))
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(MealPlanningActivity.scansPaused),
+          ),
         if (snapshot.purchasedCount > 0) ...[
           const SizedBox(height: 10),
           FilledButton.icon(

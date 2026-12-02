@@ -138,6 +138,38 @@ void main() {
     expect(destination.received.single, isNot(same(old)));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  testWidgets('saved plans open chat for an adjustment and save the revision',
+      (tester) async {
+    final h = AdjustmentHarness();
+    addTearDown(h.coach.dispose);
+    final destination = RecordingDestination();
+    h.seed();
+    await tester.pump();
+    await tester.pumpWidget(host(
+      AiCoachScreen(controller: h.coach, reviewedPlanDestination: destination),
+      disable: true,
+    ));
+
+    await tapAction(tester, 'Save Meal Plan');
+    await tester.pumpAndSettle();
+    final original = destination.received.single;
+    expect(find.text('Saved to Meal Log'), findsOneWidget);
+    await tapAction(tester, 'Adjust Saved Plan');
+    expect(tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+        isTrue);
+
+    h.coach.send("I don't like salmon");
+    await tester.pump();
+    h.pending.single.complete(replacementsFor(original));
+    await tester.pumpAndSettle();
+    await tapAction(tester, 'Save Changes');
+    await tester.pumpAndSettle();
+
+    expect(destination.received, hasLength(2));
+    expect(destination.received.last.id, isNot(original.id));
+    expect(find.text('Saved to Meal Log'), findsOneWidget);
+  });
+
   testWidgets(
       'injected save blocks double-dispatch and reports failure without saved claim',
       (tester) async {

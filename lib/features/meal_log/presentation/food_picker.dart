@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/widgets/food_icon.dart';
 import 'package:macro_time/core/widgets/swipe_to_dismiss_keyboard.dart';
@@ -272,18 +273,30 @@ class _FoodPickerState extends State<FoodPicker> {
   }
 
   Future<void> _reviewBarcode(String code) async {
-    if (_reviewingBarcode) return;
+    if (_reviewingBarcode ||
+        MealPlanningActivity.isPlanning(context, listen: false)) return;
     setState(() => _reviewingBarcode = true);
     try {
       FoodRecord? match;
       var lookupFailed = false;
       try {
+        if (widget.findBarcode == null) {
+          try {
+            match = await widget.repository.getFoodByBarcode(code);
+          } catch (_) {
+            // The catalog remains available if the saved foods are offline.
+          }
+        }
+        if (match == null || FoodLogSelection(match).nutrition == null) {
         final raw = await (widget.findBarcode ?? _database.getProduct)(code);
-        match = raw == null ? null : _converter.convertProduct(raw);
+          if (raw != null) match = _converter.convertProduct(raw) ?? match;
+        }
       } catch (_) {
         lookupFailed = true;
       }
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!mounted ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          MealPlanningActivity.isPlanning(context, listen: false)) return;
       if (match != null) {
         final selection = FoodLogSelection(match);
         if (selection.nutrition != null) {
@@ -373,6 +386,7 @@ class _FoodPickerState extends State<FoodPicker> {
                           embeddedOnSelected: _log,
                           onSaveEstimate: _saveDirect,
                           searchSavedFoods: widget.repository.searchFoods,
+                          searchPublicFoods: widget.searchPublicFoods,
                         )
                       : const Center(
                           child: Text(

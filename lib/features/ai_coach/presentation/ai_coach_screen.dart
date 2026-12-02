@@ -8,6 +8,8 @@ import 'package:macro_time/features/ai_coach/widgets/coach_response_text.dart';
 import 'package:macro_time/features/ai_coach/widgets/planning_status.dart';
 import 'package:macro_time/features/ai_coach/widgets/animated_coach_status.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/core/theme/app_fonts.dart';
 import 'package:macro_time/features/ai_coach/models/coach_message.dart';
@@ -164,8 +166,28 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
     }
   }
 
+  void _updatePlanningActivity() {
+    final activity = MealPlanningActivity.controller(context);
+    if (activity == null || activity.value == _coach.blocksScans) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) activity.value = _coach.blocksScans;
+      });
+    } else {
+      activity.value = _coach.blocksScans;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _updatePlanningActivity();
+  }
+
   void _updated() {
     if (!mounted) return;
+    _updatePlanningActivity();
     final plan = _coach.messages.isEmpty ? null : _coach.messages.last.plan;
     final newPlan = plan != null && plan.id != _latestPlan;
     if (newPlan) {
@@ -467,6 +489,11 @@ class _AiCoachScreenState extends State<AiCoachScreen> {
                                       ? message.text
                                       : null,
                                   onMealSelected: _coach.focusMeal,
+                                  saved: message.plan!.id == _coach.savedPlanId,
+                                  isRevision: _coach.revisingSavedPlan,
+                                  onEditSaved: _coach.busy
+                                      ? null
+                                      : _inputFocus.requestFocus,
                                   showActions: message.plan!.id ==
                                           _coach.currentPlan?.id &&
                                       message.plan!.meals.any(

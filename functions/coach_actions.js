@@ -78,7 +78,7 @@ Treat a request for a new draft as generation, distinct from editing current mea
 Use interpret_request unless the application already selected a planning mode and supplied interpreted actions.
 For a connected Meal Log use localMeals and loggedMeals for the selected dates. For saved entry edits, moves or deletes use edit_log, move_log, or delete_log and the exact local IDs; plan edits use draft IDs. Read all logged meals relevant to the request.
 If the user only gave the restaurant name, ask what they ordered before logging or changing their plan. When they reply with their order, retain the restaurant, meal slot, date, and requested plan adjustment from the earlier turn. Log every item they confirm, including sides and drinks when specified. Keep each distinct dish, side, and drink on its own restaurantOrder.items entry. Do not request combined nutrition for a meal with multiple specified items. For restaurant orders, use the restaurantOrder field in interpret_request to specify the exact brand and items. The server will look up published nutrition for each exact item and serving, or estimate it from likely ingredients and portions. When the response says an order is already staged, only plan the remaining meals. Identify estimated nutrition clearly. If the previous Coach reply already logged some items from an order and requested nutrition for the rest, log only the unresolved items on follow-up. Reporting a meal eaten instead of a planned one is a log action, not a recipe rewrite. When also asked to rebalance the day, record both log and generation in the interpretation, log first, then plan the remaining slots.
-For connected Meal Log generation, existing consumed and saved planned rows are fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for logged and saved planned food. Work towards calories, protein, carbs and fat together, aiming close to all four without exceeding each target. If fixed food already exceeds a target, minimize further amounts of that nutrient and fill the other targets as closely as practical. Honor requests to reduce a particular nutrient. When increasing one nutrient on a draft, keep the other daily targets in view and avoid worsening excesses. For a replan around a logged serving correction, update that entry first and use the refreshed remaining goals. Keep the other reported items and their portions. For new meals reuse suitable search results and batch ingredient queries.
+For connected Meal Log generation, existing consumed and saved planned rows are fixed. For a revision, editableSavedPlanEntries correspond to the current plan draft. Edit the current plan and let the user review and save it. Keep consumed and unrelated saved rows fixed. Use requestedPlanDate when supplied. When planning today around existing entries, use currentTime to schedule future meals. Do not add a draft meal to a date and slot already in Meal Log. Use remainingGoalsByDate after accounting for logged and saved planned food. Work towards calories, protein, carbs and fat together, aiming close to all four without exceeding each target. If fixed food already exceeds a target, minimize further amounts of that nutrient and fill the other targets as closely as practical. Honor requests to reduce a particular nutrient. When increasing one nutrient on a draft, keep the other daily targets in view and avoid worsening excesses. For a replan around a logged serving correction, update that entry first and use the refreshed remaining goals. Keep the other reported items and their portions. For new meals reuse suitable search results and batch ingredient queries.
 Use workShifts to schedule new meals and adjust a draft's timing. All times are local. An end earlier than the start
 is on the next day, including break times after midnight. For kind=school, schedule meals outside the class block.
 School blocks include passing gaps of up to 15 minutes between classes on the same date. This applies to every meal
@@ -342,9 +342,24 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     }
     let restaurantLookupMiss = false;
     let nextLocalLog = 0;
+    // A saved row may also be present in the current Coach plan. Revisions
+    // spend that draft once, while a new plan still plans around saved rows.
+    const editableSavedRows = new Map((clearPlan ? [] : current?.plan.meals ?? [])
+      .filter(meal => !meal.loggedEntryId)
+      .map(meal => [`plan-${meal.id}`, meal]));
+    const isEditableSavedRow = row => {
+      const meal = editableSavedRows.get(row.id);
+      return row.planned && meal &&
+        row.date === (meal.date ?? data.currentDate) && row.slot === meal.slot;
+    };
+    const fixedSchedule = () => (local?.scheduled() ?? []).filter(row => !isEditableSavedRow(row));
+    const alreadyConsumed = meal => Boolean(meal.loggedEntryId || local?.consumed().some(row =>
+      row.id === `plan-${meal.id}` && row.date === (meal.date ?? data.currentDate) && row.slot === meal.slot));
     const budgetByDate = () => {
-      const rows = local.scheduled();
-      return Object.fromEntries([...new Set([data.currentDate, ...rows.map(row => row.date)])].map(day => {
+      const rows = fixedSchedule();
+      const days = new Set([data.currentDate, ...rows.map(row => row.date),
+        ...[...editableSavedRows.values()].map(meal => meal.date ?? data.currentDate)]);
+      return Object.fromEntries([...days].map(day => {
         const scheduled = rows.filter(row => row.date === day);
         const used = totals(scheduled);
         return [day, { scheduled: used, remaining: Object.fromEntries(macros.map(key => [key, Math.max(0, goals[key] - used[key])])),
@@ -365,7 +380,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       ...interpretation.actions.filter(action => action.kind === "nutrition" &&
         action.direction === "decrease").map(action => action.nutrient)]);
     function budgetCheck(draft, { baseline = null, preserveExcess = false, reduced = reducedNutrients() } = {}) {
-      const scheduled = local?.scheduled() ?? [];
+      const scheduled = fixedSchedule();
       const days = [...new Set(draft.filter(meal => !meal.loggedEntryId).map(onDate))];
       return days.map(date => {
         const fixed = scheduled.filter(meal => meal.date === date);
@@ -396,7 +411,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     }
     function fitDraft(meals, options) {
       const { reduced, canAdjust, stockId, stockRemaining = new Map() } = options;
-      const updates = new Map(), scheduled = local.scheduled();
+      const updates = new Map(), scheduled = fixedSchedule();
       for (const day of budgetCheck(meals, { reduced })) {
         const fixed = scheduled.filter(row => row.date === day.date);
         const draft = availableDraft(meals, fixed, day.date);
@@ -448,7 +463,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       }
     }
     function proteinTotals(candidate, day) {
-      const fixed = local?.scheduled().filter(row => row.date === day) ??
+      const fixed = local ? fixedSchedule().filter(row => row.date === day) :
         (current?.plan.meals ?? []).filter(meal => meal.loggedEntryId && onDate(meal) === day);
       const occupied = new Set(fixed.map(meal => meal.slot));
       const drafts = (candidate?.meals ?? []).filter(meal =>
@@ -504,7 +519,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       keys(raw, [...identity, ...Object.keys(recipe)], [...identity, ...recipeFields]);
       const instructions = list(raw.instructions, 20).map(step => text(step, 1000));
       checkCookingEquipment(kitchenEquipment, instructions, raw.equipment);
-      if (original?.loggedEntryId) throw Error("already logged; edit the actual Meal Log entry instead");
+      if (original && alreadyConsumed(original)) throw Error("already logged; edit the actual Meal Log entry instead");
       const ingredients = [], basis = [];
       for (const item of list(raw.ingredients, 32)) {
         keys(item, data.planningMode === "kitchen" && !original ? ["fdcId", "grams", "kitchenItemId", "displayName"] : ["fdcId", "grams", "displayName"],
@@ -538,7 +553,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     async function originalNutrition(id, references = []) {
       if (grounded.has(id)) return grounded.get(id);
       const original = current?.plan.meals.find(m => m.id === id);
-      if (!original || original.loggedEntryId || !Array.isArray(references) || references.length > 32) throw Error("unknown/duplicate meal");
+      if (!original || alreadyConsumed(original) || !Array.isArray(references) || references.length > 32) throw Error("unknown/duplicate meal");
       const bindings = new Map();
       for (const ref of references) {
         keys(ref, ["ingredientIndex", "fdcId"]);
@@ -725,10 +740,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (!meal || ids.has(update.mealId)) throw Error("unknown/duplicate meal");
           const exactTimeRequested = interpretation.actions.some(action =>
             action.kind === "schedule" && action.time === update.time && action.mealIds.includes(meal.id));
-          if (!meal.loggedEntryId) {
-            const conflict = workConflict(meal.date ?? data.currentDate, update.time, meal.slot);
-            if (conflict && (!exactTimeRequested || conflict.shift.kind === "school")) return conflict;
-          }
+          if (alreadyConsumed(meal)) throw Error("already logged; edit the actual Meal Log entry instead");
+          const conflict = workConflict(meal.date ?? data.currentDate, update.time, meal.slot);
+          if (conflict && (!exactTimeRequested || conflict.shift.kind === "school")) return conflict;
           ids.add(update.mealId);
         }
         plan = { ...plan, meals: plan.meals.map(m => ids.has(m.id) ? { ...m, time: updates.find(u => u.mealId === m.id).time } : m) };
@@ -743,7 +757,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         for (const update of updates) {
           keys(update, ["mealId", "instructions", "equipment"], ["mealId", "instructions"]);
           const meal = plan.meals.find(meal => meal.id === update.mealId);
-          if (!meal || meal.source || replacements.has(meal.id)) throw Error("unknown/duplicate meal");
+          if (!meal || meal.source || alreadyConsumed(meal) || replacements.has(meal.id)) throw Error("unknown/duplicate meal");
           const instructions = list(update.instructions, 20).map(step => text(step, 1000));
           checkCookingEquipment(kitchenEquipment, instructions, update.equipment);
           rejectFood(instructions);
@@ -807,7 +821,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         if (new Set(ids).size !== ids.length) throw Error("unknown/duplicate meal");
         for (const id of ids) {
           const meal = plan.meals.find(m => m.id === id);
-          if (!meal) throw Error("unknown/duplicate meal");
+          if (!meal || alreadyConsumed(meal)) throw Error("unknown/duplicate meal");
           const basis = [];
           for (const item of meal.ingredients) {
             if (!item.fdcId || item.unit !== "g") throw Error("search for the actual food first");
@@ -866,7 +880,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         const meals = [];
         for (const [i, raw] of requestedMeals.entries()) meals.push({ ...await makeRecipe(raw), id: `${data.requestId}-${i}` });
         const consumed = local?.consumed() ?? [];
-        const scheduled = local?.scheduled() ?? [];
+        const scheduled = fixedSchedule();
         if (data.planningMode && planDay && meals.some(meal => meal.date !== planDay)) {
           return { error: "Plan meals only for the requested date.", requestedPlanDate: planDay };
         }
@@ -1038,7 +1052,9 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       ...(workSchedule.length ? { workShifts: workSchedule.map(({ shift }) => shift) } : {}),
       ...(proteinBudget ? { proteinBudget: proteinContext() } : {}),
       ...(kitchenEquipment ? { kitchenEquipment } : {}),
-      ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(), interpretedActions: interpretation?.actions } : {}) } }) });
+      ...(local ? { localMeals: local.list(), loggedMeals: local.consumed(), remainingGoalsByDate: budgetByDate(),
+        editableSavedPlanEntries: local.list().filter(isEditableSavedRow).map(row => row.id),
+        interpretedActions: interpretation?.actions } : {}) } }) });
     const restaurantOrderTools = tools.filter(tool =>
       tool.name !== "search_restaurant_foods" && !tool.name.startsWith("log_"));
     for (let round = 0; round < 12; round++) {

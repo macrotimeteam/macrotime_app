@@ -29,6 +29,7 @@ const { readGeminiStream } = require("./coach_stream");
 const foodProfileSetup = require("./food_profile_setup");
 const groceryPlanner = require("./grocery_planner_callable");
 const { readSchedulePhoto } = require("./schedule_photo");
+const { productPhotoInstruction, readProductPhoto } = require("./product_photo");
 
 initializeApp();
 
@@ -154,6 +155,7 @@ exports.analyzeMealLogPhoto = onCall(
       if (typeof value === "string") evidence[key] = value.trim().slice(0, limit);
     }
 
+    const recognizeProducts = request.data?.recognizeProducts === true;
     const text = await callGemini({
       systemInstruction: "Identify the dominant edible item and estimate the nutrition of " +
         "its pictured or specified portion. A single raw fruit with intact skin and a stem " +
@@ -163,7 +165,8 @@ exports.analyzeMealLogPhoto = onCall(
         "For labeled drinks, use the ordered size unless the user says otherwise. Report an " +
         "approximate portion. If the identity is ambiguous, return confidence uncertain. " +
         "Return JSON with confidence (high or uncertain), name, portion, calories (kcal), " +
-        "protein, carbs, and fat (grams), all per the reported portion.",
+        "protein, carbs, and fat (grams), all per the reported portion." +
+        (recognizeProducts ? " " + productPhotoInstruction : ""),
       parts: [
         { text: JSON.stringify(evidence) },
         { inline_data: { mime_type: image.mimeType, data: image.data } },
@@ -171,6 +174,9 @@ exports.analyzeMealLogPhoto = onCall(
       jsonResponse: true,
     });
     const parsed = parseJsonObject(text);
+    if (recognizeProducts && parsed.kind === "product") {
+      return readProductPhoto(parsed) ?? { confidence: "uncertain" };
+    }
     const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
     const portion = typeof parsed.portion === "string" ? parsed.portion.trim() : "";
     const { calories, protein, carbs, fat } = parsed;

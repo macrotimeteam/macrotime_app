@@ -41,6 +41,7 @@ function backend(response, { timeout = false, limited = false, usage, toolStore 
     "./food_profile_setup": require("./food_profile_setup"),
     "./grocery_planner_callable": require("./grocery_planner_callable"),
     "./schedule_photo": require("./schedule_photo"),
+    "./product_photo": require("./product_photo"),
     "./meal_plan_preview": require("./meal_plan_preview"),
     "./meal_plan_adjust": require("./meal_plan_adjust"),
     "./coach_plan_jobs": require("./coach_plan_jobs"),
@@ -511,4 +512,15 @@ test("Meal Log Gemini photo requires app attestation and rejects uncertain estim
   assert.match(api.requests[0].systemInstruction.parts[0].text, /single raw fruit/);
   assert.equal(api.requests[0].contents[0].parts[1].inline_data.mime_type, "image/jpeg");
   assert.deepEqual(api.writes, ["ai_usage/meal_log_guest_pool", "ai_usage/meal_log_guest_pool"]);
+});
+
+test("Meal Log photo identifies a package without fabricating nutrition", async () => {
+  const response = { kind: "product", confidence: "high", name: "Vanilla yogurt", brand: "Example" };
+  const api = backend({ status: 200, ok: true, json: async () => ({
+    candidates: [{ content: { parts: [{ text: JSON.stringify(response) }] } }],
+  }) });
+  const request = { app: { appId: "macrotime-ios" },
+    data: { imageBase64: "/9j/AA==", recognizeProducts: true } };
+  assert.deepEqual(await api.mealLogPhoto(request), response);
+  assert.match(api.requests[0].systemInstruction.parts[0].text, /identifiable packaged food/);
 });

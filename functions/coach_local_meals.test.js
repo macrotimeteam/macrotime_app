@@ -519,3 +519,28 @@ test("Coach reports the exact overage when it cannot verify a protein plan under
   assert.match(output.message, /140.8 g of protein and 2,281 calories, 81 over/);
   assert.match(output.message, /couldn’t verify a better version/);
 });
+
+test("revising a saved plan budgets its draft once and keeps unrelated meals fixed", async () => {
+  const correction = "Move lunch to 1:15 PM";
+  const api = harness([
+    interpret({ kind: "schedule", mealIds: [recipe.id], time: "13:15" }),
+    call("set_meal_times", { updates: [{ mealId: recipe.id, time: "13:15" }] }),
+    finish,
+  ]);
+  const result = await api.run({
+    message: correction,
+    current: { versionId: "saved-plan", plan: { schemaVersion: 1, meals: [recipe] } },
+    localMeals: [
+      row("plan-draft-lunch", { slot: "lunch", planned: true }),
+      row("unrelated-plan", { slot: "dinner", planned: true }),
+      row("eaten-breakfast"),
+    ],
+  });
+  const context = JSON.parse(api.modelCalls[0].contents.at(-1).parts.at(-1).text).applicationContext;
+  assert.deepEqual(context.editableSavedPlanEntries, ["plan-draft-lunch"]);
+  assert.deepEqual(context.remainingGoalsByDate[day].occupiedSlots, ["dinner", "breakfast"]);
+  assert.equal(context.remainingGoalsByDate[day].remaining.calories, 1400);
+  assert.equal(result.plan.meals[0].id, recipe.id);
+  assert.equal(result.plan.meals[0].time, "13:15");
+  assert.deepEqual(result.localChanges, { upserts: [], deletes: [] });
+});

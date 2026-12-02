@@ -77,6 +77,13 @@ class CoachController extends ChangeNotifier {
   bool get historyReady => _historyReady;
   String? get activeChatId => _activeChatId;
   String? get savedPlanId => _savedPlanId;
+  bool get revisingSavedPlan {
+    final saved = _recentPlans.where((plan) => plan.id == _savedPlanId).firstOrNull;
+    if (saved == null || _currentPlan == null) return false;
+    return _currentPlan!.meals.any((meal) =>
+        meal.loggedEntryId == null &&
+        saved.meals.any((original) => original.id == meal.id));
+  }
   List<CoachChat> get chats => _chats.values.toList()
     ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
@@ -464,6 +471,14 @@ class CoachController extends ChangeNotifier {
   MealPlanPreview? _currentPlan;
   MealPlanPreview? get currentPlan => _currentPlan;
   bool get activePlanEditing => _currentPlan != null;
+
+  void _rememberCurrentPlan() {
+    final previous = _currentPlan;
+    if (previous == null) return;
+    _recentPlans.add(previous);
+    if (_recentPlans.length > 3) _recentPlans.removeAt(0);
+  }
+
   // Snapshot for the entire logical request, including automatic/manual retry.
   MealPlanPreview? _adjustmentBase;
   PendingMealPlanAdjustment? _pendingAdjustment;
@@ -479,6 +494,10 @@ class CoachController extends ChangeNotifier {
   String? _planId;
   bool _planning = false;
   bool get planning => busy && _planning;
+  bool get blocksScans =>
+      planning ||
+      backgroundPlanning ||
+      (busy && progressKind != CoachProgressKind.conversation);
   int get planningRecovery => _planningRecovery;
   int _planningRecovery = 0;
   final Duration planAttemptTimeout, planTimeout;
@@ -865,10 +884,7 @@ class CoachController extends ChangeNotifier {
     }
     final hadPlan = _currentPlan != null;
     if (result.planChanged) {
-      if (_currentPlan != null) {
-        _recentPlans.add(_currentPlan!);
-        if (_recentPlans.length > 3) _recentPlans.removeAt(0);
-      }
+      _rememberCurrentPlan();
       // Supersede the cards, retaining their completed action explanation as
       // conversation context for subsequent references and follow-ups.
       final previousIndex = _messages
@@ -1107,6 +1123,7 @@ class CoachController extends ChangeNotifier {
       try {
         final plan = await _runPlanAttempt();
         if (!_active(request)) return;
+        _rememberCurrentPlan();
         _currentPlan = plan;
         _pendingAdjustment = null;
         // The plan is a working document: supersede only the old card message.

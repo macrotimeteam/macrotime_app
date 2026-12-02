@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:macro_time/features/ai_coach/presentation/ai_coach_screen.dart';
 import 'package:macro_time/features/ai_coach/presentation/coach_controller.dart';
@@ -98,14 +99,19 @@ void main() {
     addTearDown(coach.dispose);
     addTearDown(plans.jobs.close);
 
-    Widget screen(bool active) =>
-        host(AiCoachScreen(controller: coach, active: active), disable: true);
+    final planning = ValueNotifier(false);
+    addTearDown(planning.dispose);
+    Widget screen(bool active) => MealPlanningActivity(
+        planning: planning,
+        child: host(AiCoachScreen(controller: coach, active: active),
+            disable: true));
     await tester.pumpWidget(screen(true));
     expect(coach.send('Plan my meals today'), isTrue);
     await tester.pump();
     await tester.tap(find.text('Plan Freely'));
     await tester.pump();
     expect(h.payloads, isEmpty);
+    expect(planning.value, isTrue);
     final request = plans.requests.single;
     expect(request['planningMode'], 'free');
     await tester.pump();
@@ -123,6 +129,7 @@ void main() {
         result: response(request, plan: toolPlan())));
     await tester.pump();
     expect(coach.busy, isFalse);
+    expect(planning.value, isFalse);
     expect(coach.currentPlan?.id, request['requestId']);
     await tester.pumpWidget(screen(true));
     await tester.pump();

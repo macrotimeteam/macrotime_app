@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -22,7 +23,7 @@ class BarcodeScannerScreen extends StatelessWidget {
   }
 }
 
-class BarcodeCamera extends StatefulWidget {
+class BarcodeCamera extends StatelessWidget {
   const BarcodeCamera({
     super.key,
     required this.onBarcode,
@@ -35,10 +36,41 @@ class BarcodeCamera extends StatefulWidget {
   final Widget? toolbar;
 
   @override
-  State<BarcodeCamera> createState() => _BarcodeCameraState();
+  Widget build(BuildContext context) {
+    if (MealPlanningActivity.isPlanning(context)) {
+      return Column(
+        children: [
+          if (toolbar != null) toolbar!,
+          const Expanded(
+            child: Center(child: Text(MealPlanningActivity.scansPaused)),
+          ),
+        ],
+      );
+    }
+    return _ActiveBarcodeCamera(
+      onBarcode: onBarcode,
+      useCamera: useCamera,
+      toolbar: toolbar,
+    );
+  }
 }
 
-class _BarcodeCameraState extends State<BarcodeCamera> {
+class _ActiveBarcodeCamera extends StatefulWidget {
+  const _ActiveBarcodeCamera({
+    required this.onBarcode,
+    required this.useCamera,
+    this.toolbar,
+  });
+
+  final ValueChanged<String> onBarcode;
+  final bool useCamera;
+  final Widget? toolbar;
+
+  @override
+  State<_ActiveBarcodeCamera> createState() => _BarcodeCameraState();
+}
+
+class _BarcodeCameraState extends State<_ActiveBarcodeCamera> {
   final _camera = MobileScannerController(
     detectionSpeed: DetectionSpeed.noDuplicates,
     formats: [
@@ -52,7 +84,8 @@ class _BarcodeCameraState extends State<BarcodeCamera> {
   bool _enteringCode = false;
 
   void _report(String code) {
-    if (_reported) return;
+    if (!mounted || _reported || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
     _reported = true;
     widget.onBarcode(code);
   }

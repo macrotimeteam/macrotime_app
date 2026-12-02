@@ -38,6 +38,7 @@ class _HomeShellState extends State<HomeShell> {
   late final _localCoachMeals =
       CoachMealLog(planGroceries: _localPlanGroceries);
   int _selectedIndex = 0;
+  int _goalsRevision = 0;
   AccountData? _dashboardAccount;
   LiveDashboardRepository? _dashboardRepository;
 
@@ -104,6 +105,7 @@ class _HomeShellState extends State<HomeShell> {
           DashboardScreen(
             key: ValueKey(account?.uid),
             repository: _dashboardFor(account),
+            goalsRevision: _goalsRevision,
             active: _selectedIndex == 0,
             onOpenMealLog: () => setState(() => _selectedIndex = 2),
             onOpenCoach: _openCoach,
@@ -139,6 +141,7 @@ class _HomeShellState extends State<HomeShell> {
                   searchFoodDatabase(query, savedFoods: account?.foods)),
           ProfileScreen(
             profile: account?.profile,
+            onGoalsSaved: () => setState(() => _goalsRevision++),
             tracking: account?.tracking,
             userId: userId,
             accountLabel: widget.accountLabel,

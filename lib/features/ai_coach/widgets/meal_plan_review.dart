@@ -13,6 +13,9 @@ class MealPlanReview extends StatefulWidget {
       required this.plan,
       this.showActions = false,
       this.onSave,
+      this.saved = false,
+      this.isRevision = false,
+      this.onEditSaved,
       this.additionalLoggedMeals = const [],
       this.summary,
       this.onMealSelected});
@@ -22,6 +25,8 @@ class MealPlanReview extends StatefulWidget {
   final List<MealPreview> additionalLoggedMeals;
   final bool showActions;
   final VoidCallback? onSave;
+  final bool saved, isRevision;
+  final VoidCallback? onEditSaved;
   @override
   State<MealPlanReview> createState() => _MealPlanReviewState();
 }
@@ -156,10 +161,13 @@ class _MealPlanReviewState extends State<MealPlanReview>
               CoachResponseText(widget.summary!),
               const SizedBox(height: 12),
             ],
-            const Text('Your meal preview', style: AppFonts.sectionHeading),
-            Text(widget.summary == null
-                ? 'Estimated nutrition · Review only, nothing saved'
-                : 'Estimated nutrition · Review this draft before using it'),
+            Text(widget.saved ? 'Saved meal plan' : 'Your meal preview',
+                style: AppFonts.sectionHeading),
+            Text(widget.saved
+                ? 'Saved to Meal Log'
+                : widget.summary == null
+                    ? 'Estimated nutrition · Review only, nothing saved'
+                    : 'Estimated nutrition · Review this draft before using it'),
             const SizedBox(height: 8),
             Text(
                 plan.temporaryGoals
@@ -213,13 +221,22 @@ class _MealPlanReviewState extends State<MealPlanReview>
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      FilledButton(
-                          onPressed: widget.onSave,
-                          child: const Text('Save Meal Plan')),
-                      const SizedBox(height: 8),
-                      Text('Adjust this plan anytime using the chat.',
-                          style: AppFonts.body
-                              .copyWith(fontSize: 12, color: AppColors.sage)),
+                      if (widget.saved)
+                        OutlinedButton(
+                            onPressed: widget.onEditSaved,
+                            child: const Text('Adjust Saved Plan'))
+                      else
+                        FilledButton(
+                            onPressed: widget.onSave,
+                            child: Text(widget.isRevision
+                                ? 'Save Changes'
+                                : 'Save Meal Plan')),
+                      if (!widget.saved) ...[
+                        const SizedBox(height: 8),
+                        Text('Adjust this plan anytime using the chat.',
+                            style: AppFonts.body
+                                .copyWith(fontSize: 12, color: AppColors.sage)),
+                      ],
                     ]),
               ),
           ],

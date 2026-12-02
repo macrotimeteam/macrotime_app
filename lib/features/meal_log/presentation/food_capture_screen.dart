@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/core/theme/app_colors.dart';
 import 'package:macro_time/features/meal_log/presentation/food_photo_camera.dart';
@@ -13,6 +14,7 @@ class FoodCaptureScreen extends StatefulWidget {
   const FoodCaptureScreen({
     super.key,
     this.barcode,
+    this.productName,
     this.package = false,
     this.embeddedOnSelected,
     this.modeControl,
@@ -25,6 +27,7 @@ class FoodCaptureScreen extends StatefulWidget {
   });
 
   final String? barcode;
+  final String? productName;
   final FoodRecord? barcodeMatch;
   final bool barcodeLookupFailed;
   final Future<void> Function(FoodLogSelection)? onSaveEstimate;
@@ -47,6 +50,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   PhotoEvidence? _front;
   PhotoEvidence? _label;
   PhotoEvidence? _meal;
+  PhotoProductIdentity? _product;
   FoodRecord? get _barcodeMatch => widget.barcodeMatch;
   FoodLogSelection? _estimatedMeal;
   List<FoodRecord> _matches = [];
@@ -63,8 +67,12 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   @override
   void initState() {
     super.initState();
-    _packageCamera = widget.package && widget.barcode == null;
-    if (widget.barcode != null) {
+    _packageCamera = widget.productName != null ||
+        (widget.package && widget.barcode == null);
+    if (widget.productName case final name?) {
+      _description.text = name;
+      _shootFront = false;
+    } else if (widget.barcode != null) {
       final match = _barcodeMatch;
       _description.text = match?.name ?? '';
       _message = match != null
@@ -76,7 +84,8 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   }
 
   Future<void> _run(Future<void> Function() action, String failure) async {
-    if (_busy) return;
+    if (_busy || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
     setState(() {
       _busy = true;
       _message = null;
@@ -97,17 +106,24 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
       _run(() async {
         final evidence = image == null
             ? await _photos.capture(
-                classify: !_isPackage, source: ImageSource.gallery)
-            : await _photos.inspect(image, classify: !_isPackage);
-        if (!mounted || evidence == null) return;
+                classify: !_isPackage || front,
+                source: ImageSource.gallery,
+              )
+            : await _photos.inspect(image, classify: !_isPackage || front);
+        if (!mounted ||
+            evidence == null ||
+            MealPlanningActivity.isPlanning(context, listen: false)) return;
         if (!_isPackage) {
           _meal = evidence;
+          _product = null;
+          _matches = [];
           _describe = true;
           _estimatedMeal = null;
         } else if (front) {
           _front = evidence;
           _shootFront = false;
-          _packageCamera = _label == null;
+          _packageCamera = false;
+          _product = null;
           _matches = [];
           if (evidence.productQuery.isNotEmpty && _barcodeMatch == null) {
             _description.text = evidence.productQuery;
@@ -141,24 +157,78 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
         )));
   }
 
-  Future<void> _searchOnline() => _run(() async {
-        final results = await _database.searchProducts(_description.text);
-        if (!mounted) return;
-        final matches = <FoodRecord>[];
-        for (final product in results) {
-          try {
-            final food = _converter.convertProduct(product);
-            if (food != null && _complete(food)) matches.add(food);
-          } on ArgumentError {
-            // Skip invalid catalog records without hiding other results.
-          }
+  Future<void> _searchOnline() => _run(
+        () => _findProductCandidates(_description.text),
+        'Online lookup is unavailable. Try again or photograph the label.',
+      );
+
+  Future<void> _findProductCandidates(String query) async {
+    final results =
+        await (widget.searchPublicFoods ?? _database.searchProducts)(query);
+    if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
+    final matches = <FoodRecord>[];
+    for (final product in results) {
+      try {
+        final food = _converter.convertProduct(product);
+        if (food != null && _complete(food)) matches.add(food);
+      } on ArgumentError {
+        // Skip invalid catalog records without hiding other results.
+      }
+    }
+    _matches = matches;
+    if (matches.isEmpty) {
+      _message =
+          'No usable match found. Try the exact name and brand or photograph the nutrition label.';
+    }
+  }
+
+  Future<void> _lookupDetectedProduct(PhotoProductIdentity product) async {
+    if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
+    _product = product;
+    _matches = [];
+    _description.text = product.query;
+    if (product.barcode case final code?) {
+      try {
+        final raw = await _database.getProduct(code);
+        final food = raw == null ? null : _converter.convertProduct(raw);
+        if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+          return;
+        if (food != null && _complete(food)) {
+          _matches = [food];
+          return;
         }
-        _matches = matches;
-        if (matches.isEmpty) {
-          _message =
-              'No usable match found. Try the exact name and brand or photograph the nutrition label.';
+      } catch (_) {
+        // A product name can still be searched when barcode lookup fails.
+      }
+    }
+    if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+      return;
+    await _findProductCandidates(product.query);
+  }
+
+  Future<void> _identifyPackage() => _run(() async {
+        final product = await _photos.identifyProduct(_front!);
+        if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+          return;
+        if (product == null) {
+          await _findProductCandidates(_description.text);
+        } else {
+          await _lookupDetectedProduct(product);
         }
-      }, 'Online lookup is unavailable. Try again or photograph the label.');
+      }, 'Could not identify this product. Try a clearer photo or search by name.');
+
+  FoodLogSelection? get _photoLabel {
+    final product = _product;
+    final photo = _meal;
+    if (product == null || photo == null) return null;
+    return readNutritionLabel(
+      lines: photo.lines,
+      name: product.query,
+      barcode: product.barcode,
+    );
+  }
 
   void _reviewLabel() {
     final selection = readNutritionLabel(
@@ -201,7 +271,19 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     final description = _description.text.trim();
     FoodLogSelection? selection;
     try {
-      selection = await _photos.estimate(meal, description);
+      final analysis = await _photos.analyze(meal, description);
+      if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
+        return;
+      if (analysis.product case final product?) {
+        try {
+          await _lookupDetectedProduct(product);
+        } catch (_) {
+          _message =
+              'Could not look up this product. Try again or scan its label.';
+        }
+        return;
+      }
+      selection = analysis.estimate;
     } catch (_) {
       // A database estimate is still possible if the on-device model is unavailable.
     }
@@ -209,7 +291,9 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
     selection ??= await referencePhotoEstimate(meal, description);
     if (!mounted) return;
     selection ??= await _estimateFromMatches(meal, description);
-    if (!mounted || selection == null) return;
+    if (!mounted ||
+        selection == null ||
+        MealPlanningActivity.isPlanning(context, listen: false)) return;
     _estimatedMeal = selection;
     await _saveEstimate();
   }
@@ -315,6 +399,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   }
 
   Future<void> _select(FoodLogSelection selection) async {
+    if (MealPlanningActivity.isPlanning(context, listen: false)) return;
     final onSelected = widget.embeddedOnSelected;
     if (onSelected != null) {
       await onSelected(selection);
@@ -326,19 +411,29 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   @override
   Widget build(BuildContext context) {
     final match = _barcodeMatch;
-    final content = _isPackage
-        ? _canReadPhotos && _packageCamera
-            ? _packagePreview()
-            : _packageContent(match)
-        : _describe
-            ? _mealContent()
-            : _mealPreview();
+    final planning = MealPlanningActivity.isPlanning(context);
+    final Widget content;
+    if (planning) {
+      content = const Center(
+        child: Padding(
+          padding: EdgeInsets.all(20),
+          child: Text(MealPlanningActivity.scansPaused,
+              textAlign: TextAlign.center),
+        ),
+      );
+    } else if (_isPackage) {
+      content = _canReadPhotos && _packageCamera
+          ? _packagePreview()
+          : _packageContent(match);
+    } else {
+      content = _describe ? _mealContent() : _mealPreview();
+    }
     if (widget.embeddedOnSelected != null) return content;
     return Scaffold(
       backgroundColor: AppColors.ivory,
       appBar: AppBar(
         backgroundColor: AppColors.ivory,
-        title: Text(_isPackage ? 'Review package' : 'Meal photo'),
+        title: Text(_isPackage ? 'Review package' : 'Food photo'),
       ),
       body: SafeArea(child: content),
     );
@@ -412,22 +507,37 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
           onPressed: _busy ? null : _searchOnline,
           child: const Text('Find product in Open Food Facts'),
         ),
-        for (final food in _matches)
-          Card(
-            color: Colors.white,
-            child: ListTile(
-              title: Text(food.name),
-              subtitle: Text([
-                if (food.brand != null) food.brand!,
-                '${food.calories!.round()} kcal · ${food.servingSize} ${food.servingUnit}',
-              ].join(' · ')),
-              onTap: _busy ? null : () => _selectMatch(food, barcode: false),
-              trailing: const Icon(Icons.chevron_right),
-            ),
+        if (_front?.cloudPhoto != null)
+          TextButton.icon(
+            onPressed: _busy ? null : _identifyPackage,
+            icon: const Icon(Icons.auto_awesome_outlined),
+            label: const Text('Identify with Gemini'),
           ),
+        ..._productCards(),
         if (_message != null) _status(),
       ],
     );
+  }
+
+  Iterable<Widget> _productCards() sync* {
+    final barcode = _product?.barcode;
+    for (final food in _matches.take(8)) {
+      yield Card(
+        color: Colors.white,
+        child: ListTile(
+          title: Text(food.name),
+          subtitle: Text([
+            if (food.brand != null) food.brand!,
+            '${food.calories!.round()} kcal · ${food.servingSize} ${food.servingUnit}',
+          ].join(' · ')),
+          onTap: _busy
+              ? null
+              : () => _selectMatch(food,
+                  barcode: barcode != null && food.barcode == barcode),
+          trailing: const Icon(Icons.chevron_right),
+        ),
+      );
+    }
   }
 
   void _openPackageCamera({required bool front}) {
@@ -513,7 +623,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
 
   Widget _mealPreview() => FoodPhotoCamera(
         toolbar: _describeToggle(),
-        prompt: 'Capture the meal',
+        prompt: 'Capture food or a package',
         busy: _busy,
         onPhoto: (photo) => _takePhoto(image: photo),
         onGallery: _takePhoto,
@@ -543,10 +653,11 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               Align(alignment: Alignment.centerLeft, child: _describeToggle()),
               const SizedBox(height: 16),
               if (_busy) const LinearProgressIndicator(),
-              Text('Meal photo', style: Theme.of(context).textTheme.titleLarge),
+              Text('Food photo', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 6),
               const Text(
-                  'Analyze photo can send the image and details to Google Gemini for an estimate. You can edit the entry in Meal Log.'),
+                'Analyze a meal or package with Gemini. Confirm a product match before adding it.',
+              ),
               const SizedBox(height: 12),
               Row(
                 spacing: 8,
@@ -575,15 +686,19 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 controller: _description,
                 enabled: !_busy,
                 onChanged: (_) {
-                  if (_estimatedMeal != null || _message != null) {
+                  if (_estimatedMeal != null ||
+                      _product != null ||
+                      _message != null) {
                     setState(() {
                       _estimatedMeal = null;
+                      _product = null;
+                      _matches = [];
                       _message = null;
                     });
                   }
                 },
                 decoration: const InputDecoration(
-                  labelText: 'Meal, restaurant or portion',
+                  labelText: 'Food, brand, restaurant or portion',
                   hintText: 'Optional details',
                   filled: true,
                   fillColor: Colors.white,
@@ -592,6 +707,38 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
                 maxLines: 3,
                 maxLength: 200,
               ),
+              if (_product case final product?) ...[
+                Text(
+                  product.query,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (_matches.isNotEmpty)
+                  const Text('Confirm the brand, variant, and serving.'),
+                ..._productCards(),
+                if (_photoLabel case final selection?)
+                  TextButton(
+                    onPressed: _busy ? null : () => _select(selection),
+                    child: const Text('Review nutrition from photo'),
+                  ),
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          final result = await Navigator.of(context)
+                              .push<FoodLogSelection>(
+                            MaterialPageRoute(
+                              builder: (_) => FoodCaptureScreen(
+                                barcode: product.barcode,
+                                package: true,
+                                productName: product.query,
+                              ),
+                            ),
+                          );
+                          if (mounted && result != null) await _select(result);
+                        },
+                  child: const Text('Scan Nutrition Facts'),
+                ),
+              ],
               if (_message != null) _status(),
             ],
           ),

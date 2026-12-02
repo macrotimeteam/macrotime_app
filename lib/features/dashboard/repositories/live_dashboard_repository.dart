@@ -20,60 +20,74 @@ class LiveDashboardRepository implements DashboardRepository {
 
   static const _calculator = NutritionCalculator();
 
-  @override//replacing the method  in child class is replaced w the same name this beign fro DashboardRepository
+  @override
   Future<DashboardSummary> load(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
-    final dates = List.generate(7, (index) => DateTime(day.year, day.month, day.day - 6 + index));
+    final monday = day.day - day.weekday + DateTime.monday;
+    final dates = List.generate(
+      7,
+      (index) => DateTime(day.year, day.month, monday + index),
+    );
     final meals = await openMeals();
     final entries = await meals.loadForDates(dates);
-    final goal = await profile.getConfirmedNutritionGoals(userId); //
+    final goal = await profile.getConfirmedNutritionGoals(userId);
+    final planned = entries.where((entry) => entry.planned).toList();
     final consumed = entries.where((entry) => !entry.planned).toList();
     final totals = _calculator.forDay(day, consumed).totals;
-
-    final todaysEntries = entries.where((entry) => entry.date == day).toList();
-    todaysEntries.sort((a, b) {
+    final projected = planned.any((entry) => entry.date == day)
+        ? _calculator.forDay(day, planned).totals
+        : null;
+    final todaysEntries = entries.where((entry) => entry.date == day).toList()
+      ..sort((a, b) {
         final aMinutes = (a.hour ?? 24) * 60 + (a.minute ?? 0);
         final bMinutes = (b.hour ?? 24) * 60 + (b.minute ?? 0);
         final order = aMinutes.compareTo(bMinutes);
         return order != 0 ? order : a.id.compareTo(b.id);
-    });
+      });
     return DashboardSummary(
-        date: day,
-        energy: NutrientSummary(
-            'Calories',
-            totals.calories.round(),
-            goal?.calories.round(),
-            'kcal'),
-    macros: [
+      date: day,
+      energy: NutrientSummary(
+        'Calories',
+        totals.calories.round(),
+        goal?.calories.round(),
+        'kcal',
+        planned: projected?.calories.round(),
+      ),
+      macros: [
         NutrientSummary(
-            'Protein',
-            totals.protein.round(),
-            goal?.protein.round(),
-            'g'),
+          'Protein',
+          totals.protein.round(),
+          goal?.protein.round(),
+          'g',
+          planned: projected?.protein.round(),
+        ),
         NutrientSummary(
-            'Carbs',
-            totals.carbs.round(),
-            goal?.carbs.round(),
-            'g'),
-        NutrientSummary(
-            'Fat',
-            totals.fat.round(),
-            goal?.fat.round(),
-            'g'),
-    ],
-    meals: [
+          'Carbs',
+          totals.carbs.round(),
+          goal?.carbs.round(),
+          'g',
+          planned: projected?.carbs.round(),
+        ),
+        NutrientSummary('Fat', totals.fat.round(), goal?.fat.round(), 'g',
+            planned: projected?.fat.round()),
+      ],
+      meals: [
         for (final entry in todaysEntries)
-            if (!entry.planned) _mealSummary(entry),
-    ],
-    plannedMeals: [
+          if (!entry.planned) _mealSummary(entry),
+      ],
+      plannedMeals: [
         for (final entry in todaysEntries)
-            if (entry.planned) _mealSummary(entry),
-    ],
-    week: [
-        for (final historyDate in dates)
-            DayActivity(historyDate, _calculator.forDay(historyDate, consumed).totals.calories.round(),
-            ),
-    ],
+          if (entry.planned) _mealSummary(entry),
+      ],
+      week: [
+        for (final date in dates)
+          DayActivity(
+            date,
+            _calculator.forDay(date, consumed).totals.calories.round(),
+            plannedCalories:
+                _calculator.forDay(date, planned).totals.calories.round(),
+          ),
+      ],
     );
   }
 
@@ -93,24 +107,25 @@ class LiveDashboardRepository implements DashboardRepository {
     );
   }
 
-    String _timeLabel(MealEntry entry) {
-        final hour = entry.hour;
-        final minute = entry.minute;
+  String _timeLabel(MealEntry entry) {
+    final hour = entry.hour;
+    final minute = entry.minute;
 
-        if (hour == null || minute == null) {
-            return 'Time unknown';
-        }
+    if (hour == null || minute == null) {
+      return 'Time unknown';
+    }
 
-        final displayHour = hour % 12 == 0 ? 12 : hour % 12;
-        final minuteText = minute.toString().padLeft(2, '0');
+    final displayHour = hour % 12 == 0 ? 12 : hour % 12;
+    final minuteText = minute.toString().padLeft(2, '0');
 
-        return '$displayHour:$minuteText ${hour < 12 ? 'AM' : 'PM'}';
-        }
+    return '$displayHour:$minuteText ${hour < 12 ? 'AM' : 'PM'}';
+  }
 }
-    String _number(double value) {
-        if (value == value.roundToDouble()) {
-            return value.toInt().toString();
-        }
 
-        return value.toString();
-        }
+String _number(double value) {
+  if (value == value.roundToDouble()) {
+    return value.toInt().toString();
+  }
+
+  return value.toString();
+}

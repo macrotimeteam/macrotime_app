@@ -76,6 +76,10 @@ class EnergyCard extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
+        if (energy.planProgressLabel case final planLabel?) ...[
+          const SizedBox(height: 8),
+          Text(planLabel, style: const TextStyle(color: Colors.white70)),
+        ],
       ],
     );
     final ring = SizedBox(
@@ -177,6 +181,8 @@ class MacroCard extends StatelessWidget {
                 _remainingLabel(macros[i]),
                 style: const TextStyle(color: AppColors.sage),
               ),
+              if (macros[i].planProgressLabel case final planLabel?)
+                Text(planLabel, style: const TextStyle(color: AppColors.sage)),
               if (macros[i].progress != null) ...[
                 const SizedBox(height: 9),
                 ClipRRect(

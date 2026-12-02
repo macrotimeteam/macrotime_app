@@ -57,7 +57,7 @@ MealEntry entry(
 }
 
 void main() {
-  test('scales servings, excludes plans and loads one seven-day window', () async {
+  test('scales servings and keeps planned and logged nutrition separate', () async {
     final meals = RecordingMealRepository();
     final profile = TestProfileRepository();
     profile.goals = NutritionGoals(
@@ -90,6 +90,8 @@ void main() {
     expect(profile.requestedUser, 'account-a');
 
     expect(result.energy.amount, 300);
+    expect(result.energy.planned, 800);
+    expect(result.energy.remainingAfterPlan, -850);
     expect(result.energy.remaining, -50);
     expect(result.energy.progress, 1.0);
     expect(result.macros.map((item) => item.amount), [15, 45, 6]);
@@ -98,6 +100,34 @@ void main() {
     expect(result.plannedMeals.length, 1);
     expect(result.week[result.week.length - 2].calories, 200);
     expect(result.week.last.calories, 300);
+    expect(result.week.last.plannedCalories, 800);
+  });
+
+  test('reloads new Profile goals and future plans within the selected week',
+      () async {
+    final meals = RecordingMealRepository();
+    final profile = TestProfileRepository();
+    final repository = LiveDashboardRepository(
+      openMeals: () => meals,
+      profile: profile,
+      userId: 'account-a',
+    );
+    final wednesday = DateTime(2026, 3, 4);
+    final friday = DateTime(2026, 3, 6);
+    expect((await repository.load(wednesday)).energy.goal, isNull);
+
+    profile.goals =
+        NutritionGoals(calories: 2100, protein: 150, carbs: 215, fat: 70);
+    await meals.addBatch([entry('future', friday, planned: true)]);
+    final summary = await repository.load(wednesday);
+
+    expect(summary.energy.goal, 2100);
+    expect(summary.macros.map((nutrient) => nutrient.goal), [150, 215, 70]);
+    expect(summary.week.first.date, DateTime(2026, 3, 2));
+    expect(summary.week.last.date, DateTime(2026, 3, 8));
+    final future = summary.week.singleWhere((day) => day.date == friday);
+    expect(future.calories, 0);
+    expect(future.plannedCalories, 200);
   });
 
   test('empty day has zero totals and no invented goals', () async {

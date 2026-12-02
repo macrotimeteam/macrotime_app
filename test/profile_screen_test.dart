@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart'
     show CupertinoDatePicker, CupertinoPicker;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
@@ -422,6 +423,25 @@ void main() {
         (await DailyTrackingRepository.instance.loadSchedules()).single;
     expect(saved.hours.mealAccess, WorkMealAccess.none);
     expect(saved.mealTiming, isEmpty);
+  });
+
+  testWidgets('school photo imports unlock when meal planning finishes',
+      (tester) async {
+    final planning = ValueNotifier(true);
+    addTearDown(planning.dispose);
+    await tester.pumpWidget(MealPlanningActivity(
+      planning: planning,
+      child: const MaterialApp(home: ScheduleScreen(kind: ScheduleKind.school)),
+    ));
+    await tester.pumpAndSettle();
+    final import = find.widgetWithText(OutlinedButton, 'Import photos');
+    expect(tester.widget<OutlinedButton>(import).onPressed, isNull);
+    expect(find.text(MealPlanningActivity.scansPaused), findsOneWidget);
+
+    planning.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(import).onPressed, isNotNull);
+    expect(find.text(MealPlanningActivity.scansPaused), findsNothing);
   });
 
   testWidgets('school photos save after date review without meal questions',

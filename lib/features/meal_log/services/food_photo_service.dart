@@ -29,6 +29,46 @@ class FoodLogSelection {
   }
 }
 
+class PhotoProductIdentity {
+  const PhotoProductIdentity(this.name, {this.brand, this.barcode});
+
+  final String name;
+  final String? brand;
+  final String? barcode;
+
+  String get query => [
+        if (brand != null && !name.toLowerCase().contains(brand!.toLowerCase()))
+          brand!,
+        name,
+      ].join(' ');
+
+  static PhotoProductIdentity? fromGemini(Map<String, dynamic> response) {
+    if (response['confidence'] != 'high' || response['kind'] != 'product') {
+      return null;
+    }
+    String? field(String key) =>
+        response[key] is String && (response[key] as String).trim().isNotEmpty
+            ? (response[key] as String).trim()
+            : null;
+    final name = field('name');
+    if (name == null) return null;
+    final barcode = field('barcode');
+    return PhotoProductIdentity(
+      name,
+      brand: field('brand'),
+      barcode:
+          barcode != null && RegExp(r'^(?:\d{8}|\d{12,14})$').hasMatch(barcode)
+              ? barcode
+              : null,
+    );
+  }
+}
+
+typedef FoodPhotoAnalysis = ({
+  FoodLogSelection? estimate,
+  PhotoProductIdentity? product,
+});
+
 class PhotoEvidence {
   const PhotoEvidence(this.lines, this.labels, {this.image, this.cloudPhoto});
 
@@ -90,7 +130,28 @@ class FoodPhotoService {
   }
 
   Future<FoodLogSelection?> estimate(
-      PhotoEvidence evidence, String context) async {
+    PhotoEvidence evidence,
+    String context,
+  ) async =>
+      (await analyze(evidence, context)).estimate;
+
+  Future<PhotoProductIdentity?> identifyProduct(PhotoEvidence evidence) async {
+    final photo = evidence.cloudPhoto;
+    if (photo == null) return null;
+    return PhotoProductIdentity.fromGemini(
+      await _gemini.analyze(
+        photo,
+        description: '',
+        label: evidence.productQuery,
+        modifiers: '',
+      ),
+    );
+  }
+
+  Future<FoodPhotoAnalysis> analyze(
+    PhotoEvidence evidence,
+    String context,
+  ) async {
     final label = evidence.foodText;
     final visual = photoFoodLabel(evidence.labels);
     final described = PhotoFoodText([context]);
@@ -103,9 +164,11 @@ class FoodPhotoService {
           label: label.itemLine ?? '',
           modifiers: label.modifiers.join(', '),
         );
-        if (response['confidence'] == 'high') {
+        final product = PhotoProductIdentity.fromGemini(response);
+        if (product != null) return (estimate: null, product: product);
+        if (response['confidence'] == 'high' && response['kind'] != 'product') {
           final result = _parseEstimate(response, evidence, context, identity);
-          if (result != null) return result;
+          if (result != null) return (estimate: result, product: null);
         }
       } catch (_) {
         // Continue on device when Gemini or app attestation is unavailable.
@@ -122,9 +185,12 @@ class FoodPhotoService {
         if (evidence.image != null) 'photo': evidence.image,
       },
     );
-    return estimate == null
+    return (
+      estimate: estimate == null
         ? null
-        : _parseEstimate(estimate, evidence, context, identity);
+          : _parseEstimate(estimate, evidence, context, identity),
+      product: null,
+    );
   }
 
   FoodLogSelection? _parseEstimate(

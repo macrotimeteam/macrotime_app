@@ -43,7 +43,12 @@ class CoachMealLog implements ReviewedMealPlanDestination {
     final now = DateTime.now();
     final day = planDate(request['currentDate'])!;
     final prompt = request['message'] as String;
+    final current = request['current'] as Map?;
+    final currentPlan = current?['plan'] as Map?;
+    final currentMeals = currentPlan?['meals'] as List? ?? const [];
     final dates = {
+      for (final meal in currentMeals.whereType<Map>())
+        if (planDate(meal['date']) case final date?) date,
       for (var offset = -7; offset <= 7; offset++)
         DateTime(day.year, day.month, day.day + offset),
       for (final match in RegExp(r'\b\d{4}-\d{2}-\d{2}\b').allMatches(prompt))

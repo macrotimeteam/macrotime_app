@@ -238,6 +238,51 @@ void main() {
         entries.where((e) => e.planned).single.foodName, plan.meals.last.name);
   });
 
+  test('resaving a plan adjusts its existing entry and preserves eaten meals',
+      () async {
+    final repository = MealLogRepository(MemoryMealLogStorage());
+    final mealLog = CoachMealLog(open: () async => repository);
+    final plan = previewFixture();
+    final first = plan.meals.first;
+    final second = plan.meals.last;
+    await mealLog.saveReviewedPlan(plan);
+    final entries = await repository.loadForDate(first.date!);
+    final eaten = entries.singleWhere((entry) => entry.id == 'plan-${first.id}');
+    await mealLog.apply({
+      'upserts': [
+        {
+          'id': eaten.id,
+          'date': first.date!.toIso8601String().substring(0, 10),
+          'slot': first.slot,
+          'name': eaten.foodName,
+          'serving': eaten.servingLabel,
+          'servings': eaten.servings,
+          'time': first.time,
+          'planned': false,
+          'nutrition': first.nutrition.values,
+        },
+      ],
+      'deletes': [],
+    }, {eaten.id: eaten});
+    final revised = MealPlanPreview.fromToolResult({
+      'schemaVersion': 1,
+      'meals': [
+        {...first.toJson(), 'id': first.id, 'time': '10:30'},
+        {...second.toJson(), 'id': second.id, 'time': '19:45'},
+      ]
+    }, id: 'revision', goals: plan.goals, temporaryGoals: plan.temporaryGoals);
+    await mealLog.saveReviewedPlan(revised);
+
+    final updated = await repository.loadForDate(first.date!);
+    expect(updated, hasLength(2));
+    final actual = updated.singleWhere((entry) => entry.id == eaten.id);
+    expect(actual.planned, isFalse);
+    expect(actual.hour, eaten.hour);
+    final planned = updated.singleWhere((entry) => entry.planned);
+    expect(planned.id, 'plan-${second.id}');
+    expect((planned.hour, planned.minute), (19, 45));
+  });
+
   testWidgets(
       'compact card shows meal, slot, local time and macro summary as a button',
       (tester) async {

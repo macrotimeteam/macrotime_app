@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:macro_time/core/widgets/meal_planning_activity.dart';
+import 'package:macro_time/features/profile/presentation/barcode_scanner_screen.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
@@ -25,13 +27,15 @@ class _TestPhotos extends FoodPhotoService {
       _photo;
 
   @override
-  Future<FoodLogSelection?> estimate(
+  Future<FoodPhotoAnalysis> analyze(
       PhotoEvidence evidence, String context) async {
     expect(evidence, same(_photo));
     if (!estimateAvailable) {
       throw PlatformException(code: 'estimate_unavailable');
     }
-    return FoodLogSelection(
+    return (
+      product: null,
+      estimate: FoodLogSelection(
         FoodRecord(
           id: 'meal-photo',
           name: 'Grilled chicken plate',
@@ -43,8 +47,24 @@ class _TestPhotos extends FoodPhotoService {
           carbs: 14,
           fat: 12,
         ),
-        servingLabel: '1 plate');
+        servingLabel: '1 plate',
+      ),
+    );
   }
+}
+
+class _ProductPhotos extends FoodPhotoService {
+  @override
+  Future<PhotoEvidence?> capture({
+    bool classify = false,
+    ImageSource source = ImageSource.camera,
+  }) async =>
+      const PhotoEvidence(['Example brand', 'Vanilla yogurt'], []);
+
+  @override
+  Future<FoodPhotoAnalysis> analyze(PhotoEvidence evidence, String context) async =>
+      (estimate: null, product: const PhotoProductIdentity('Vanilla yogurt',
+          brand: 'Example brand'));
 }
 
 class _GeminiReply extends GeminiMealPhoto {
@@ -100,13 +120,68 @@ void main() {
   });
 
   Future<void> openPhoto(WidgetTester tester, FoodCaptureScreen screen) async {
-    await tester.pumpWidget(MaterialApp(home: screen));
+    await tester.pumpWidget(MaterialApp(
+        home: screen.embeddedOnSelected == null
+            ? screen
+            : Scaffold(body: screen)));
     await tester.pump();
     await tester.tap(find.text('Describe'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Choose from photo library'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a package photo shows a catalog match for review', (tester) async {
+    FoodLogSelection? selected;
+    await openPhoto(
+        tester,
+        FoodCaptureScreen(
+          photoService: _ProductPhotos(),
+          embeddedOnSelected: (food) async => selected = food,
+          searchPublicFoods: (query) async {
+            expect(query, 'Example brand Vanilla yogurt');
+            return [
+              {
+                'code': '3017624010701',
+                'product_name': 'Vanilla yogurt',
+                'brands': 'Example brand',
+                'nutriments': {
+                  'energy-kcal_100g': 125,
+                  'proteins_100g': 10,
+                  'carbohydrates_100g': 15,
+                  'fat_100g': 3,
+                },
+              }
+            ];
+          },
+        ));
+    await tester.tap(find.text('Analyze photo'));
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+    final product = find.widgetWithText(ListTile, 'Vanilla yogurt');
+    await tester.ensureVisible(product);
+    await tester.tap(product);
+    await tester.pumpAndSettle();
+    expect(selected?.food.calories, 125);
+  });
+
+  testWidgets('active meal planning removes the barcode entry controls',
+      (tester) async {
+    final planning = ValueNotifier(false);
+    addTearDown(planning.dispose);
+    await tester.pumpWidget(MealPlanningActivity(
+      planning: planning,
+      child: const MaterialApp(home: BarcodeScannerScreen(useCamera: false)),
+    ));
+    expect(find.byTooltip('Enter barcode'), findsOneWidget);
+    planning.value = true;
+    await tester.pump();
+    expect(find.byTooltip('Enter barcode'), findsNothing);
+    expect(find.text(MealPlanningActivity.scansPaused), findsOneWidget);
+    planning.value = false;
+    await tester.pump();
+    expect(find.byTooltip('Enter barcode'), findsOneWidget);
+  });
 
   testWidgets('Analyze photo saves the estimate without another tap',
       (tester) async {

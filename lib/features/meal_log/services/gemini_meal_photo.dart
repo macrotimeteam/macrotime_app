@@ -15,6 +15,7 @@ class GeminiMealPhoto {
           {
             'imageBase64': base64Encode(photo),
             'mimeType': 'image/jpeg',
+            'recognizeProducts': true,
             'description': description,
             'label': label,
             'modifiers': modifiers,
