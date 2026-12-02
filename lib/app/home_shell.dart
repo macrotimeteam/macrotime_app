@@ -8,6 +8,7 @@ import 'package:macro_time/features/ai_coach/services/background_coach_plans.dar
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:macro_time/features/dashboard/repositories/live_dashboard_repository.dart';
 import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
 import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
@@ -17,7 +18,6 @@ import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/meal_log/repositories/default_meal_log_repository.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/features/profile/data/local_profile_repository.dart';
-import 'package:macro_time/features/dashboard/repositories/live_dashboard_repository.dart';
 
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key, this.account, this.accountLabel, this.signOut});
@@ -41,17 +41,18 @@ class _HomeShellState extends State<HomeShell> {
   AccountData? _dashboardAccount;
   LiveDashboardRepository? _dashboardRepository;
 
-  LiveDashboardRepository _dashboardFor(AccountData account) {
-    if (!identical(_dashboardAccount, account)) {
+  LiveDashboardRepository _dashboardFor(AccountData? account) {
+    if (_dashboardRepository == null ||
+        !identical(_dashboardAccount, account)) {
       _dashboardAccount = account;
-
       _dashboardRepository = LiveDashboardRepository(
-        meals: account.meals,
-        profile: account.profile,
-        userId: account.uid,
+        openMeals: account == null
+            ? createDefaultMealLogRepository
+            : () => account.meals,
+        profile: account?.profile ?? LocalProfileRepository(),
+        userId: account?.uid ?? LocalProfileRepository.localUserId,
       );
     }
-
     return _dashboardRepository!;
   }
 
@@ -100,20 +101,15 @@ class _HomeShellState extends State<HomeShell> {
       body: IndexedStack(
         index: _selectedIndex,
         children: [
-          if (account == null)
-            const Center(
-              child: Text('Sign in to view your dashboard.'),
-            )
-          else
-            DashboardScreen(
-              key: ValueKey(account.uid),
-              repository: _dashboardFor(account),
-              active: _selectedIndex == 0,
-              onOpenMealLog: () => setState(() => _selectedIndex = 2),
-              onOpenCoach: _openCoach,
-              onOpenKitchen: () => setState(() => _selectedIndex = 3),
-              onOpenProfile: () => setState(() => _selectedIndex = 4),
-            ),
+          DashboardScreen(
+            key: ValueKey(account?.uid),
+            repository: _dashboardFor(account),
+            active: _selectedIndex == 0,
+            onOpenMealLog: () => setState(() => _selectedIndex = 2),
+            onOpenCoach: _openCoach,
+            onOpenKitchen: () => setState(() => _selectedIndex = 3),
+            onOpenProfile: () => setState(() => _selectedIndex = 4),
+          ),
           AiCoachScreen(
             mealLog: account?.coachMeals ?? _localCoachMeals,
             chatRepository: account?.chats,

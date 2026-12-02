@@ -76,7 +76,7 @@ void main() {
     ]);
 
     final repository = LiveDashboardRepository(
-      meals: meals,
+      openMeals: () => meals,
       profile: profile,
       userId: 'account-a',
     );
@@ -102,7 +102,7 @@ void main() {
 
   test('empty day has zero totals and no invented goals', () async {
     final repository = LiveDashboardRepository(
-      meals: RecordingMealRepository(),
+      openMeals: RecordingMealRepository.new,
       profile: TestProfileRepository(),
       userId: 'account-b',
     );

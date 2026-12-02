@@ -1,4 +1,5 @@
-//dashboards connection to live data! instead of sample data
+import 'dart:async';
+
 import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
 import 'package:macro_time/features/meal_log/models/meal_entry.dart';
@@ -8,12 +9,12 @@ import 'package:macro_time/features/profile/data/local_profile_repository.dart';
 
 class LiveDashboardRepository implements DashboardRepository {
   LiveDashboardRepository({
-    required this.meals,
+    required this.openMeals,
     required this.profile,
     required this.userId,
   });
 
-  final MealLogRepository meals;
+  final FutureOr<MealLogRepository> Function() openMeals;
   final LocalProfileRepository profile;
   final String userId;
 
@@ -23,6 +24,7 @@ class LiveDashboardRepository implements DashboardRepository {
   Future<DashboardSummary> load(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
     final dates = List.generate(7, (index) => DateTime(day.year, day.month, day.day - 6 + index));
+    final meals = await openMeals();
     final entries = await meals.loadForDates(dates);
     final goal = await profile.getConfirmedNutritionGoals(userId); //
     final consumed = entries.where((entry) => !entry.planned).toList();

@@ -15,6 +15,7 @@ import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
 import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import 'package:macro_time/features/profile/presentation/profile_screen.dart';
 import 'package:macro_time/main.dart' as app;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/empty_preferences.dart';
 import 'support/load_app_fonts.dart';
@@ -24,8 +25,7 @@ Future<void> _mountApp(WidgetTester tester) async {
   final cleanup = (await tester.runAsync(useTestMealLogDirectory))!;
   addTearDown(cleanup);
   await tester.pumpWidget(const MacroTimeApp());
-  await settleNativeMeals(tester,
-      within: find.byType(MealLogScreen, skipOffstage: false));
+  await settleNativeMeals(tester);
 }
 
 class _FakeAuth implements FirebaseAuth {
@@ -124,7 +124,10 @@ Finder _destination(int index) => find.byWidgetPredicate(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadAppFonts);
-  setUp(useEmptyPreferences);
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    useEmptyPreferences();
+  });
 
   testWidgets('startup checks the account session before opening private tabs',
       (
@@ -312,7 +315,11 @@ void main() {
 
     for (final index in [0, 1, 2, 3, 4, 0]) {
       await tester.tap(_destination(index));
-      await tester.pumpAndSettle();
+      if (index == 0) {
+        await settleNativeMeals(tester, within: find.byType(DashboardScreen));
+      } else {
+        await tester.pumpAndSettle();
+      }
 
       expect(find.text(_messages[index]), findsOneWidget);
       expect(
@@ -367,7 +374,7 @@ void main() {
               .active,
           index == 1);
       await tester.tap(_destination(0));
-      await tester.pumpAndSettle();
+      await settleNativeMeals(tester, within: find.byType(DashboardScreen));
       expect(
           tester
               .widget<AiCoachScreen>(
