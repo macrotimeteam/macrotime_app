@@ -8,6 +8,7 @@ import 'package:macro_time/features/ai_coach/services/background_coach_plans.dar
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
 import 'package:macro_time/features/ai_coach/services/firebase_coach_client.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:macro_time/features/dashboard/repositories/live_dashboard_repository.dart';
 import 'package:macro_time/features/grocery/repositories/grocery_repository.dart';
 import 'package:macro_time/features/grocery/services/plan_grocery_sync.dart';
 import 'package:macro_time/features/kitchen/presentation/kitchen_screen.dart';
@@ -37,6 +38,24 @@ class _HomeShellState extends State<HomeShell> {
   late final _localCoachMeals =
       CoachMealLog(planGroceries: _localPlanGroceries);
   int _selectedIndex = 0;
+  AccountData? _dashboardAccount;
+  LiveDashboardRepository? _dashboardRepository;
+
+  LiveDashboardRepository _dashboardFor(AccountData? account) {
+    if (_dashboardRepository == null ||
+        !identical(_dashboardAccount, account)) {
+      _dashboardAccount = account;
+      _dashboardRepository = LiveDashboardRepository(
+        openMeals: account == null
+            ? createDefaultMealLogRepository
+            : () => account.meals,
+        profile: account?.profile ?? LocalProfileRepository(),
+        userId: account?.uid ?? LocalProfileRepository.localUserId,
+      );
+    }
+    return _dashboardRepository!;
+  }
+
   ({DateTime date, int revision})? _savedPlanLocation;
   StreamSubscription<RemoteMessage>? _notificationTaps;
 
@@ -83,9 +102,13 @@ class _HomeShellState extends State<HomeShell> {
         index: _selectedIndex,
         children: [
           DashboardScreen(
+            key: ValueKey(account?.uid),
+            repository: _dashboardFor(account),
+            active: _selectedIndex == 0,
             onOpenMealLog: () => setState(() => _selectedIndex = 2),
             onOpenCoach: _openCoach,
             onOpenKitchen: () => setState(() => _selectedIndex = 3),
+            onOpenProfile: () => setState(() => _selectedIndex = 4),
           ),
           AiCoachScreen(
             mealLog: account?.coachMeals ?? _localCoachMeals,

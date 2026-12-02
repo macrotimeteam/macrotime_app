@@ -10,14 +10,20 @@ class DashboardScreen extends StatefulWidget {
     this.repository = const SampleDashboardRepository(),
     this.onOpenMealLog,
     this.onOpenCoach,
+    this.onOpenProfile,
     this.onOpenKitchen,
     this.initialDate,
+    this.active =
+        true, //added for reloading the dashboard when the app is selected
   });
   final DashboardRepository repository;
   final VoidCallback? onOpenMealLog;
   final VoidCallback? onOpenCoach;
   final VoidCallback? onOpenKitchen;
   final DateTime? initialDate;
+  final VoidCallback? onOpenProfile;
+  final bool
+      active; //added for reloading the dashboard when the app is selected
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -29,7 +35,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   late DateTime _date;
   DashboardSummary? _summary;
-  DashboardPreview _preview = DashboardPreview.sample;
   bool _loading = true;
   bool _failed = false;
   int _request = 0;
@@ -41,6 +46,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _date = DateTime(now.year, now.month, now.day);
     _load();
   }
+
+  @override
+  void didUpdateWidget(covariant DashboardScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final becameActive = widget.active && !oldWidget.active;
+    final repositoryChanged = widget.repository != oldWidget.repository;
+    if (becameActive || repositoryChanged) {
+      _load();
+    }
+  } //didUpdateWidget notices when the parent widget changesand if the dashboard becomes active or the repository changes it reloads the data
 
   Future<void> _load() async {
     final request = ++_request;
@@ -80,7 +95,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _refresh() async {
-    setState(() => _preview = DashboardPreview.sample);
     await _load();
   }
 
@@ -90,9 +104,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final summary = _summary;
-    final waiting = _loading || _preview == DashboardPreview.loading;
-    final failed = _failed || _preview == DashboardPreview.unavailable;
-    final empty = _preview == DashboardPreview.empty;
+    final waiting = _loading;
+    final failed = _failed;
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _refresh,
@@ -106,9 +119,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
+                    const Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
                             'Dashboard',
                             style: TextStyle(
@@ -117,34 +130,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               color: AppColors.sage,
                             ),
                           ),
-                        ),
-                        PopupMenuButton<DashboardPreview>(
-                          tooltip: 'Preview states',
-                          icon: const Icon(
-                            Icons.tune_rounded,
-                            color: AppColors.pine,
-                          ),
-                          initialValue: _preview,
-                          onSelected: (value) =>
-                              setState(() => _preview = value),
-                          itemBuilder: (_) => const [
-                            PopupMenuItem(
-                              value: DashboardPreview.sample,
-                              child: Text('Sample day'),
-                            ),
-                            PopupMenuItem(
-                              value: DashboardPreview.empty,
-                              child: Text('Empty day'),
-                            ),
-                            PopupMenuItem(
-                              value: DashboardPreview.unavailable,
-                              child: Text('Unavailable data'),
-                            ),
-                            PopupMenuItem(
-                              value: DashboardPreview.loading,
-                              child: Text('Loading state'),
-                            ),
-                          ],
                         ),
                       ],
                     ),
@@ -168,25 +153,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: TextStyle(color: AppColors.sage),
                     ),
                     const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.pine.withValues(alpha: .06),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        'ON-DEVICE PREVIEW · SAMPLE DATA',
-                        style: TextStyle(
-                          fontSize: 10,
-                          letterSpacing: .8,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.pine,
-                        ),
-                      ),
-                    ),
                     const SizedBox(height: 18),
                     Row(
                       children: [
@@ -240,21 +206,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     const SizedBox(height: 12),
                     if (waiting)
-                      SummaryCard(
+                      const SummaryCard(
                         child: Column(
                           children: [
-                            const SizedBox(height: 16),
-                            const CircularProgressIndicator(
+                            SizedBox(height: 16),
+                            CircularProgressIndicator(
                               semanticsLabel: 'Loading dashboard',
                             ),
-                            const SizedBox(height: 20),
-                            const Text('Gathering your day…'),
-                            if (_preview == DashboardPreview.loading)
-                              TextButton(
-                                onPressed: _refresh,
-                                child: const Text('Show sample day'),
-                              ),
-                            const SizedBox(height: 16),
+                            SizedBox(height: 20),
+                            Text('Gathering your day…'),
+                            SizedBox(height: 16),
                           ],
                         ),
                       )
@@ -266,22 +227,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         'Try again',
                         _refresh,
                       )
-                    else if (empty)
-                      _stateCard(
-                        Icons.wb_sunny_outlined,
-                        'A fresh start',
-                        'No meals logged for this day. Your summary will appear when meals are available.',
-                        'Explore Meal Log',
-                        widget.onOpenMealLog,
-                      )
                     else if (summary != null) ...[
                       EnergyCard(energy: summary.energy),
+                      if (summary.energy.goal == null) ...[
+                        SummaryCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Your logged totals are available. '
+                                'Set nutrition goals to see remaining amounts.',
+                              ),
+                              const SizedBox(height: 12),
+                              TextButton(
+                                onPressed: widget.onOpenProfile,
+                                child: const Text('Set nutrition goals'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
                       const SizedBox(height: 14),
                       MacroCard(macros: summary.macros),
                       const SizedBox(height: 26),
                       _heading(
                         'On your plate',
-                        '${summary.meals.length} sample meals',
+                        '${summary.meals.length} logged meals',
                       ),
                       const SizedBox(height: 12),
                       if (summary.meals.isEmpty)
@@ -302,6 +274,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                       const SizedBox(height: 26),
+                      if (summary.plannedMeals.isNotEmpty) ...[
+                        const SizedBox(height: 26),
+                        _heading(
+                          'Planned meals',
+                          'Not included in consumed totals',
+                        ),
+                        const SizedBox(height: 12),
+                        SummaryCard(
+                          child: Column(
+                            children: [
+                              for (var i = 0;
+                                  i < summary.plannedMeals.length;
+                                  i++) ...[
+                                if (i > 0) const Divider(height: 24),
+                                _meal(
+                                  summary.plannedMeals[i],
+                                  summary.meals.length + i,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
                       _heading(
                         'The bigger picture',
                         '7 days ending ${_label(_date)}',
@@ -333,15 +328,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       widget.onOpenKitchen,
                     ),
                     const SizedBox(height: 22),
-                    const Text(
-                      'A local testing space. Sample goals are illustrative, not personal recommendations. '
-                      'Other tabs are team placeholders. Nothing here is sent to Firebase.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.5,
-                        color: AppColors.sage,
-                      ),
-                    ),
                   ],
                 ),
               ),

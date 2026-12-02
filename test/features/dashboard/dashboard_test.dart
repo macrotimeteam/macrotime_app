@@ -2,21 +2,30 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:macro_time/app/macro_time_app.dart';
 import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
-import 'package:macro_time/features/meal_log/presentation/meal_log_screen.dart';
 import '../../support/empty_preferences.dart';
-import '../../support/meal_log_directory.dart';
 
-Future<void> _pumpApp(WidgetTester tester) async {
-  final cleanup = (await tester.runAsync(useTestMealLogDirectory))!;
-  addTearDown(cleanup);
-  await tester.pumpWidget(const MacroTimeApp());
-  await settleNativeMeals(tester,
-      within: find.byType(MealLogScreen, skipOffstage: false));
+Future<void> _pumpApp(
+  WidgetTester tester, {
+  VoidCallback? onOpenMealLog,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: AppTheme.light,
+      home: Scaffold(
+        body: DashboardScreen(
+          // Explicit test data keeps widget tests independent of sign-in.
+          repository: const SampleDashboardRepository(),
+          initialDate: DateTime(2026, 3, 1),
+          onOpenMealLog: onOpenMealLog,
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -44,28 +53,29 @@ void main() {
     );
   });
 
-  testWidgets('sample states recover and shortcuts navigate', (tester) async {
-    await _pumpApp(tester);
-    await tester.pumpAndSettle();
-    expect(find.text('ON-DEVICE PREVIEW · SAMPLE DATA'), findsOneWidget);
-    await tester.tap(find.byTooltip('Preview states'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Unavailable data'));
-    await tester.pumpAndSettle();
-    expect(find.text('Your day is unavailable'), findsOneWidget);
-    await tester.ensureVisible(find.text('Try again'));
-    await tester.tap(find.text('Try again'));
-    await tester.pumpAndSettle();
+  testWidgets(
+      'preview controls are removed and meal shortcut calls its callback',
+      (tester) async {
+    var mealLogRequested = false;
+
+    await _pumpApp(
+      tester,
+      onOpenMealLog: () {
+        mealLogRequested = true;
+      },
+    );
+
+    expect(find.text('ON-DEVICE PREVIEW · SAMPLE DATA'), findsNothing);
+    expect(find.byTooltip('Preview states'), findsNothing);
     expect(find.text('DAILY ENERGY'), findsOneWidget);
-    await tester.ensureVisible(find.byTooltip('Preview states'));
-    await tester.tap(find.byTooltip('Preview states'));
+
+    final shortcut = find.widgetWithText(ListTile, 'Meal Log');
+
+    await tester.ensureVisible(shortcut);
+    await tester.tap(shortcut);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Empty day'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Explore Meal Log'));
-    await tester.tap(find.text('Explore Meal Log'));
-    await tester.pumpAndSettle();
-    expect(find.byType(MealLogScreen), findsOneWidget);
+
+    expect(mealLogRequested, isTrue);
     expect(tester.takeException(), isNull);
   });
 

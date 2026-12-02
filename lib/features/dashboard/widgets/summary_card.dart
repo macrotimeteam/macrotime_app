@@ -29,6 +29,18 @@ class EnergyCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final remaining = energy.remaining;
+    String
+        remainingText; //remaining text is the text that appears below the energy amount and goal indicating how many calories are remaining or over the goal
+
+    if (energy.goal == null) {
+      remainingText = 'Set nutrition goals to see remaining calories';
+    } else if (remaining == null) {
+      remainingText = 'Nutrition total unavailable';
+    } else if (remaining < 0) {
+      remainingText = '${-remaining} kcal over goal';
+    } else {
+      remainingText = '$remaining kcal remaining';
+    }
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -58,11 +70,7 @@ class EnergyCard extends StatelessWidget {
         ),
         const SizedBox(height: 22),
         Text(
-          remaining == null
-              ? 'No nutrition data yet'
-              : remaining < 0
-                  ? '${-remaining} kcal above sample goal'
-                  : '$remaining kcal remaining',
+          remainingText,
           style: const TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.w600,
@@ -83,7 +91,7 @@ class EnergyCard extends StatelessWidget {
               strokeCap: StrokeCap.round,
               color: AppColors.gold,
               backgroundColor: Colors.white.withValues(alpha: .14),
-              semanticsLabel: 'Sample calorie goal',
+              semanticsLabel: 'Calorie goal',
             ),
           ),
           const Icon(Icons.restaurant_rounded, color: AppColors.gold, size: 30),
@@ -94,7 +102,8 @@ class EnergyCard extends StatelessWidget {
       dark: true,
       child: LayoutBuilder(
         builder: (context, box) {
-          if (box.maxWidth < 275 ||
+          if (energy.progress == null ||
+              box.maxWidth < 275 ||
               MediaQuery.textScalerOf(context).scale(16) > 24) {
             return content;
           }
@@ -114,6 +123,23 @@ class EnergyCard extends StatelessWidget {
 class MacroCard extends StatelessWidget {
   const MacroCard({super.key, required this.macros});
   final List<NutrientSummary> macros;
+  String _remainingLabel(NutrientSummary nutrient) {
+    final remaining = nutrient.remaining;
+
+    if (nutrient.goal == null) {
+      return 'Goal not set';
+    }
+
+    if (remaining == null) {
+      return 'Nutrition total unavailable';
+    }
+
+    if (remaining < 0) {
+      return '${-remaining} ${nutrient.unit} over goal';
+    }
+
+    return '$remaining ${nutrient.unit} remaining';
+  }
 
   @override
   Widget build(BuildContext context) => SummaryCard(
@@ -146,21 +172,28 @@ class MacroCard extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 9),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(5),
-                child: LinearProgressIndicator(
-                  value: macros[i].progress ?? 0,
-                  minHeight: 7,
-                  backgroundColor: AppColors.ivory,
-                  color: [
-                    AppColors.pine,
-                    AppColors.gold,
-                    AppColors.coral
-                  ][i % 3],
-                  semanticsLabel: macros[i].label,
-                ),
+              const SizedBox(height: 6),
+              Text(
+                _remainingLabel(macros[i]),
+                style: const TextStyle(color: AppColors.sage),
               ),
+              if (macros[i].progress != null) ...[
+                const SizedBox(height: 9),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(5),
+                  child: LinearProgressIndicator(
+                    value: macros[i].progress!,
+                    minHeight: 7,
+                    backgroundColor: AppColors.ivory,
+                    color: [
+                      AppColors.pine,
+                      AppColors.gold,
+                      AppColors.coral,
+                    ][i % 3],
+                    semanticsLabel: macros[i].label,
+                  ),
+                ),
+              ],
             ],
           ],
         ),

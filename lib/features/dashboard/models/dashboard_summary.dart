@@ -41,11 +41,13 @@ class DashboardSummary {
     required this.macros,
     required this.meals,
     required this.week,
+    this.plannedMeals = const [],
   });
   final DateTime date;
   final NutrientSummary energy;
   final List<NutrientSummary> macros;
   final List<MealSummary> meals;
+  final List<MealSummary> plannedMeals;
   final List<DayActivity> week;
 }
 
