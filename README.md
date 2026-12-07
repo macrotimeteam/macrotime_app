@@ -2,6 +2,13 @@
 
 MacroTime is a nutrition tracking and meal-planning app. The installable release is currently available for iPhone through TestFlight. Reviewers can use the Canvas source ZIP to run a browser preview on a computer or build the iOS app in an iPhone simulator on a Mac.
 
+## Contributor credits
+
+- **Arthur Lee** uses the [MacroTime Team GitHub account](https://github.com/macrotimeteam), which appears as `@macrotimeteam` in the GitHub contributor list.
+- **Jiles Smith** ([`@jgithubj2022`](https://github.com/jgithubj2022)) built the [Dashboard integration for signed-in meals and nutrition goals](https://github.com/macrotimeteam/macrotime_app/pull/4).
+
+See the [GitHub contributors page](https://github.com/macrotimeteam/macrotime_app/graphs/contributors) for commit activity.
+
 ## Start with the Canvas source ZIP
 
 1. Download `MacroTime-source.zip` from Canvas and extract it.
