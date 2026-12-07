@@ -6,6 +6,9 @@ MacroTime is a nutrition tracking and meal-planning app. The installable release
 
 - **Arthur Lee** uses the [MacroTime Team GitHub account](https://github.com/macrotimeteam), which appears as `@macrotimeteam` in the GitHub contributor list.
 - **Jiles Smith** ([`@jgithubj2022`](https://github.com/jgithubj2022)) built the [Dashboard integration for signed-in meals and nutrition goals](https://github.com/macrotimeteam/macrotime_app/pull/4).
+- **Julian Wang** added food search, barcode lookup, Open Food Facts integration, and Profile settings for allergies, food preferences, and nutrition goals. [`@JulianjinUF`](https://github.com/JulianjinUF) · [Food Database and Profile changes](https://github.com/macrotimeteam/macrotime_app/pull/2)
+- **Manraj** built Kitchen inventory and Grocery workflows, including ingredient matching, shortage calculations, and moving purchases into inventory. [`@ManrajC5`](https://github.com/ManrajC5) · [Kitchen and Grocery changes](https://github.com/macrotimeteam/macrotime_app/commit/77d713b81faeeb385195a8b3642c1b4185dd8941)
+- **Mohammad Ali Khan** built the Meal Log, including meal entry and editing, and implemented daily and weekly nutrition calculations. [`@malikhan25`](https://github.com/malikhan25) · [Meal Log and Nutrition changes](https://github.com/macrotimeteam/macrotime_app/commit/4d21786b282176b4433c1127666b1abe07bfef76)
 
 See the [GitHub contributors page](https://github.com/macrotimeteam/macrotime_app/graphs/contributors) for commit activity.
 
