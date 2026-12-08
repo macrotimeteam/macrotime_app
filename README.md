@@ -1,6 +1,6 @@
 # MacroTime
 
-MacroTime is a nutrition tracking and meal-planning app. The installable release is currently available for iPhone through TestFlight. Reviewers can use the Canvas source ZIP to run a browser preview on a computer or build the iOS app in an iPhone simulator on a Mac.
+MacroTime is a nutrition tracking and meal-planning app. The installable release is currently available for iPhone through TestFlight. Reviewers can use the Canvas source ZIP or the public GitHub repository to run a browser preview on a computer or build the iOS app in an iPhone simulator on a Mac.
 
 ## Contributor credits
 
@@ -35,15 +35,11 @@ The source ZIP contains MacroTime release source revision `2283c82`. The browser
 
 The most recently verified build is internal-only. Reviewers outside the team need a build enabled for external testing before an invitation can be sent. The team can confirm availability when you email. You can use the browser preview below while arranging iPhone access. [Apple’s external testing requirements](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)
 
-## Optional GitHub access
+## Get the source from GitHub
 
-The MacroTime GitHub repository is private. Request access before opening, cloning, or downloading it.
+Anyone can browse, clone, or download the [public MacroTime repository](https://github.com/macrotimeteam/macrotime_app). To download a copy, choose **Code → Download ZIP** on GitHub, then extract it and open the folder containing `pubspec.yaml`.
 
-1. Email [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com?subject=MacroTime%20GitHub%20Access) with the subject **MacroTime GitHub Access**. Include your GitHub username.
-2. Accept the GitHub repository invitation while signed in to the account you provided.
-3. Open the [MacroTime repository](https://github.com/macrotimeteam/macrotime_app) to confirm that you can see the source files.
-
-Install the [Flutter SDK](https://docs.flutter.dev/install) to run the project. With Git installed, clone the repository and install its Flutter dependencies. If Git prompts you to authenticate, use the GitHub account that accepted the invitation.
+To clone the repository, install Git and the [Flutter SDK](https://docs.flutter.dev/install), then run the following commands.
 
 ```bash
 git clone https://github.com/macrotimeteam/macrotime_app.git
@@ -51,7 +47,7 @@ cd macrotime_app
 flutter pub get
 ```
 
-You can also choose **Code → Download ZIP** on GitHub after you have access. Follow the ZIP instructions above from the folder containing `pubspec.yaml`.
+Open the folder containing `pubspec.yaml` in VS Code or use a terminal to follow the browser preview or simulator steps below.
 
 ## Run the browser preview
 
@@ -85,4 +81,4 @@ Keep the terminal open while using the preview. Press `Ctrl+C` to stop it.
    Replace `DEVICE_ID` with the identifier shown for your running iPhone simulator.
 3. Use the simulator to review the iOS layout and navigation. Sign-in and cloud features require access to the configured Firebase backend. Use a physical iPhone for barcode scanning, photo capture, and TestFlight verification.
 
-For help with TestFlight, GitHub access, or running the project, contact [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com).
+For help with TestFlight or running the project, contact [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com).
