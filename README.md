@@ -1,6 +1,6 @@
 # MacroTime
 
-MacroTime is a nutrition tracking and meal-planning app. The installable release is currently available for iPhone through TestFlight. Reviewers can use the Canvas source ZIP or the public GitHub repository to run a browser preview on a computer or build the iOS app in an iPhone simulator on a Mac.
+MacroTime is a nutrition tracking and meal-planning app. Reviewers can [install the iPhone beta through TestFlight](#install-on-an-iphone). The Canvas source ZIP and public GitHub repository also support a browser preview or an iPhone simulator on a Mac.
 
 ## Contributor credits
 
@@ -28,12 +28,15 @@ The source ZIP contains MacroTime release source revision `2283c82`. The browser
 
 ## Install on an iPhone
 
-1. Email [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com?subject=MacroTime%20TestFlight%20Access) with the subject **MacroTime TestFlight Access**. Include your name and the email address associated with the Apple Account you use for the App Store on your iPhone.
-2. Install [TestFlight](https://apps.apple.com/app/testflight/id899247664) from the App Store on your iPhone.
-3. When you receive the invitation from TestFlight, open it on your iPhone and tap **View in TestFlight**. Accept the invitation and tap **Install** next to **MacroTime**.
-4. Open MacroTime and sign in or create a MacroTime account to start the walkthrough.
+1. Install [TestFlight](https://apps.apple.com/app/testflight/id899247664) from the App Store on your iPhone.
+2. On that iPhone, open the [MacroTime public TestFlight link](https://testflight.apple.com/join/H7qEsCy7) and tap **View in TestFlight**. Tap **Accept**, then tap **Install** next to **MacroTime**. You can join directly without requesting an email invitation.
+3. Open MacroTime and sign in or create a MacroTime account to start the walkthrough.
 
-The most recently verified build is internal-only. Reviewers outside the team need a build enabled for external testing before an invitation can be sent. The team can confirm availability when you email. You can use the browser preview below while arranging iPhone access. [Apple’s external testing requirements](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)
+The public link has five tester slots. If TestFlight reports that the beta is full or unavailable, you can [run the browser preview](#run-the-browser-preview) while iPhone access is being arranged.
+
+### Email invitation as a last resort
+
+If the public link is full or you still need help joining, email [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com?subject=MacroTime%20TestFlight%20Access) with the subject **MacroTime TestFlight Access**. Include your name, the email address you use for TestFlight, and what the public link showed. The team can send an individual invitation when an external build is available. Open that invitation on your iPhone, tap **View in TestFlight**, then accept and install MacroTime.
 
 ## Get the source from GitHub
 
@@ -81,4 +84,4 @@ Keep the terminal open while using the preview. Press `Ctrl+C` to stop it.
    Replace `DEVICE_ID` with the identifier shown for your running iPhone simulator.
 3. Use the simulator to review the iOS layout and navigation. Sign-in and cloud features require access to the configured Firebase backend. Use a physical iPhone for barcode scanning, photo capture, and TestFlight verification.
 
-For help with TestFlight or running the project, contact [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com).
+For help running the project, contact [macrotime.team@gmail.com](mailto:macrotime.team@gmail.com).
