@@ -88,3 +88,26 @@ workflows:
       scripts:
         - name: Add the new build to the existing public invite
           script: python3 scripts/attach_public_testflight.py
+
+  recover-public-photo-testflight:
+    name: Attach uploaded MacroTime build to public TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 15
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: 'codex/recover-public-photo-testflight'
+          include: true
+          source: true
+    integrations:
+      app_store_connect: MacroTime Codemagic
+    scripts:
+      - name: Identify the previously uploaded MacroTime build
+        script: python3 scripts/attach_public_testflight.py --recover identify
+      - name: Attach the uploaded build to the public invite
+        script: python3 scripts/attach_public_testflight.py --recover attach
+      - name: Submit for external TestFlight review if needed
+        script: python3 scripts/attach_public_testflight.py --recover submit
+      - name: Verify external testing is active
+        script: python3 scripts/attach_public_testflight.py --recover verify
