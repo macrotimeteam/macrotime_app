@@ -94,8 +94,9 @@ class AppleClient:
             "iat": now,
             "exp": now + 300,
             "aud": "appstoreconnect-v1",
-            "scope": [f"{method} {path}"],
         }
+        if method == "GET":
+            claims["scope"] = [f"GET {path}"]
         claims.update({"iss": self.issuer} if self.issuer else {"sub": "user"})
         header = {"alg": "ES256", "kid": self.key_id, "typ": "JWT"}
         content = b".".join(b64(json.dumps(part).encode()) for part in (header, claims))
