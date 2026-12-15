@@ -65,6 +65,17 @@ test("malformed safety profile fails closed instead of dropping an allergy", asy
   const api = database({ 'users/owner/profile/food_preferences': { allergies: 'peanut' } });
   await assert.rejects(api.store.context('owner', '2026-11-10'));
 });
+test("basic planning reads the latest account allergy and diet choices without extending AI context", async () => {
+  const api = database({
+    [accountProfile]: { revision: "current", chunks: 1 },
+    [profileChunk]: { revision: "current", value: JSON.stringify({ allergies: ["milk"],
+      allergiesEstablished: true, dietaryPreferences: [], dietaryPreferencesEstablished: true }) },
+    "users/owner/profile/food_preferences": { allergies: ["peanut"], dietaryPreferences: ["vegan"] },
+  });
+  const context = await api.store.context("owner", "2026-11-10", { includePlanningProfile: true });
+  assert.deepEqual(context.planningProfile, { allergies: ["milk"], dietaryPreferences: [] });
+  assert.equal((await api.store.context("owner", "2026-11-10")).planningProfile, undefined);
+});
 test("Kitchen planning uses only the authenticated account's saved inventory", async () => {
   const header = { revision: "current", chunks: 1 };
   const item = { id: "rice", name: "Rice", unit: "kilograms", quantity: .5 };

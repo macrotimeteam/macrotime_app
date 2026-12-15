@@ -7,6 +7,8 @@ const { restrictions } = require("./grocery_planner");
 const { evaluatePlanAgainstGoals, isCompleteDayRequest } = require("./meal_plan_quality");
 const { createLocalMeals } = require("./coach_local_meals");
 const { fitDayPortions } = require("./coach_plan_fit");
+const { basicPlan, planningScope } = require("./coach_basic_plan");
+const { foods: basicFoods } = require("./coach_basic_recipes");
 const { parseWorkSchedule, conflictingShift } = require("./coach_work_schedule");
 const { parseKitchenEquipment, checkCookingEquipment } = require("./coach_kitchen_equipment");
 const { operations: preferenceOperations, applyPreferenceChanges } = require("./coach_preferences");
@@ -244,7 +246,7 @@ function parseCoachActionRequest(data) {
 const planningTools = tools.filter(tool => ["search_foods", "replace_plan"].includes(tool.name));
 
 function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDatabase, restaurantLookup, store, HttpsError, now = Date.now,
-  backgroundPlanning = false }) {
+  backgroundPlanning = false, basicMealPlanning = false }) {
   return async request => {
     const uid = requireAuth(request);
     const data = request.data;
@@ -260,8 +262,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     } catch (_) { throw new HttpsError("failed-precondition", "This request could not be resumed safely. Send it again as a new request."); }
     await enforceRateLimit(uid, "ai");
     const deadline = now() + (backgroundPlanning ? 210000 : 100000);
+    const reportedMeal = isMealReport(data.message);
+    const basicDraft = basicMealPlanning && local && data.planningMode != null && !reportedMeal;
     let context;
-    try { context = await store.context(uid, data.currentDate, { useKitchen: data.planningMode === "kitchen" }); }
+    try { context = await store.context(uid, data.currentDate, { useKitchen: data.planningMode === "kitchen",
+      ...(basicDraft ? { includePlanningProfile: true } : {}) }); }
     catch (_) { throw new HttpsError("unavailable", "Your nutrition context could not be loaded. Please retry."); }
     const goals = local ? fallbackGoals : context.goals ?? fallbackGoals;
     const temporaryGoals = local ? data.localGoals == null : !context.goals;
@@ -271,9 +276,8 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       ...mergeFoodPreferences(context.accountFoodPreferences ?? data.localFoodPreferences ?? profile, context.coachPreferences),
       equipment: context.coachPreferences?.equipment ?? null,
     };
-    const profileFoodPreferences = {
-      dietaryPreferences: data.localFoodPreferences?.dietaryPreferences ?? profile?.dietaryPreferences ?? [],
-    };
+    const profileFoodPreferences = { dietaryPreferences: (basicDraft ? context.planningProfile?.dietaryPreferences : null) ??
+      data.localFoodPreferences?.dietaryPreferences ?? profile?.dietaryPreferences ?? [] };
     const preferenceChanges = [];
     const inventory = context.inventory;
     const passiveResult = (kind, message) => ({ schemaVersion: 1, requestId: data.requestId,
@@ -310,12 +314,17 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         planChanged: false, plan: null, goals, temporaryGoals, focusMealIds: [], receipts: [] };
     let banned;
     try {
+      const allergies = (basicDraft ? context.planningProfile?.allergies : null) ?? profile?.allergies ?? [];
       banned = restrictions({ allergiesEstablished: true, dietaryPreferencesEstablished: true,
-        allergies: profile?.allergies ?? [], dietaryPreferences: profileFoodPreferences.dietaryPreferences, likes: [], dislikes: [] },
-        { allowCustomDiets: data.localFoodPreferences?.dietaryPreferences != null });
+        allergies, dietaryPreferences: profileFoodPreferences.dietaryPreferences, likes: [], dislikes: [] },
+        { allowCustomDiets: !basicDraft && data.localFoodPreferences?.dietaryPreferences != null });
+      if (basicDraft) {
+        if (banned.includes("wheat") || banned.includes("gluten")) banned.push("oats");
+        if (banned.some(term => /^(?:nuts?|nut allergy)$/.test(term))) banned.push("walnuts", "peanuts");
+        if (banned.some(term => /^(?:legumes?|pulses?)$/.test(term))) banned.push("lentils", "chickpeas", "beans", "soy", "tofu");
+      }
     } catch (_) { throw new HttpsError("failed-precondition", "Your dietary restrictions need review before Coach can act."); }
     const foodCache = new Map(), receipts = [], logs = [], failures = new Set(), grounded = new Map();
-    const reportedMeal = isMealReport(data.message);
     const explicitProteinBudget = Boolean(current && isProteinBudgetRequest(data.message));
     const fastDraft = backgroundPlanning && data.planningMode != null && !reportedMeal;
     let interpretation = explicitProteinBudget
@@ -1045,6 +1054,36 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         ? completeTurn("complete", proteinMessage(proteinBudget.best, true))
         : passiveResult("conversation",
           proteinMessage(proteinBudget.original, false) + " I couldn’t verify a better version within that limit.");
+    }
+
+    if (basicDraft) {
+      const kitchen = data.planningMode === "kitchen";
+      const requested = planningScope(data.message, kitchen);
+      const day = singlePlanningDate(data.message, data.currentDate);
+      if (!requested || !day || day < data.currentDate || explicitProteinBudget) {
+        return passiveResult("clarification", "Basic planning supports one day or one meal. Try ‘Plan my meals today’ or ‘Plan dinner tomorrow.’");
+      }
+      if (profile?.medicalConstraints?.length) {
+        return passiveResult("clarification", "Basic planning can’t account for the medical restrictions in your Food Profile.");
+      }
+      const result = basicPlan({ day, requested, fixedRows: fixedSchedule().filter(row => row.date === day),
+        currentTime: day === data.currentDate ? data.currentTime : null, workSchedule, goals, banned,
+        likes: coachPreferences.likes, dislikes: coachPreferences.dislikes, equipment: kitchenEquipment,
+        inventory: kitchen ? inventory : null });
+      if (result.status === "kitchen") return passiveResult("kitchenEmpty",
+        "I couldn’t match a recipe to the quantities and prepared ingredients in your Kitchen. Would you like to Plan Freely?");
+      if (result.status === "alreadyPlanned") return passiveResult("conversation", "Meal Log already has entries for those meals.");
+      if (result.status === "calorieLimit") return passiveResult("conversation", "Your logged or planned meals already use this day’s calorie budget.");
+      if (result.status !== "ready") return passiveResult("clarification",
+        "I couldn’t fit recipes to the available meal times, restrictions, and nutrition targets. Try a different meal or day.");
+      interpretation = { mode: "action", actions: [{ kind: "generation", completeDay: requested.length > 1 }] };
+      for (const meal of result.meals) for (const item of meal.ingredients) {
+        foodCache.set(item.fdcId, safeFood(basicFoods[item.fdcId]));
+      }
+      const verification = await execute("replace_plan", { meals: result.meals, fullDay: requested.length > 1 });
+      const completed = verification.error ? verification : planningResult();
+      if (completed.error) return passiveResult("clarification", "I couldn’t verify a plan within your nutrition targets.");
+      return completed;
     }
 
     const conversation = contents(data.message, data.history);

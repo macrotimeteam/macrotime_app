@@ -18,7 +18,7 @@ function hasMeasuredSteps(steps) {
 }
 
 function fitDayPortions({ meals, totals, fixed, goals, caps, reduced, food, calculateNutrition, canAdjust,
-  stockId = () => null, stockRemaining = new Map() }) {
+  stockId = () => null, stockRemaining = new Map(), portionBounds }) {
   const constraints = {}, variables = {}, portions = [];
   function addVariable(name, cost, coefficients) {
     variables[name] = { cost, ...coefficients };
@@ -52,8 +52,10 @@ function fitDayPortions({ meals, totals, fixed, goals, caps, reduced, food, calc
       const stock = `stock-${id}`;
       if (stockRemaining.has(id)) constraints[stock] = { max: stockRemaining.get(id) };
       const perGram = foods[index].per100g;
-      const bounds = { add: Math.min(item.amount * .15, 1500 - item.amount),
-        remove: Math.min(item.amount * .15, item.amount - 1) };
+      const range = portionBounds?.(meal, index) ?? {
+        min: Math.max(1, item.amount * .85), max: Math.min(1500, item.amount * 1.15),
+      };
+      const bounds = { add: range.max - item.amount, remove: item.amount - range.min };
       const variablesForPortion = {};
       for (const [direction, bound] of Object.entries(bounds)) {
         if (bound <= epsilon) continue;

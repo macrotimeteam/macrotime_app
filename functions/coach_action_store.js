@@ -39,7 +39,7 @@ function createActionStore(getFirestore) {
       if (data.fingerprint !== fingerprint) throw Error("request identity conflict");
       return data.result;
     },
-    async context(uid, date, { useKitchen = false } = {}) {
+    async context(uid, date, { useKitchen = false, includePlanningProfile = false } = {}) {
       const user = owner(uid);
       const dates = Array.from({ length: 7 }, (_, i) => new Date(Date.parse(`${date}T12:00:00Z`) - i * 86400000).toISOString().slice(0, 10));
       const [profileDoc, goalsDoc, kitchen, coachPreferences, account, ...logs] = await Promise.all([
@@ -74,7 +74,20 @@ function createActionStore(getFirestore) {
       const inventory = kitchen.map(({ id, name, quantity, weightGrams }) => ({
         id, name, quantity: quantity.slice(0, 100), weightGrams,
       }));
+      const planningProfile = {};
+      if (includePlanningProfile) {
+        for (const key of ["allergies", "dietaryPreferences"]) {
+          const value = account.data?.[key];
+          if (value == null && account.data?.[`${key}Established`] !== true) continue;
+          if (!Array.isArray(value) || value.length > 30 ||
+              value.some(item => typeof item !== "string" || !item.trim() || item.length > 120)) {
+            throw Error("invalid account food restrictions");
+          }
+          if (value.length || account.data[`${key}Established`] === true) planningProfile[key] = value;
+        }
+      }
       return { profile, goals, nutrition, mealHistory, coachPreferences: coachPreferences.data() ?? null,
+        ...(includePlanningProfile ? { planningProfile } : {}),
         accountFoodPreferences: account.data == null ? null : Object.fromEntries(
           Object.entries(foodPreferences(account.data)).map(([type, values]) =>
             [type, values.filter(value => value.length <= 120).slice(0, 100)])),

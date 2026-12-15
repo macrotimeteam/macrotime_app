@@ -259,6 +259,7 @@ exports.coachMealPlanAdjust = onCall(callOptions, createMealPlanAdjust({
 // workflow. Older preview/adjust/chat callables retain their existing contracts.
 const coachActionDependencies = {
   requireAuth, enforceRateLimit, callGemini, HttpsError,
+  basicMealPlanning: true,
   restaurantLookup: createRestaurantLookup({ callGemini }),
   foodDatabase: createFoodDatabase({ key: () => usdaApiKey.value(), fetchImpl: fetch }),
   store: createActionStore(getFirestore),
@@ -539,6 +540,10 @@ async function callGemini({ parts, contents, systemInstruction, jsonResponse, re
     if (!response.ok) {
       // Fixed metadata only: never provider bodies, prompts, tokens, or headers.
       console.error("Gemini request failed", { httpStatus: response.status, model: MODEL });
+      if (response.status === 402) {
+        throw new HttpsError("failed-precondition", "The AI service is temporarily unavailable.",
+          { reason: "ai-service-billing" });
+      }
       if (response.status === 403) {
         throw new HttpsError("failed-precondition",
           "The AI Coach service is currently unavailable because the AI provider has restricted project access.",
