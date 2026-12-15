@@ -41,12 +41,13 @@ workflows:
           script: python3 scripts/verify_testflight.py --wait-seconds 720
 
   public-photo-import-testflight:
-    name: Attach uploaded MacroTime build to public TestFlight
+    name: Public TestFlight schedule photo update
     instance_type: mac_mini_m2
-    max_build_duration: 15
+    max_build_duration: 45
     triggering:
       events:
         - push
+      cancel_previous_builds: true
       branch_patterns:
         - pattern: 'codex/public-photo-import-testflight'
           include: true
@@ -54,7 +55,9 @@ workflows:
     integrations:
       app_store_connect: MacroTime Codemagic
     environment:
+      flutter: stable
       xcode: "27.0"
+      cocoapods: default
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.macrotime.tracker
@@ -67,3 +70,8 @@ workflows:
         script: python3 scripts/attach_public_testflight.py --recover submit
       - name: Verify external testing is active
         script: python3 scripts/attach_public_testflight.py --recover verify
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
