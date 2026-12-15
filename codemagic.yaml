@@ -47,6 +47,7 @@ workflows:
     triggering:
       events:
         - push
+      cancel_previous_builds: true
       branch_patterns:
         - pattern: 'codex/public-photo-import-testflight'
           include: true

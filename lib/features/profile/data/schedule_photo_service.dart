@@ -95,7 +95,7 @@ class SchedulePhotoService {
     }
     final scans = await Future.wait(images.map((image) async {
       try {
-        return (result: await _readPhoto(image), error: null);
+        return (result: await _readPhoto(kind, image), error: null);
       } catch (error) {
         return (result: null, error: error);
       }
@@ -107,7 +107,7 @@ class SchedulePhotoService {
     ]);
   }
 
-  Future<SchedulePhotoResult> _readPhoto(XFile image) async {
+  Future<SchedulePhotoResult> _readPhoto(ScheduleKind kind, XFile image) async {
     if (await image.length() > 8 * 1024 * 1024) {
       throw const FormatException('Choose a schedule photo smaller than 8 MB.');
     }
@@ -120,7 +120,9 @@ class SchedulePhotoService {
       'schedule': true,
     });
     return parseSchedulePhotoLines(
-        List<String>.from(evidence?['lines'] ?? const []));
+      List<String>.from(evidence?['lines'] ?? const []),
+      kind: kind,
+    );
   }
 }
 
@@ -156,9 +158,13 @@ final _photoDate = RegExp(
 final _endLabel = RegExp(
     r'\b(?:end(?:ing)? date|ends?(?: on)?|last (?:day|class|shift)|through|until)\b',
     caseSensitive: false);
+final _courseCode = RegExp(r'^[A-Z]{2,8}\s*\d{2,4}[A-Z]?\b');
 
 /// Reads explicit dates and shifts from recognized text for the review screen.
-SchedulePhotoResult parseSchedulePhotoLines(List<String> rawLines) {
+SchedulePhotoResult parseSchedulePhotoLines(
+  List<String> rawLines, {
+  ScheduleKind kind = ScheduleKind.school,
+}) {
   final lines = rawLines
       .map((line) => line
           .replaceAll(RegExp('[–—−]'), '-')
@@ -170,9 +176,16 @@ SchedulePhotoResult parseSchedulePhotoLines(List<String> rawLines) {
       .toList();
   final parts = <SchedulePhotoResult>[];
   String section = '';
+  String? courseName;
   bool uncertain = false;
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
+    if (kind == ScheduleKind.school && _courseCode.hasMatch(line)) {
+      final firstColumn = line.split('|').first.trim();
+      final time = _scheduleTimes(firstColumn).firstOrNull;
+      courseName = _scheduleLabel(firstColumn.substring(0, time?.start));
+      section = '';
+    }
     final end = _endLabel.firstMatch(line);
     if (end != null) {
       final suffix = line.substring(end.end);
@@ -214,9 +227,9 @@ SchedulePhotoResult parseSchedulePhotoLines(List<String> rawLines) {
       uncertain = true;
       continue;
     }
-    final label =
+    final label = courseName ??
         _scheduleLabel(line.replaceRange(range.start, range.end, '')) ??
-            (_scheduleTimes(prior).isEmpty ? _scheduleLabel(prior) : null);
+        (_scheduleTimes(prior).isEmpty ? _scheduleLabel(prior) : null);
     parts.add(SchedulePhotoResult(entries: [
       SchedulePhotoEntry(
           start: clock.$1,
@@ -340,7 +353,7 @@ String? _scheduleLabel(String text) {
       .trim();
   if (label.isEmpty ||
       !RegExp(r'[a-zA-Z]').hasMatch(label) ||
-      RegExp(r'^(?:time|schedule|days?|date|hours?|shift|class)$',
+      RegExp(r'^(?:times?|schedule|days?(?: and times?)?|(?:meeting )?dates?|hours?|shift|class)$',
               caseSensitive: false)
           .hasMatch(label)) return null;
   return label.length <= 100 ? label : label.substring(0, 100);

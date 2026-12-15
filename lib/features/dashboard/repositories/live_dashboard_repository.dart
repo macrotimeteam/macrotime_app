@@ -20,6 +20,9 @@ class LiveDashboardRepository implements DashboardRepository {
 
   static const _calculator = NutritionCalculator();
 
+  Future<void> markMealEaten(String id) async =>
+      (await openMeals()).markEaten(id);
+
   @override
   Future<DashboardSummary> load(DateTime date) async {
     final day = DateTime(date.year, date.month, date.day);
@@ -95,6 +98,7 @@ class LiveDashboardRepository implements DashboardRepository {
     final nutrition = _calculator.forEntry(entry);
 
     return MealSummary(
+      entryId: entry.id,
       name: entry.foodName,
       time: _timeLabel(entry),
       portion: entry.servings == 1

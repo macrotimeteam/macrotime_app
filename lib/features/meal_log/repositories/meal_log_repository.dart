@@ -158,6 +158,17 @@ class MealLogRepository {
         await _save(entries);
       });
 
+  /// Moves a planned meal into consumed totals without adding a second entry.
+  Future<void> markEaten(String id) => _serialize(() async {
+        final entries = await _load();
+        final index = entries.indexWhere((entry) => entry.id == id);
+        if (index == -1) throw StateError('The planned meal was not found.');
+        final entry = entries[index];
+        if (!entry.planned) return;
+        entries[index] = entry.copyWith(planned: false);
+        await _save(entries);
+      });
+
   /// Returns false without writing if the ID is absent. Repeating a deletion
   /// cannot remove the next entry, even when names, dates, and categories match.
   Future<bool> delete(String id) => _serialize(() async {

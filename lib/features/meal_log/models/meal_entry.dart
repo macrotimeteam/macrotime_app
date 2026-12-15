@@ -96,6 +96,7 @@ class MealEntry {
     /// Allows editing the meal's serving unit.
     double? servings,
     NutritionValues? nutritionPerServing,
+    bool? planned,
   }) =>
       MealEntry(
         id: id,
@@ -110,7 +111,7 @@ class MealEntry {
         servingUnit: servingUnit ?? this.servingUnit,
         referenceFoodId: referenceFoodId,
         servingGrams: servingGrams,
-        planned: planned,
+        planned: planned ?? this.planned,
         details: foodName == null || foodName == this.foodName ? details : null,
         servings: servings ?? this.servings,
         nutritionPerServing: nutritionPerServing ?? this.nutritionPerServing,

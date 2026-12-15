@@ -98,15 +98,17 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final account = widget.account;
     final userId = account?.uid ?? LocalProfileRepository.localUserId;
+    final dashboard = _dashboardFor(account);
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,
         children: [
           DashboardScreen(
             key: ValueKey(account?.uid),
-            repository: _dashboardFor(account),
+            repository: dashboard,
             goalsRevision: _goalsRevision,
             active: _selectedIndex == 0,
+            onMarkMealEaten: dashboard.markMealEaten,
             onOpenMealLog: () => setState(() => _selectedIndex = 2),
             onOpenCoach: _openCoach,
             onOpenKitchen: () => setState(() => _selectedIndex = 3),

@@ -29,12 +29,14 @@ class NutrientSummary {
 
 class MealSummary {
   const MealSummary({
+    this.entryId,
     required this.name,
     required this.time,
     required this.portion,
     required this.calories,
     required this.description,
   });
+  final String? entryId;
   final String name;
   final String time;
   final String portion;

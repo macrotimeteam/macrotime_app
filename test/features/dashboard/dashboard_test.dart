@@ -6,6 +6,15 @@ import 'package:macro_time/core/theme/app_theme.dart';
 import 'package:macro_time/features/dashboard/models/dashboard_summary.dart';
 import 'package:macro_time/features/dashboard/presentation/dashboard_screen.dart';
 import 'package:macro_time/features/dashboard/repositories/dashboard_repository.dart';
+import 'package:macro_time/features/dashboard/repositories/live_dashboard_repository.dart';
+import 'package:macro_time/features/dashboard/widgets/summary_card.dart';
+import 'package:macro_time/features/meal_log/models/meal_category.dart';
+import 'package:macro_time/features/meal_log/models/meal_entry.dart';
+import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
+import 'package:macro_time/features/meal_log/repositories/meal_log_repository.dart';
+import 'package:macro_time/features/meal_log/repositories/memory_meal_log_storage.dart';
+import 'package:macro_time/features/profile/data/local_profile_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/empty_preferences.dart';
 
 Future<void> _pumpApp(
@@ -30,6 +39,58 @@ Future<void> _pumpApp(
 
 void main() {
   setUp(useEmptyPreferences);
+  testWidgets('marks a planned meal as eaten without creating another entry',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final day = DateTime(2026, 3, 1);
+    final meals = MealLogRepository(MemoryMealLogStorage());
+    final repository = LiveDashboardRepository(
+      openMeals: () => meals,
+      profile: LocalProfileRepository(),
+      userId: LocalProfileRepository.localUserId,
+    );
+    await meals.add(MealEntry(
+      id: 'planned-rice-bowl',
+      date: day,
+      category: MealCategory.lunch,
+      foodName: 'Rice bowl',
+      servingLabel: '1 bowl',
+      planned: true,
+      servings: 2,
+      nutritionPerServing:
+          NutritionValues(calories: 200, protein: 10, carbs: 30, fat: 4),
+    ));
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.light,
+      home: Scaffold(
+          body: DashboardScreen(
+        repository: repository,
+        initialDate: day,
+        onMarkMealEaten: repository.markMealEaten,
+      )),
+    ));
+    await tester.pumpAndSettle();
+
+    NutrientSummary energy() =>
+        tester.widget<EnergyCard>(find.byType(EnergyCard)).energy;
+    expect(energy().amount, 0);
+    expect(energy().planned, 400);
+    final mark = find.text('Mark as eaten');
+    await tester.ensureVisible(mark);
+    await tester.tap(mark);
+    await tester.pumpAndSettle();
+    expect(mark, findsNothing);
+    expect(energy().amount, 400);
+    expect(energy().planned, isNull);
+    final meal = (await meals.loadForDate(day)).single;
+    expect(meal.id, 'planned-rice-bowl');
+    expect(meal.servings, 2);
+    expect(meal.planned, isFalse);
+    final revision = meals.revision;
+    await meals.markEaten(meal.id);
+    expect(meals.revision, revision);
+  });
+
   test('unknown nutrition stays unknown and over-goal progress is bounded', () {
     const unknown = NutrientSummary('Calories', null, 2200, 'kcal');
     expect(unknown.progress, isNull);

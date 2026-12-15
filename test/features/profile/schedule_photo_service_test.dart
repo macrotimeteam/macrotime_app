@@ -30,6 +30,36 @@ void main() {
     expect(result.entries.last.end, 120);
   });
 
+  test('uses course headings for meeting rows separated by table columns', () {
+    final result = parseSchedulePhotoLines([
+      'ART 100 Art History',
+      'Days: Asynchronous',
+      'Times:',
+      'CPSC 375 Intro. to Data Sci. & Big Data',
+      'Class | Meeting Dates | Days and Times | Room',
+      'Sec 01 - Class 18221 - Lecture | 08/22/2026 - 12/11/2026 | Days: Tuesday Thursday | EC 167',
+      'Times: 5:30PM to 6:45PM',
+      'CPSC 471 Computer Communications',
+      'Status | Units | Grading Basis',
+      'Class | Meeting Dates | Days and Times | Room',
+      'Sec 09 - Class 18623 - Discussion | 08/22/2026 - 12/11/2026 | Days: Monday Wednesday | E-SE022',
+      'Times: 8:30AM to 9:45AM',
+      'MUS 355 Film Music',
+      'Days: Monday Wednesday',
+      'Times: 11:30AM to 12:45PM',
+    ]);
+    expect(result.entries.map((entry) => entry.label), [
+      'CPSC 375 Intro. to Data Sci. & Big Data',
+      'CPSC 471 Computer Communications',
+      'MUS 355 Film Music',
+    ]);
+    expect(result.entries.map((entry) => entry.weekdays), [
+      {2, 4},
+      {1, 3},
+      {1, 3},
+    ]);
+  });
+
   test('leaves unreadable and conflicting entries for review', () {
     final result = parseSchedulePhotoLines([
       '9–5',

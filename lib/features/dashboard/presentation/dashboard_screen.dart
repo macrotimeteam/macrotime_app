@@ -12,6 +12,7 @@ class DashboardScreen extends StatefulWidget {
     this.onOpenCoach,
     this.onOpenProfile,
     this.onOpenKitchen,
+    this.onMarkMealEaten,
     this.initialDate,
     this.active = true,
     this.goalsRevision = 0,
@@ -20,6 +21,7 @@ class DashboardScreen extends StatefulWidget {
   final VoidCallback? onOpenMealLog;
   final VoidCallback? onOpenCoach;
   final VoidCallback? onOpenKitchen;
+  final Future<void> Function(String entryId)? onMarkMealEaten;
   final DateTime? initialDate;
   final VoidCallback? onOpenProfile;
   final bool active;
@@ -37,6 +39,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   DashboardSummary? _summary;
   bool _loading = true;
   bool _failed = false;
+  String? _mealBeingMarked;
   int _request = 0;
 
   @override
@@ -98,6 +101,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _refresh() async {
     await _load();
+  }
+
+  Future<void> _markEaten(String id, Future<void> Function(String) save) async {
+    if (_mealBeingMarked != null) return;
+    setState(() => _mealBeingMarked = id);
+    try {
+      await save(id);
+      if (!mounted) return;
+      await _load();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Could not mark the meal as eaten. Try again.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _mealBeingMarked = null);
+    }
   }
 
   String _label(DateTime date) =>
@@ -290,7 +310,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                   i < summary.plannedMeals.length;
                                   i++) ...[
                                 if (i > 0) const Divider(height: 24),
-                                _meal(
+                                _plannedMeal(
                                   summary.plannedMeals[i],
                                   summary.meals.length + i,
                                 ),
@@ -383,12 +403,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       );
 
+  Widget _plannedMeal(MealSummary meal, int index) {
+    final id = meal.entryId;
+    final save = widget.onMarkMealEaten;
+    return Column(
+      key: id == null ? null : ValueKey(id),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _meal(meal, index),
+        if (id != null && save != null)
+          TextButton.icon(
+            onPressed:
+                _mealBeingMarked == null ? () => _markEaten(id, save) : null,
+            icon: const Icon(Icons.check),
+            label: Text(_mealBeingMarked == id ? 'Saving…' : 'Mark as eaten'),
+          ),
+      ],
+    );
+  }
+
   Widget _meal(MealSummary meal, int index) => Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           tilePadding: EdgeInsets.zero,
           childrenPadding: const EdgeInsets.only(bottom: 12),
-          key: ValueKey('${_date.toIso8601String()}-$index'),
+          key: ValueKey(meal.entryId ?? '${_date.toIso8601String()}-$index'),
           title: Text(
             meal.name,
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
