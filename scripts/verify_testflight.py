@@ -88,13 +88,13 @@ class AppleClient:
         self.key_id = key_id
         self.issuer = issuer
 
-    def token(self, path):
+    def token(self, path, method="GET"):
         now = int(time.time())
         claims = {
             "iat": now,
             "exp": now + 300,
             "aud": "appstoreconnect-v1",
-            "scope": [f"GET {path}"],
+            "scope": [f"{method} {path}"],
         }
         claims.update({"iss": self.issuer} if self.issuer else {"sub": "user"})
         header = {"alg": "ES256", "kid": self.key_id, "typ": "JWT"}
