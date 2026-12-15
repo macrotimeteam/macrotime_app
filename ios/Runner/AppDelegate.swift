@@ -41,15 +41,34 @@ import firebase_messaging
           return
         }
         let classify = arguments["classify"] as? Bool ?? false
+        let schedule = arguments["schedule"] as? Bool ?? false
         DispatchQueue.global(qos: .userInitiated).async {
           do {
-            let evidence = try inspectFoodPhoto(photo.data, classify: classify)
+            let evidence = try inspectFoodPhoto(photo.data, classify: classify, schedule: schedule)
             DispatchQueue.main.async { result(evidence) }
           } catch {
             DispatchQueue.main.async {
               result(FlutterError(code: "unreadable_photo", message: nil, details: nil))
             }
           }
+        }
+      case "answerCoach":
+        guard #available(iOS 26.0, *),
+          case .available = SystemLanguageModel.default.availability,
+          let question = arguments["question"] as? String
+        else {
+          result(nil)
+          return
+        }
+        Task { @MainActor in
+          let session = LanguageModelSession(instructions: """
+            Answer brief, general questions about preparing food, meal planning,
+            and using the MacroTime nutrition tracker. You cannot read account
+            data or make changes. Do not claim to have logged food or changed a
+            plan. Avoid personalized targets or medical guidance. Use plain text.
+            """)
+          let reply = try? await session.respond(to: String(question.prefix(1000))).content
+          result(reply.map { String($0.prefix(1200)) })
         }
       case "estimate":
         if #available(iOS 26.0, *) {
@@ -86,7 +105,7 @@ import firebase_messaging
   }
 }
 
-private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: Any] {
+private func inspectFoodPhoto(_ data: Data, classify: Bool, schedule: Bool) throws -> [String: Any] {
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.usesLanguageCorrection = true
@@ -97,7 +116,11 @@ private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: A
     ]
     request.minimumTextHeight = 0.005
   }
-  guard let image = foodPhotoThumbnail(data, maxPixels: classify ? 3000 : 1800) else {
+  if schedule {
+    request.minimumTextHeight = 0.005
+    request.customWords = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "MW", "TTh"]
+  }
+  guard let image = foodPhotoThumbnail(data, maxPixels: (classify || schedule) ? 3000 : 1800) else {
     throw FoodEstimateError.unreadablePhoto
   }
   let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
@@ -107,7 +130,25 @@ private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: A
   } else {
     try handler.perform([request])
   }
-  let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+  let observations = request.results ?? []
+  if schedule {
+    var rows: [[VNRecognizedTextObservation]] = []
+    for observation in observations.sorted(by: { $0.boundingBox.midY > $1.boundingBox.midY }) {
+      let box = observation.boundingBox
+      if let first = rows.last?.first, abs(first.boundingBox.midY - box.midY)
+        <= min(first.boundingBox.height, box.height) * 0.5 {
+        rows[rows.count - 1].append(observation)
+      } else {
+        rows.append([observation])
+      }
+    }
+    return ["lines": rows.map { row in
+      row.sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+        .compactMap { $0.topCandidates(1).first?.string }
+        .joined(separator: " | ")
+    }]
+  }
+  let lines = observations.compactMap { $0.topCandidates(1).first?.string }
 
   var labels: [String] = []
   if classify {
@@ -119,9 +160,12 @@ private func inspectFoodPhoto(_ data: Data, classify: Bool) throws -> [String: A
       .map { $0.identifier }
   }
   var evidence: [String: Any] = ["lines": lines, "labels": labels]
-  if classify, let thumbnail = foodPhotoThumbnail(data, maxPixels: 1280),
-    let jpeg = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.82) {
-    evidence["cloudPhoto"] = FlutterStandardTypedData(bytes: jpeg)
+  if classify {
+    let request = VNDetectBarcodesRequest()
+    request.symbologies = [.ean8, .ean13, .upce, .itf14]
+    try? handler.perform([request])
+    let codes = Set((request.results ?? []).compactMap { $0.payloadStringValue })
+    if codes.count == 1 { evidence["barcode"] = codes.first }
   }
   return evidence
 }

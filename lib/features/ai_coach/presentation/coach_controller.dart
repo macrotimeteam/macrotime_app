@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:async';
 import 'package:macro_time/features/ai_coach/data/coach_chat_repository.dart';
 import 'package:macro_time/features/ai_coach/services/coach_meal_log.dart';
@@ -78,12 +79,14 @@ class CoachController extends ChangeNotifier {
   String? get activeChatId => _activeChatId;
   String? get savedPlanId => _savedPlanId;
   bool get revisingSavedPlan {
-    final saved = _recentPlans.where((plan) => plan.id == _savedPlanId).firstOrNull;
+    final saved =
+        _recentPlans.where((plan) => plan.id == _savedPlanId).firstOrNull;
     if (saved == null || _currentPlan == null) return false;
     return _currentPlan!.meals.any((meal) =>
         meal.loggedEntryId == null &&
         saved.meals.any((original) => original.id == meal.id));
   }
+
   List<CoachChat> get chats => _chats.values.toList()
     ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
@@ -301,10 +304,11 @@ class CoachController extends ChangeNotifier {
         await target.apply(changes, const {},
             expectedVersions: versions, details: _detailsFor(result));
       }
+      final answer = await _localCoachAnswer(result, job.message);
       if (_active(request)) {
         _backgroundId = null;
         if (chatRepository != null) _handledJobId = job.id;
-        _applyToolResult(result);
+        _applyToolResult(result, messageOverride: answer);
       }
     } on StateError catch (error) {
       _fail(
@@ -830,7 +834,9 @@ class CoachController extends ChangeNotifier {
               _toolBase?.id == job.id) {
         unawaited(_retireBackgroundPlan(job.id));
       }
-      _applyToolResult(result);
+      final answer = await _localCoachAnswer(
+          result, _toolRequest?['message'] as String? ?? '');
+      if (_active(request)) _applyToolResult(result, messageOverride: answer);
     } catch (failure) {
       if (!_active(request)) return;
       if (failure is CoachSessionChanged) {
@@ -867,7 +873,21 @@ class CoachController extends ChangeNotifier {
     }
   }
 
-  void _applyToolResult(CoachTurnResult result) {
+  Future<String?> _localCoachAnswer(
+      CoachTurnResult result, String question) async {
+    if (!result.canAnswerOnDevice || question.trim().isEmpty) return null;
+    const channel = MethodChannel('macrotime/food_vision');
+    try {
+      final answer = await channel.invokeMethod<String>('answerCoach', {
+        'question': question,
+      }).timeout(const Duration(seconds: 15));
+      return answer?.trim().isNotEmpty == true ? answer!.trim() : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  void _applyToolResult(CoachTurnResult result, {String? messageOverride}) {
     if (result.kind == CoachTurnKind.planningChoice ||
         result.kind == CoachTurnKind.kitchenEmpty) {
       _replace(result.message, CoachMessageState.complete);
@@ -907,7 +927,7 @@ class CoachController extends ChangeNotifier {
                 result.plan != null &&
                 !result.restaurantOrderLogged
             ? _planConfirmation(result, hadPlan)
-            : result.message,
+            : messageOverride ?? result.message,
         CoachMessageState.complete,
         plan: result.planChanged ? result.plan : null,
         loggedMeals: result.loggedMeals);

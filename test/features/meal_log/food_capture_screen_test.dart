@@ -6,7 +6,6 @@ import 'package:macro_time/features/profile/presentation/barcode_scanner_screen.
 import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/meal_log/presentation/food_capture_screen.dart';
 import 'package:macro_time/features/meal_log/services/food_photo_service.dart';
-import 'package:macro_time/features/meal_log/services/gemini_meal_photo.dart';
 import 'package:macro_time/features/profile/data/food_data_central.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 
@@ -62,28 +61,13 @@ class _ProductPhotos extends FoodPhotoService {
       const PhotoEvidence(['Example brand', 'Vanilla yogurt'], []);
 
   @override
-  Future<FoodPhotoAnalysis> analyze(PhotoEvidence evidence, String context) async =>
-      (estimate: null, product: const PhotoProductIdentity('Vanilla yogurt',
-          brand: 'Example brand'));
-}
-
-class _GeminiReply extends GeminiMealPhoto {
-  @override
-  Future<Map<String, dynamic>> analyze(
-    Uint8List photo, {
-    required String description,
-    required String label,
-    required String modifiers,
-  }) async =>
-      {
-        'confidence': 'high',
-        'name': 'Apple pie, apple',
-        'portion': '1 slice',
-        'calories': 220,
-        'protein': 2,
-        'carbs': 32,
-        'fat': 9,
-      };
+  Future<FoodPhotoAnalysis> analyze(
+          PhotoEvidence evidence, String context) async =>
+      (
+        estimate: null,
+        product:
+            const PhotoProductIdentity('Vanilla yogurt', brand: 'Example brand')
+      );
 }
 
 void main() {
@@ -92,15 +76,17 @@ void main() {
     await FoodDataCentral.load();
   });
 
-  test('Gemini cannot turn an intact apple into apple pie', () async {
+  test('on-device estimate cannot turn an intact apple into apple pie',
+      () async {
     const channel = MethodChannel('macrotime/food_vision');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final estimateCalls = <String>[];
+    var name = 'Apple pie, apple';
     messenger.setMockMethodCallHandler(channel, (call) async {
       estimateCalls.add(call.method);
       return {
-        'name': 'Apple',
+        'name': name,
         'portion': '1 fruit',
         'calories': 95,
         'protein': .5,
@@ -109,14 +95,12 @@ void main() {
       };
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    final service = FoodPhotoService(gemini: _GeminiReply());
-    final estimate = await service.estimate(
-        PhotoEvidence(const [], const ['food', 'fruit', 'apple'],
-            cloudPhoto: Uint8List(1)),
-        '');
-
-    expect(estimateCalls, ['estimate']);
-    expect(estimate?.food.name, 'Apple');
+    final service = FoodPhotoService();
+    const photo = PhotoEvidence([], ['food', 'fruit', 'apple']);
+    expect(await service.estimate(photo, ''), isNull);
+    name = 'Apple';
+    expect((await service.estimate(photo, ''))?.food.name, 'Apple');
+    expect(estimateCalls, ['estimate', 'estimate']);
   });
 
   Future<void> openPhoto(WidgetTester tester, FoodCaptureScreen screen) async {
@@ -131,7 +115,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('a package photo shows a catalog match for review', (tester) async {
+  testWidgets('a package photo shows a catalog match for review',
+      (tester) async {
     FoodLogSelection? selected;
     await openPhoto(
         tester,

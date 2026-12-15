@@ -8,6 +8,7 @@ const { evaluatePlanAgainstGoals, isCompleteDayRequest } = require("./meal_plan_
 const { createLocalMeals } = require("./coach_local_meals");
 const { fitDayPortions } = require("./coach_plan_fit");
 const { basicPlan, planningScope } = require("./coach_basic_plan");
+const { coachHelp, slotIn, parseReportedMeal, readMenuOrder, loggedPortion, mealTime, freeCoachAnswer } = require("./coach_free");
 const { foods: basicFoods } = require("./coach_basic_recipes");
 const { parseWorkSchedule, conflictingShift } = require("./coach_work_schedule");
 const { parseKitchenEquipment, checkCookingEquipment } = require("./coach_kitchen_equipment");
@@ -15,6 +16,7 @@ const { operations: preferenceOperations, applyPreferenceChanges } = require("./
 const { mergeFoodPreferences } = require("./coach_food_profile");
 const { digest } = require("./coach_action_store");
 const { intentTool, isClearNewPlanRequest, isMealReport, isProteinBudgetRequest, validateIntent, assertScope, verifyGoals } = require("./coach_action_intent");
+const slotTimes = { breakfast: "08:00", lunch: "12:00", snack: "15:00", dinner: "18:00" };
 const macros = ["calories", "protein", "carbs", "fat"];
 const optionalNutrients = ["saturatedFat", "transFat", "cholesterol", "sodium", "fiber", "totalSugars", "addedSugars", "vitaminD", "calcium", "iron", "potassium"];
 function menuWords(value) {
@@ -246,7 +248,7 @@ function parseCoachActionRequest(data) {
 const planningTools = tools.filter(tool => ["search_foods", "replace_plan"].includes(tool.name));
 
 function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDatabase, restaurantLookup, store, HttpsError, now = Date.now,
-  backgroundPlanning = false, basicMealPlanning = false }) {
+  backgroundPlanning = false, basicMealPlanning = false, freeMode = false }) {
   return async request => {
     const uid = requireAuth(request);
     const data = request.data;
@@ -266,7 +268,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
     const basicDraft = basicMealPlanning && local && data.planningMode != null && !reportedMeal;
     let context;
     try { context = await store.context(uid, data.currentDate, { useKitchen: data.planningMode === "kitchen",
-      ...(basicDraft ? { includePlanningProfile: true } : {}) }); }
+      ...(basicDraft || freeMode ? { includePlanningProfile: true } : {}) }); }
     catch (_) { throw new HttpsError("unavailable", "Your nutrition context could not be loaded. Please retry."); }
     const goals = local ? fallbackGoals : context.goals ?? fallbackGoals;
     const temporaryGoals = local ? data.localGoals == null : !context.goals;
@@ -276,7 +278,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       ...mergeFoodPreferences(context.accountFoodPreferences ?? data.localFoodPreferences ?? profile, context.coachPreferences),
       equipment: context.coachPreferences?.equipment ?? null,
     };
-    const profileFoodPreferences = { dietaryPreferences: (basicDraft ? context.planningProfile?.dietaryPreferences : null) ??
+    const profileFoodPreferences = { dietaryPreferences: (basicDraft || freeMode ? context.planningProfile?.dietaryPreferences : null) ??
       data.localFoodPreferences?.dietaryPreferences ?? profile?.dietaryPreferences ?? [] };
     const preferenceChanges = [];
     const inventory = context.inventory;
@@ -314,11 +316,11 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         planChanged: false, plan: null, goals, temporaryGoals, focusMealIds: [], receipts: [] };
     let banned;
     try {
-      const allergies = (basicDraft ? context.planningProfile?.allergies : null) ?? profile?.allergies ?? [];
+      const allergies = (basicDraft || freeMode ? context.planningProfile?.allergies : null) ?? profile?.allergies ?? [];
       banned = restrictions({ allergiesEstablished: true, dietaryPreferencesEstablished: true,
         allergies, dietaryPreferences: profileFoodPreferences.dietaryPreferences, likes: [], dislikes: [] },
-        { allowCustomDiets: !basicDraft && data.localFoodPreferences?.dietaryPreferences != null });
-      if (basicDraft) {
+        { allowCustomDiets: !basicDraft && !freeMode && data.localFoodPreferences?.dietaryPreferences != null });
+      if (basicDraft || freeMode) {
         if (banned.includes("wheat") || banned.includes("gluten")) banned.push("oats");
         if (banned.some(term => /^(?:nuts?|nut allergy)$/.test(term))) banned.push("walnuts", "peanuts");
         if (banned.some(term => /^(?:legumes?|pulses?)$/.test(term))) banned.push("lentils", "chickpeas", "beans", "soy", "tofu");
@@ -516,6 +518,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
       if (banned.some(term => new RegExp(`(^|[^a-z])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:s|es)?(?=$|[^a-z])`, "i").test(value))) throw Error("allergy or dietary conflict");
     };
     async function food(id) {
+      if (freeMode && basicFoods[id] && !foodCache.has(id)) foodCache.set(id, safeFood(basicFoods[id]));
       if (!foodCache.has(id)) {
         if (!current?.plan.meals.some(m => m.ingredients.some(i => i.fdcId === id))) throw Error("search for the actual food first");
         await enforceRateLimit(uid, "coachSearch");
@@ -912,7 +915,7 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           if (card.loggedEntryId) sources.set(card.loggedEntryId, card);
         }
         const plannedDates = new Set(meals.map(meal => meal.date));
-        const unchanged = (proteinBudget || correctedDate) ? (plan?.meals ?? []).filter(meal => !plannedDates.has(onDate(meal))) : [];
+        const unchanged = (proteinBudget || correctedDate || orderStaged || (freeMode && !basicDraft)) ? (plan?.meals ?? []).filter(meal => !plannedDates.has(onDate(meal))) : [];
         for (const row of consumed) {
           if (unchanged.length + meals.length + cards.length >= mealPlanLimit) break;
           if (!plannedDates.has(row.date)) continue;
@@ -930,7 +933,6 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
         }
         const combined = [...unchanged, ...meals, ...cards];
         if (cards.length || unchanged.length) {
-          const slotTimes = { breakfast: "08:00", lunch: "12:00", snack: "15:00", dinner: "18:00" };
           combined.sort((a, b) => onDate(a).localeCompare(onDate(b)) ||
             (a.time ?? slotTimes[a.slot]).localeCompare(b.time ?? slotTimes[b.slot]));
         }
@@ -1056,34 +1058,201 @@ function createCoachActions({ requireAuth, enforceRateLimit, callGemini, foodDat
           proteinMessage(proteinBudget.original, false) + " I couldn’t verify a better version within that limit.");
     }
 
-    if (basicDraft) {
+    async function prepareBasicPlan(day, requested) {
       const kitchen = data.planningMode === "kitchen";
-      const requested = planningScope(data.message, kitchen);
-      const day = singlePlanningDate(data.message, data.currentDate);
-      if (!requested || !day || day < data.currentDate || explicitProteinBudget) {
-        return passiveResult("clarification", "Basic planning supports one day or one meal. Try ‘Plan my meals today’ or ‘Plan dinner tomorrow.’");
+      if (!requested || !day || day < data.currentDate) {
+        return ["clarification", "Try planning one day or meal, such as ‘Plan my meals today’ or ‘Plan dinner tomorrow.’"];
       }
       if (profile?.medicalConstraints?.length) {
-        return passiveResult("clarification", "Basic planning can’t account for the medical restrictions in your Food Profile.");
+        return ["clarification", "Basic planning can’t account for the medical restrictions in your Food Profile."];
       }
       const result = basicPlan({ day, requested, fixedRows: fixedSchedule().filter(row => row.date === day),
         currentTime: day === data.currentDate ? data.currentTime : null, workSchedule, goals, banned,
         likes: coachPreferences.likes, dislikes: coachPreferences.dislikes, equipment: kitchenEquipment,
         inventory: kitchen ? inventory : null });
-      if (result.status === "kitchen") return passiveResult("kitchenEmpty",
-        "I couldn’t match a recipe to the quantities and prepared ingredients in your Kitchen. Would you like to Plan Freely?");
-      if (result.status === "alreadyPlanned") return passiveResult("conversation", "Meal Log already has entries for those meals.");
-      if (result.status === "calorieLimit") return passiveResult("conversation", "Your logged or planned meals already use this day’s calorie budget.");
-      if (result.status !== "ready") return passiveResult("clarification",
-        "I couldn’t fit recipes to the available meal times, restrictions, and nutrition targets. Try a different meal or day.");
-      interpretation = { mode: "action", actions: [{ kind: "generation", completeDay: requested.length > 1 }] };
+      if (result.status === "kitchen") return ["kitchenEmpty",
+        "I couldn’t match a recipe to the quantities and prepared ingredients in your Kitchen. Would you like to Plan Freely?"];
+      if (result.status === "alreadyPlanned") return ["conversation", "Meal Log already has entries for those meals."];
+      if (result.status === "calorieLimit") return ["conversation", "Your logged or planned meals already use this day’s calorie budget."];
+      if (result.status !== "ready") return ["clarification",
+        "I couldn’t fit recipes to the available meal times, restrictions, and nutrition targets. Try a different meal or day."];
       for (const meal of result.meals) for (const item of meal.ingredients) {
         foodCache.set(item.fdcId, safeFood(basicFoods[item.fdcId]));
       }
+      const snapshot = { plan, focus, changed };
       const verification = await execute("replace_plan", { meals: result.meals, fullDay: requested.length > 1 });
-      const completed = verification.error ? verification : planningResult();
-      if (completed.error) return passiveResult("clarification", "I couldn’t verify a plan within your nutrition targets.");
-      return completed;
+      if (verification.error) {
+        ({ plan, focus, changed } = snapshot);
+        return ["clarification", "I couldn’t verify a replacement within your nutrition targets."];
+      }
+      return null;
+    }
+
+    if (basicDraft && !explicitProteinBudget) {
+      const requested = planningScope(data.message, data.planningMode === "kitchen");
+      interpretation = { mode: "action", actions: [{ kind: "generation", completeDay: (requested?.length ?? 0) > 1 }] };
+      const problem = await prepareBasicPlan(singlePlanningDate(data.message, data.currentDate), requested);
+      return problem ? passiveResult(...problem) : planningResult();
+    }
+
+    if (freeMode) {
+      const message = data.message;
+      const selected = slotIn(message);
+      const namedDate = /\b(?:today|tomorrow|yesterday|\d{4}-\d{2}-\d{2})\b/i.test(message);
+      const day = /\byesterday\b/i.test(message)
+        ? new Date(Date.parse(data.currentDate + "T12:00:00Z") - 86400000).toISOString().slice(0, 10)
+        : singlePlanningDate(message, data.currentDate);
+      const replan = /\b(?:replan|rebalance|readjust|rework|adjust|plan.*around)\b/i.test(message);
+      const actionIntent = (...actions) => ({ mode: "action", actions });
+      const generation = { kind: "generation", completeDay: true };
+
+      if (explicitProteinBudget) {
+        const problem = await prepareBasicPlan(proteinBudget.day, Object.keys(slotTimes));
+        return problem ? finishProteinBudget() :
+          completeTurn("complete", proteinMessage(proteinBudget.best, true));
+      }
+
+      const reported = parseReportedMeal(message);
+      const correction = local && reported && !/\b(?:also|another|more|extra)\b/i.test(message)
+        ? loggedPortion(message, local.list(), namedDate ? day : null) : null;
+      if (correction?.ambiguous) return passiveResult("clarification", "Which day or meal should I correct?");
+      if (correction?.meal) {
+        const { meal, servings } = correction;
+        interpretation = actionIntent({ kind: "edit_log", mealIds: [meal.id], servings }, ...(replan ? [generation] : []));
+        const snapshot = { plan, focus, changed };
+        await execute("edit_logged_meal", { id: meal.id, servings });
+        const problem = replan ? await prepareBasicPlan(meal.date, Object.keys(slotTimes)) : null;
+        // Older clients require a verified plan-mutation receipt for a new preview.
+        if (!replan || problem) ({ plan, focus, changed } = snapshot);
+        return completeTurn("complete", `Updated ${meal.name} to ${servings} serving in Meal Log.` +
+          (replan ? problem ? " " + problem[1] : " I rebalanced the remaining meals." : ""));
+      }
+
+      if (local && reported) {
+        if (!day || day > data.currentDate || selected.length !== 1) {
+          return passiveResult("clarification", "Tell me the day and meal, such as ‘I ate animal fries for lunch today.’");
+        }
+        const order = readMenuOrder(reported, message);
+        interpretation = actionIntent({ kind: "log" }, ...(replan ? [generation] : []));
+        if (order?.length === 0) return passiveResult("clarification",
+          "I couldn’t match every item on that order. Check the names or enter them in Meal Log.");
+        if (order) {
+          for (const { item, servings } of order) {
+            restaurantFoods.set(item.id, item);
+            if (!local.list().some(row => !row.planned && row.date === day && row.slot === selected[0] &&
+              row.servings === servings && sameRestaurantItem(row, item))) {
+              await execute("log_restaurant_food", { restaurantId: item.id, servings, date: day, slot: selected[0] });
+            }
+          }
+        } else {
+          const weighed = reported.match(/^(\d+(?:\.\d+)?)\s*(grams?|g)\s+(?:of\s+)?([a-z][a-z -]+)$/i);
+          if (!weighed || !(Number(weighed[1]) > 0 && Number(weighed[1]) <= 2000)) {
+            return passiveResult("clarification", "Try an exact food and weight, such as ‘I ate 150 g cooked chicken breast for lunch,’ or add it in Meal Log.");
+          }
+          const matches = Object.values(basicFoods).filter(item =>
+            [item.name, ...item.kitchenNames].some(name => menuWords(name) === menuWords(weighed[3])));
+          if (matches.length !== 1) return passiveResult("clarification",
+            "I couldn’t verify that food and preparation. Choose a database match in Meal Log.");
+          const [food] = matches;
+          foodCache.set(food.fdcId, safeFood(food));
+          await execute("log_food", { fdcId: food.fdcId, grams: Number(weighed[1]), date: day, slot: selected[0] });
+        }
+        orderStaged = true;
+        const problem = replan ? await prepareBasicPlan(day, Object.keys(slotTimes)) : null;
+        const reply = receipts.some(receipt => receipt.tool === "log_food" || receipt.tool === "log_restaurant_food")
+          ? "Logged the food in Meal Log." : "The order is already in Meal Log.";
+        const summary = reply + (replan ? problem ? " " + problem[1] : " I rebalanced the remaining meals." : "");
+        return receipts.length ? completeTurn("complete", summary) : passiveResult("conversation", summary);
+      }
+
+      if (current && /\b(?:move|change|reschedule|set|shift)\b/i.test(message) && selected.length === 1) {
+        const time = mealTime(message);
+        const matches = current.plan.meals.filter(meal => meal.slot === selected[0] &&
+          !alreadyConsumed(meal) && (!namedDate || onDate(meal) === day));
+        if (time && matches.length === 1) {
+          interpretation = actionIntent({ kind: "schedule", mealIds: [matches[0].id], time });
+          const result = await execute("set_meal_times", { updates: [{ mealId: matches[0].id, time }] });
+          if (result.error) return passiveResult("clarification", "That time conflicts with your schedule. Choose another time.");
+          return completeTurn("complete", `Moved ${selected[0]} to ${time} in the meal plan.`);
+        }
+        return passiveResult("clarification", "Specify the meal and time, such as ‘Move dinner to 7:30 PM.’ Include a date if your plan includes more than one day.");
+      }
+
+      const requestedMacros = [ ["calories", /\bcalories?\b/i], ["protein", /\bprotein\b/i],
+        ["carbs", /\bcarb(?:s|ohydrates)?\b/i], ["fat", /\b(?:fat|fats)\b/i] ]
+        .filter(([, pattern]) => pattern.test(message)).map(([key]) => key);
+      const reduce = /\b(?:less|lower|reduce|fewer|decrease|cut)\b/i.test(message);
+      const increase = /\b(?:more|increase|raise|boost|add)\b/i.test(message);
+      if (local && current && requestedMacros.length === 1 && reduce !== increase &&
+          !/\b(?:how|why|is|what|should|could i|swap|replace|without|skip|only|half|double|\d+)\b/i.test(message)) {
+        const nutrient = requestedMacros[0];
+        const draft = current.plan.meals.filter(meal => meal.ingredients.length &&
+          !alreadyConsumed(meal) && (!selected.length || selected.includes(meal.slot)) &&
+          (!namedDate || onDate(meal) === day));
+        const dates = new Set(draft.map(onDate));
+        if (dates.size !== 1) return passiveResult("clarification", "Which day and meal would you like me to adjust?");
+        const direction = reduce ? "decrease" : "increase";
+        const hint = reduce ? "There’s no verified portion I can reduce for that target."
+          : "I couldn’t increase that nutrient without exceeding another target.";
+        const candidates = [];
+        for (const meal of draft) {
+          if (meal.ingredients.some(item => item.unit !== "g" || !item.fdcId)) continue;
+          const basis = await originalNutrition(meal.id);
+          for (const item of basis.ingredients) {
+            const grams = Math.round(item.grams * (reduce ? .85 : 1.15) * 10) / 10;
+            if (grams >= 1 && Math.abs(grams - item.grams) > .05 && item.per100g[nutrient] > 0) {
+              candidates.push({ meal, item, grams, impact: item.per100g[nutrient] * Math.abs(grams - item.grams) });
+            }
+          }
+        }
+        candidates.sort((a, b) => b.impact - a.impact);
+        for (const { meal, item, grams } of candidates) {
+          interpretation = actionIntent({ kind: "nutrition", mealIds: [meal.id], nutrient, direction });
+          const snapshot = { plan, focus, changed };
+          try {
+            await execute("adjust_ingredient_portions", { meals: [{ mealId: meal.id,
+              portions: [{ ingredientIndex: item.ingredientIndex, grams }] }] });
+            const exceeded = budgetCheck(plan.meals, { baseline: current.plan.meals, preserveExcess: true })
+              .some(result => Object.keys(result.over).length);
+            if (!exceeded && !verifyGoals(interpretation, current.plan, plan, receipts, grounded).length) {
+              return completeTurn("complete", `Adjusted ${meal.slot} to have ${reduce ? "less" : "more"} ${nutrient}.`);
+            }
+            receipts.pop();
+          } catch (error) {
+            if (!validationMessages.has(error.message)) throw error;
+          }
+          ({ plan, focus, changed } = snapshot);
+        }
+        return passiveResult("conversation", hint);
+      }
+
+      if (current && /^(?:please )?(?:undo|discard)(?: (?:the|this|my|last|previous) (?:plan|change|edit))?[.!]?$/i.test(message.trim())) {
+        const undo = /\bundo\b/i.test(message), prior = recent.find(version => version.versionId !== current.versionId);
+        if (undo && !prior) return passiveResult("conversation", "There’s no earlier draft in this conversation.");
+        interpretation = actionIntent({ kind: undo ? "undo" : "discard" });
+        try {
+          if (undo) await execute("restore_plan", { versionId: prior.versionId });
+          else await execute("discard_plan", {});
+        } catch (error) {
+          if (!validationMessages.has(error.message)) throw error;
+          return passiveResult("clarification", "I couldn’t restore that version with your current restrictions.");
+        }
+        return completeTurn("complete", undo ? "Restored the earlier draft." : "Discarded the draft.");
+      }
+
+      if (local && current && replan && !/\b(?:less|lower|increase|more|without|skip|swap|replace|instead|reduce|remove|add)\b/i.test(message)) {
+        const dates = [...new Set(current.plan.meals.map(onDate))];
+        const planDate = namedDate ? day : dates.length === 1 ? dates[0] : null;
+        interpretation = actionIntent(generation);
+        const problem = await prepareBasicPlan(planDate, Object.keys(slotTimes));
+        return problem ? passiveResult(...problem) : completeTurn("complete", "Rebalanced your meal plan.");
+      }
+      const consumed = local ? totals(local.consumed().filter(meal => meal.date === day)) : context.nutrition?.consumed;
+      const remainingGoals = consumed && Object.fromEntries(macros.map(key => [key, goals[key] - consumed[key]]));
+      const answer = freeCoachAnswer(message, { consumed, targets: goals, remaining: remainingGoals });
+      const generalQuestion = /^(?:how (?:do|does|can|to|long)|what (?:is|are|does)|why (?:is|are|does)|can you explain)\b/i.test(message.trim());
+      return { ...passiveResult("conversation", answer),
+        ...(answer === coachHelp && generalQuestion ? { canAnswerOnDevice: true } : {}) };
     }
 
     const conversation = contents(data.message, data.history);

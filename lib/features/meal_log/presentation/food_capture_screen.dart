@@ -209,7 +209,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
   }
 
   Future<void> _identifyPackage() => _run(() async {
-        final product = await _photos.identifyProduct(_front!);
+        final product = _photos.identifyProduct(_front!);
         if (!mounted || MealPlanningActivity.isPlanning(context, listen: false))
           return;
         if (product == null) {
@@ -507,11 +507,11 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
           onPressed: _busy ? null : _searchOnline,
           child: const Text('Find product in Open Food Facts'),
         ),
-        if (_front?.cloudPhoto != null)
+        if (_front?.barcode != null)
           TextButton.icon(
             onPressed: _busy ? null : _identifyPackage,
             icon: const Icon(Icons.auto_awesome_outlined),
-            label: const Text('Identify with Gemini'),
+            label: const Text('Look up photo barcode'),
           ),
         ..._productCards(),
         if (_message != null) _status(),
@@ -656,7 +656,7 @@ class _FoodCaptureScreenState extends State<FoodCaptureScreen> {
               Text('Food photo', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 6),
               const Text(
-                'Analyze a meal or package with Gemini. Confirm a product match before adding it.',
+                'Identify a meal or package using your phone. Review the result before adding it.',
               ),
               const SizedBox(height: 12),
               Row(

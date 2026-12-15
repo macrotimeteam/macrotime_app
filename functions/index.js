@@ -23,6 +23,7 @@ const { createMealPlanAdjust } = require("./meal_plan_adjust");
 const { createCoachActions } = require("./coach_actions");
 const { createCoachPlanJobs } = require("./coach_plan_jobs");
 const { createActionStore } = require("./coach_action_store");
+const { freeCoachAnswer } = require("./coach_free");
 const { createRestaurantLookup } = require("./coach_restaurant_food");
 const { createFoodDatabase } = require("./coach_food_database");
 const { readGeminiStream } = require("./coach_stream");
@@ -33,6 +34,9 @@ const { productPhotoInstruction, readProductPhoto } = require("./product_photo")
 
 initializeApp();
 
+// The shipped app uses the no-Gemini paths. Re-enabling the paid provider
+// requires an explicit environment setting and a deployment.
+const freeCoach = process.env.MACROTIME_COACH_MODE !== "gemini";
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
 const usdaApiKey = defineSecret("USDA_API_KEY");
 
@@ -67,7 +71,7 @@ const HOURLY_LIMITS = {
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
 const callOptions = {
-  secrets: [geminiApiKey],
+  secrets: freeCoach ? [] : [geminiApiKey],
   enforceAppCheck: ENFORCE_APP_CHECK,
   region: "us-central1",
   timeoutSeconds: 60,
@@ -260,11 +264,12 @@ exports.coachMealPlanAdjust = onCall(callOptions, createMealPlanAdjust({
 const coachActionDependencies = {
   requireAuth, enforceRateLimit, callGemini, HttpsError,
   basicMealPlanning: true,
+  freeMode: freeCoach,
   restaurantLookup: createRestaurantLookup({ callGemini }),
   foodDatabase: createFoodDatabase({ key: () => usdaApiKey.value(), fetchImpl: fetch }),
   store: createActionStore(getFirestore),
 };
-exports.coachActions = onCall({ ...callOptions, secrets: [geminiApiKey, usdaApiKey], timeoutSeconds: 120 },
+exports.coachActions = onCall({ ...callOptions, secrets: [...callOptions.secrets, usdaApiKey], timeoutSeconds: 120 },
   createCoachActions(coachActionDependencies));
 
 const planJobs = createCoachPlanJobs({
@@ -288,7 +293,7 @@ exports.registerCoachPlanNotification = onCall(planRequestOptions, planJobs.regi
 exports.retireCoachMealPlan = onCall(planRequestOptions, planJobs.retire);
 exports.runCoachMealPlan = onDocumentCreated({
   document: "ai_usage/{uid}/coach_plan_queue/{requestId}",
-  region: callOptions.region, secrets: [geminiApiKey, usdaApiKey],
+  region: callOptions.region, secrets: [...callOptions.secrets, usdaApiKey],
   timeoutSeconds: 240, memory: "512MiB", maxInstances: 10, retry: true,
 }, planJobs.work);
 
@@ -313,6 +318,11 @@ exports.coachChat = onCall(callOptions, async (request, response) => {
     currentDate: coach.date(request.data?.currentDate),
     nutrition: coach.nutritionContext(request.data?.nutritionContext, selectedDate),
   };
+  if (freeCoach) {
+    const reply = freeCoachAnswer(message, context.nutrition ?? {});
+    if (emit) await emit({ type: "complete" });
+    return { message: reply, reply };
+  }
   if (emit) await emit({ type: "status", text: "Preparing a quick answer…" });
   const reply = await callGemini({
     contents: coach.contents(message.trim(), request.data?.history),
@@ -506,6 +516,11 @@ async function enforceRateLimit(uid, bucket, countToAdd = 1) {
 
 async function callGemini({ parts, contents, systemInstruction, jsonResponse, responseJsonSchema, functionDeclarations,
   onStreamEvent, signal, googleSearch = false, timeoutMs = GEMINI_TIMEOUT_MS, providerTimeoutMs = GEMINI_TIMEOUT_MS }) {
+  if (freeCoach) {
+    throw new HttpsError("failed-precondition",
+      "This version used online AI. Update MacroTime to use the current Coach and on-device photo tools.",
+      { reason: "on-device-version-required" });
+  }
   const body = {
     contents: contents ?? [{ role: "user", parts }],
     ...(systemInstruction

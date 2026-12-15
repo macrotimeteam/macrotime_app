@@ -3,7 +3,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:macro_time/features/profile/models/food_record.dart';
 import 'package:macro_time/features/meal_log/models/nutrition_values.dart';
 import 'package:macro_time/features/meal_log/services/photo_food_text.dart';
-import 'package:macro_time/features/meal_log/services/gemini_meal_photo.dart';
 import 'package:macro_time/features/profile/data/food_data_central.dart';
 
 class FoodLogSelection {
@@ -41,27 +40,6 @@ class PhotoProductIdentity {
           brand!,
         name,
       ].join(' ');
-
-  static PhotoProductIdentity? fromGemini(Map<String, dynamic> response) {
-    if (response['confidence'] != 'high' || response['kind'] != 'product') {
-      return null;
-    }
-    String? field(String key) =>
-        response[key] is String && (response[key] as String).trim().isNotEmpty
-            ? (response[key] as String).trim()
-            : null;
-    final name = field('name');
-    if (name == null) return null;
-    final barcode = field('barcode');
-    return PhotoProductIdentity(
-      name,
-      brand: field('brand'),
-      barcode:
-          barcode != null && RegExp(r'^(?:\d{8}|\d{12,14})$').hasMatch(barcode)
-              ? barcode
-              : null,
-    );
-  }
 }
 
 typedef FoodPhotoAnalysis = ({
@@ -70,12 +48,12 @@ typedef FoodPhotoAnalysis = ({
 });
 
 class PhotoEvidence {
-  const PhotoEvidence(this.lines, this.labels, {this.image, this.cloudPhoto});
+  const PhotoEvidence(this.lines, this.labels, {this.image, this.barcode});
 
   final List<String> lines;
   final List<String> labels;
   final Uint8List? image;
-  final Uint8List? cloudPhoto;
+  final String? barcode;
 
   String? wholeFruitHint(String context) {
     if (context.trim().isNotEmpty) return wholeFruitName(context);
@@ -88,13 +66,10 @@ class PhotoEvidence {
 }
 
 class FoodPhotoService {
-  FoodPhotoService({ImagePicker? picker, GeminiMealPhoto? gemini})
-      : _picker = picker ?? ImagePicker(),
-        _gemini = gemini ?? GeminiMealPhoto();
+  FoodPhotoService({ImagePicker? picker}) : _picker = picker ?? ImagePicker();
 
   static const _channel = MethodChannel('macrotime/food_vision');
   final ImagePicker _picker;
-  final GeminiMealPhoto _gemini;
 
   Future<PhotoEvidence?> capture({
     bool classify = false,
@@ -125,7 +100,7 @@ class FoodPhotoService {
       List<String>.from(values['lines'] ?? const []),
       List<String>.from(values['labels'] ?? const []),
       image: classify ? bytes : null,
-      cloudPhoto: values['cloudPhoto'] as Uint8List?,
+      barcode: values['barcode'] as String?,
     );
   }
 
@@ -135,17 +110,11 @@ class FoodPhotoService {
   ) async =>
       (await analyze(evidence, context)).estimate;
 
-  Future<PhotoProductIdentity?> identifyProduct(PhotoEvidence evidence) async {
-    final photo = evidence.cloudPhoto;
-    if (photo == null) return null;
-    return PhotoProductIdentity.fromGemini(
-      await _gemini.analyze(
-        photo,
-        description: '',
-        label: evidence.productQuery,
-        modifiers: '',
-      ),
-    );
+  PhotoProductIdentity? identifyProduct(PhotoEvidence evidence) {
+    final name = evidence.productQuery;
+    final code = evidence.barcode;
+    if (code == null && name.isEmpty) return null;
+    return PhotoProductIdentity(name, barcode: code);
   }
 
   Future<FoodPhotoAnalysis> analyze(
@@ -156,23 +125,8 @@ class FoodPhotoService {
     final visual = photoFoodLabel(evidence.labels);
     final described = PhotoFoodText([context]);
     final identity = context.isNotEmpty ? described : label;
-    if (evidence.cloudPhoto case final cloudPhoto?) {
-      try {
-        final response = await _gemini.analyze(
-          cloudPhoto,
-          description: described.lines.firstOrNull ?? context,
-          label: label.itemLine ?? '',
-          modifiers: label.modifiers.join(', '),
-        );
-        final product = PhotoProductIdentity.fromGemini(response);
-        if (product != null) return (estimate: null, product: product);
-        if (response['confidence'] == 'high' && response['kind'] != 'product') {
-          final result = _parseEstimate(response, evidence, context, identity);
-          if (result != null) return (estimate: result, product: null);
-        }
-      } catch (_) {
-        // Continue on device when Gemini or app attestation is unavailable.
-      }
+    if (evidence.barcode != null && context.trim().isEmpty) {
+      return (estimate: null, product: identifyProduct(evidence));
     }
     final estimate = await _channel.invokeMapMethod<String, dynamic>(
       'estimate',
@@ -187,7 +141,7 @@ class FoodPhotoService {
     );
     return (
       estimate: estimate == null
-        ? null
+          ? null
           : _parseEstimate(estimate, evidence, context, identity),
       product: null,
     );

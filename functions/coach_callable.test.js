@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const { HttpsError } = require("firebase-functions/v2/https");
 
-function backend(response, { timeout = false, limited = false, usage, toolStore } = {}) {
+function backend(response, { timeout = false, limited = false, usage, toolStore, freeMode = false } = {}) {
   const requests = [], urls = [], logs = [], writes = [];
   const dependencies = {
     "firebase-functions/v2/https": { onCall: (_, handler) => handler, HttpsError },
@@ -37,6 +37,7 @@ function backend(response, { timeout = false, limited = false, usage, toolStore 
       FieldValue: { serverTimestamp: () => null },
     },
     "./coach": require("./coach"),
+    "./coach_free": require("./coach_free"),
     "./coach_stream": require("./coach_stream"),
     "./food_profile_setup": require("./food_profile_setup"),
     "./grocery_planner_callable": require("./grocery_planner_callable"),
@@ -53,6 +54,7 @@ function backend(response, { timeout = false, limited = false, usage, toolStore 
   };
   const sandbox = {
     exports: {},
+    process: { env: freeMode ? {} : { MACROTIME_COACH_MODE: "gemini" } },
     require: (name) => {
       assert.ok(Object.hasOwn(dependencies, name));
       return dependencies[name];
@@ -213,8 +215,15 @@ test("adjustment export binds server secret and only writes the owner's quota", 
   assert.deepEqual(api.logs, []);
   assert.equal(api.requests[0].generationConfig.responseMimeType, "application/json");
   const source = fs.readFileSync(require.resolve("./index"), "utf8");
-  assert.match(source, /secrets: \[geminiApiKey\]/);
+  assert.match(source, /secrets: freeCoach \? \[\] : \[geminiApiKey\]/);
   assert.match(source, /exports.coachMealPlanAdjust = onCall\(callOptions/);
+});
+
+test("the shipped Coach answers without a Gemini request", async () => {
+  const api = backend(success, { freeMode: true });
+  const reply = await api.chat(greeting());
+  assert.match(reply.message, /meal plans/);
+  assert.equal(api.requests.length, 0);
 });
 
 test("hello returns plain text, no JSON generation mode, only quota bookkeeping writes", async () => {

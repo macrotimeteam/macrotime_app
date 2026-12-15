@@ -172,11 +172,14 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
               icon: const Icon(Icons.add),
               label: Text('Add ${kind.entry}'),
             ),
-            OutlinedButton.icon(
-              onPressed: _reading || planning ? null : _importPhoto,
-              icon: const Icon(Icons.document_scanner_outlined),
-              label: Text(_reading ? 'Reading schedule…' : 'Import photos'),
-            ),
+            if (!kIsWeb &&
+                (defaultTargetPlatform == TargetPlatform.iOS ||
+                    defaultTargetPlatform == TargetPlatform.android))
+              OutlinedButton.icon(
+                onPressed: _reading || planning ? null : _importPhoto,
+                icon: const Icon(Icons.document_scanner_outlined),
+                label: Text(_reading ? 'Reading schedule…' : 'Import photos'),
+              ),
             if (planning) const Text(MealPlanningActivity.scansPaused),
             if (_reading) const LinearProgressIndicator(),
             const SizedBox(height: 16),
@@ -269,7 +272,7 @@ Future<ImageSource?> _choosePhotoSource(BuildContext context) =>
             const Padding(
               padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
               child: Text(
-                  'Gemini reads the photos. You’ll review the schedule before saving.'),
+                  'Your phone reads the photos. Review the schedule before saving.'),
             ),
             if (kIsWeb ||
                 defaultTargetPlatform == TargetPlatform.iOS ||

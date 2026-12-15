@@ -38,11 +38,13 @@ class CoachTurnResult {
       this.localChanges,
       this.kitchenEquipmentUpdate,
       this.restaurantOrderLogged = false,
-      this.focusMealIds = const []});
+      this.focusMealIds = const [],
+      this.canAnswerOnDevice = false});
   final String message;
   final CoachTurnKind kind;
   final bool planChanged;
   final bool restaurantOrderLogged;
+  final bool canAnswerOnDevice;
   final MealPlanPreview? plan;
   final List<String> focusMealIds;
   final List<MealPreview> loggedMeals;
@@ -158,6 +160,8 @@ class CoachTurnResult {
     }
     return CoachTurnResult(
         message: planText(root['message'], 8000),
+        canAnswerOnDevice:
+            root['kind'] == 'conversation' && root['canAnswerOnDevice'] == true,
         kitchenEquipmentUpdate: equipmentUpdate,
         restaurantOrderLogged: receipts.isNotEmpty &&
             receipts
