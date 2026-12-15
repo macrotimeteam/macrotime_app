@@ -102,6 +102,11 @@ workflows:
           source: true
     integrations:
       app_store_connect: MacroTime Codemagic
+    environment:
+      xcode: "27.0"
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.macrotime.tracker
     scripts:
       - name: Identify the previously uploaded MacroTime build
         script: python3 scripts/attach_public_testflight.py --recover identify
